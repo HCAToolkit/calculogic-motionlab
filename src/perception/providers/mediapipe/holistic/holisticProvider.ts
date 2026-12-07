@@ -1,42 +1,71 @@
 import { HolisticLandmarker } from "@mediapipe/tasks-vision";
 import type { CapturedFrame } from "../../../../capture/capturedFrame";
-import type { PerceptionFrame, ProviderRef } from "../../../observations/landmarkObservations";
+import type { PerceptionFrame, ProviderProvenance, ProviderRef } from "../../../observations/landmarkObservations";
 import type { PerceptionCapability, PerceptionProvider } from "../../../perceptionProvider";
+import { loadModelAsset } from "../modelAsset";
 import { loadVisionRuntime, type InferenceDelegate } from "../visionRuntime";
 import { HOLISTIC_SOURCE_FORMAT, toHolisticSourceOutput, type HolisticSourceOutput } from "./holisticSourceOutput";
 import { normalizeHolisticOutput } from "./normalizeHolisticOutput";
 
-export const HOLISTIC_MODEL_URL =
-  "https://storage.googleapis.com/mediapipe-models/holistic_landmarker/holistic_landmarker/float16/latest/holistic_landmarker.task";
+/** Pinned to model version 1 rather than `latest`, so results stay reproducible. */
+export const HOLISTIC_MODEL = {
+  url: "https://storage.googleapis.com/mediapipe-models/holistic_landmarker/holistic_landmarker/float16/1/holistic_landmarker.task",
+  sha256: "e2dab61191e2dcd0a15f943d8e3ed1dce13c82dfa597b9dd39f562975a50c3f8",
+} as const;
 
 export interface HolisticProviderOptions {
   readonly delegate: InferenceDelegate;
   readonly outputFaceBlendshapes: boolean;
-  readonly modelAssetPath?: string;
+  readonly modelUrl?: string;
 }
 
 export class HolisticProvider implements PerceptionProvider<HolisticSourceOutput> {
   readonly capabilities: readonly PerceptionCapability[];
-  readonly ref: ProviderRef;
 
   private landmarker: HolisticLandmarker | null = null;
+  private modelBytes: Uint8Array | null = null;
+  private currentRef: ProviderRef;
   private lastTimestampMs = -Infinity;
 
   constructor(private readonly options: HolisticProviderOptions) {
-    this.ref = { id: "mediapipe.holistic", model: `holistic_landmarker float16 (${options.delegate})` };
+    this.currentRef = { id: "mediapipe.holistic", model: `holistic_landmarker float16 v1 (${options.delegate})` };
     this.capabilities = options.outputFaceBlendshapes
       ? ["body-landmarks", "hand-landmarks", "face-landmarks", "face-blendshapes"]
       : ["body-landmarks", "hand-landmarks", "face-landmarks"];
   }
 
+  get ref(): ProviderRef {
+    return this.currentRef;
+  }
+
   async open(): Promise<void> {
     if (this.landmarker) return;
     const runtime = await loadVisionRuntime();
+    if (!this.modelBytes) {
+      const asset = await loadModelAsset(this.options.modelUrl ?? HOLISTIC_MODEL.url);
+      if (asset.sha256 !== HOLISTIC_MODEL.sha256) {
+        console.warn(`Holistic model hash ${asset.sha256} differs from the expected ${HOLISTIC_MODEL.sha256}.`);
+      }
+      this.modelBytes = asset.bytes;
+      const provenance: ProviderProvenance = {
+        runtime: { name: "@mediapipe/tasks-vision", version: __MEDIAPIPE_TASKS_VISION_VERSION__ },
+        modelAsset: {
+          url: asset.url,
+          sha256: asset.sha256,
+          byteLength: asset.bytes.byteLength,
+          expectedSha256: HOLISTIC_MODEL.sha256,
+        },
+        configuration: {
+          delegate: this.options.delegate,
+          runningMode: "VIDEO",
+          outputFaceBlendshapes: this.options.outputFaceBlendshapes,
+          outputPoseSegmentationMasks: false,
+        },
+      };
+      this.currentRef = { ...this.currentRef, provenance };
+    }
     this.landmarker = await HolisticLandmarker.createFromOptions(runtime, {
-      baseOptions: {
-        modelAssetPath: this.options.modelAssetPath ?? HOLISTIC_MODEL_URL,
-        delegate: this.options.delegate,
-      },
+      baseOptions: { modelAssetBuffer: this.modelBytes, delegate: this.options.delegate },
       runningMode: "VIDEO",
       outputFaceBlendshapes: this.options.outputFaceBlendshapes,
       outputPoseSegmentationMasks: false,
@@ -46,7 +75,8 @@ export class HolisticProvider implements PerceptionProvider<HolisticSourceOutput
 
   /** Recreates the landmarker: the only way to fully clear its tracking state. */
   async resetSession(): Promise<void> {
-    this.close();
+    this.landmarker?.close();
+    this.landmarker = null;
     await this.open();
   }
 
@@ -67,9 +97,9 @@ export class HolisticProvider implements PerceptionProvider<HolisticSourceOutput
     return {
       frameIndex: frame.index,
       timestampMs: frame.timestampMs,
-      provider: this.ref,
+      provider: this.currentRef,
       inferenceMs,
-      observations: normalizeHolisticOutput(output, this.ref, frame.index, frame.timestampMs),
+      observations: normalizeHolisticOutput(output, this.currentRef, frame.index, frame.timestampMs),
       source: { format: HOLISTIC_SOURCE_FORMAT, output },
     };
   }

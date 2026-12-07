@@ -53,6 +53,24 @@ export interface ProviderRef {
   readonly id: string;
   /** Human-readable model description, for diagnostics and recordings. */
   readonly model: string;
+  /** Exactly which runtime, model asset and settings produced the output. Present once the provider has loaded. */
+  readonly provenance?: ProviderProvenance;
+}
+
+/**
+ * Enough to tell whether two recordings or benchmark runs used the same model.
+ * Identical frames through a different model asset are not comparable.
+ */
+export interface ProviderProvenance {
+  readonly runtime: { readonly name: string; readonly version: string };
+  readonly modelAsset: {
+    readonly url: string;
+    readonly sha256: string;
+    readonly byteLength: number;
+    /** The hash this build expects for the pinned URL. */
+    readonly expectedSha256: string;
+  };
+  readonly configuration: Readonly<Record<string, string | number | boolean>>;
 }
 
 interface LandmarkObservationBase {

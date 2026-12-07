@@ -11,18 +11,27 @@ export function StatusLine() {
   const stats = useSampled(useCallback(() => app.pipeline.stats, [app]), 4);
   const progress = useSampled(useCallback(() => app.recorderProgress, [app]), 4);
 
-  const sourceText =
-    source.status === "running"
-      ? source.kind === "camera"
-        ? "Camera"
-        : `Replay: ${source.clipName} (${source.frameCount} frames)`
-      : source.status === "starting"
-        ? `Starting ${source.kind}…`
-        : "No source";
+  const sourceText = (() => {
+    switch (source.status) {
+      case "running":
+        return source.kind === "camera" ? "Camera" : `Replay: ${source.clipName} (${source.frameCount} frames)`;
+      case "selecting":
+        return "Choosing a clip…";
+      case "starting":
+        return `Starting ${source.kind}…`;
+      case "stopping":
+        return `Stopping ${source.kind}…`;
+      case "idle":
+        return "No source";
+    }
+  })();
 
   return (
     <div className="status-line">
       <span>Model: {provider.description} — {provider.status}</span>
+      {provider.status === "ready" && provider.modelHashMatches === false && (
+        <span className="error">Model file differs from the pinned version: results may not match other recordings.</span>
+      )}
       <span>{sourceText}</span>
       <span>Frames: {stats.framesProcessed}</span>
       <span title="Frames the camera presented that perception never saw">Missed: {stats.framesMissed}</span>
@@ -34,7 +43,13 @@ export function StatusLine() {
         </span>
       )}
       {recording.status === "finishing" && <span>Saving {recording.clipName}…</span>}
-      {recording.status === "saved" && <span>Saved {recording.clipName} ({recording.frameCount} frames)</span>}
+      {recording.status === "preparing" && <span>Choosing where to save…</span>}
+      {recording.status === "saved" && (
+        <span>
+          Saved {recording.clipName} ({recording.frameCount} frames
+          {recording.framesSkipped > 0 ? `, ${recording.framesSkipped} skipped` : ""})
+        </span>
+      )}
       {provider.status === "error" && <span className="error">Model failed to load: {provider.error}</span>}
       {lastError && (
         <span className="error">

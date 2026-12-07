@@ -1,4 +1,4 @@
-import type { PipelineResult } from "../application/perceptionPipeline";
+import type { PipelineSnapshot } from "../application/perceptionPipeline";
 import { observationKey, type LandmarkObservation } from "../perception/observations/landmarkObservations";
 import { LANDMARK_SCHEMAS } from "../perception/observations/landmarkSchemas";
 
@@ -15,18 +15,19 @@ const COLORS: Record<string, string> = {
 };
 
 /**
- * Draws the frame and its observations. Point opacity follows the model's
- * visibility where the model reports one; points the app calculates as
- * off-image are drawn hollow.
+ * Draws a frame preview and the observations made on that same frame. Point
+ * opacity follows the model's visibility where the model reports one; points
+ * the app measured as off-image are drawn hollow.
  */
-export function drawResult(ctx: CanvasRenderingContext2D, result: PipelineResult, options: OverlayOptions): void {
+export function drawSnapshot(
+  ctx: CanvasRenderingContext2D,
+  preview: CanvasImageSource | null,
+  result: PipelineSnapshot,
+  options: OverlayOptions,
+): void {
   const { width, height } = ctx.canvas;
-  try {
-    ctx.drawImage(result.frame.image, 0, 0, width, height);
-  } catch {
-    // The frame image may already be released (end of replay); keep the overlay.
-    ctx.clearRect(0, 0, width, height);
-  }
+  if (preview) ctx.drawImage(preview, 0, 0, width, height);
+  else ctx.clearRect(0, 0, width, height);
 
   for (const observation of result.perception.observations) {
     if (observation.kind === "face" && !options.showFace) continue;
