@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { inspectSnapshot, summarizeSourceOutput, type ObservationSection } from "../diagnostics/landmarkInspection";
 import { usePerceptionApp, useSampled } from "./appContext";
+import { HandMotionView } from "./HandMotionView";
 
 interface Props {
   readonly selectedKey: string | null;
@@ -12,11 +13,12 @@ const fmt = (v: number | undefined | null, digits = 3) => (v === undefined || v 
 
 export function InspectorPanel({ selectedKey, onSelect, frozen }: Props) {
   const app = usePerceptionApp();
-  const [tab, setTab] = useState<"landmarks" | "raw">("landmarks");
-  const sampled = useSampled(useCallback(() => app.pipeline.latest, [app]), 5);
-  const [frozenResult, setFrozenResult] = useState(sampled);
-  if (!frozen && frozenResult !== sampled) setFrozenResult(sampled);
-  const result = frozen ? frozenResult : sampled;
+  const [tab, setTab] = useState<"landmarks" | "hands" | "raw">("landmarks");
+  // Sample perception and hand motion together so a frozen view stays consistent.
+  const sampled = useSampled(useCallback(() => ({ perception: app.pipeline.latest, hands: app.handMotion.latest }), [app]), 5);
+  const [frozenSample, setFrozenSample] = useState(sampled);
+  if (!frozen && frozenSample !== sampled) setFrozenSample(sampled);
+  const { perception: result, hands } = frozen ? frozenSample : sampled;
 
   const sections = useMemo(() => (result ? inspectSnapshot(result) : []), [result]);
   const selected = sections.find((s) => s.key === selectedKey) ?? sections[0] ?? null;
@@ -32,11 +34,14 @@ export function InspectorPanel({ selectedKey, onSelect, frozen }: Props) {
 
       <nav className="tabs">
         <button className={tab === "landmarks" ? "active" : ""} onClick={() => setTab("landmarks")}>Landmarks</button>
+        <button className={tab === "hands" ? "active" : ""} onClick={() => setTab("hands")}>Hands (solved)</button>
         <button className={tab === "raw" ? "active" : ""} onClick={() => setTab("raw")}>Raw model output</button>
       </nav>
 
       {tab === "raw" ? (
         <RawOutput format={result.perception.source.format} output={result.perception.source.output} />
+      ) : tab === "hands" ? (
+        <HandMotionView snapshot={hands} />
       ) : (
         <>
           <nav className="tabs">

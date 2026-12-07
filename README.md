@@ -2,7 +2,10 @@
 
 A real-time perception and motion capture app for VTubing. It is meant to replace Webcam Motion Capture on its own, and to work alongside SlimeVR, iFacialMocap, Warudo, OBS and MCP.
 
-This is the first slice: **webcam → MediaPipe Holistic → draft observation contracts → landmark viewer**, with local recording and replay.
+Slices so far:
+
+1. **webcam → MediaPipe Holistic → draft observation contracts → landmark viewer**, with local recording and replay.
+2. **hand observations → hand anatomy → solved finger pose → Unity humanoid retargeting → VMC to Warudo**, through a small local bridge. Fingers only: no wrist, arm or body.
 
 ## Run it
 
@@ -26,12 +29,43 @@ To typecheck and run the tests:
 npm run check
 ```
 
+## Send fingers to Warudo (VMC)
+
+Browsers can't send UDP, so a small local bridge relays finger rotations from the app to a VMC receiver. Run it next to `npm run dev`:
+
+```bash
+npm run bridge
+```
+
+It listens on `ws://127.0.0.1:39600` (loopback only, and only for pages served from `http://localhost:5173` or `http://127.0.0.1:5173`) and sends VMC to `127.0.0.1:39539`, Warudo's default VMC receiver port. Options (flag, or environment variable):
+
+| Flag | Environment variable | Default |
+|---|---|---|
+| `--vmc-host` | `MOTIONLAB_VMC_HOST` | `127.0.0.1` |
+| `--vmc-port` | `MOTIONLAB_VMC_PORT` | `39539` |
+| `--port` | `MOTIONLAB_BRIDGE_PORT` | `39600` |
+| `--allow-origin` (comma-separated) | `MOTIONLAB_BRIDGE_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` |
+
+For example, to send to Warudo on another PC:
+
+```bash
+npm run bridge -- --vmc-host 192.168.1.20
+```
+
+In the app, tick **VMC fingers**. The status line shows the bridge connection.
+
+In Warudo, add the VMC receiver as a tracking system for fingers only: during onboarding use it as **Secondary Pose Tracking**, or in **Character → Setup Motion Capture** set **Track Full Body** to **No** and select only the fingers in **Tracked Body Parts**. The avatar needs normalized bones (zero rotation in T-pose); VRM models normally have them.
+
+What is sent: `/VMC/Ext/OK`, `/VMC/Ext/T` and `/VMC/Ext/Bone/Pos` for up to 30 finger bones (Unity HumanBodyBones names), local rotations in Unity coordinates, positions zero. A hand that loses tracking keeps its last pose for 400 ms, then stops being sent.
+
 ## What you can do
 
 - **Start camera:** runs Holistic on your webcam and draws body, hands and face over the image.
 - **Inspector → Landmarks:** every landmark for the body, each hand and the face, with:
   - <kbd>model</kbd> columns: visibility and presence exactly as the model reported them, or "not reported"
   - <kbd>calc</kbd> columns: measurements this app calculated (in frame, movement since the last frame). These are diagnostics, not reliability verdicts: fast intentional movement also shows large movement.
+- **Inspector → Hands (solved):** for each hand, this frame's state (missing, degenerate with the reason, or solved), what is being output (solved, held, released), and every finger joint's bend, flexion, abduction and hinge residual in degrees.
+- **VMC fingers:** sends finger rotations through the bridge (see above).
 - **Inspector → Raw model output:** Holistic's original result for the current frame. Use *Copy full frame JSON* for the whole thing.
 - **Freeze inspector:** holds the current frame in the panel while the camera keeps running.
 - **Record clip…:** pick a folder. The app writes a clip folder of source frames, timestamps and raw observations.
@@ -59,16 +93,24 @@ See `src/recording/clipFormat.ts`.
 
 ```
 src/
-  application/   app lifecycle and operations (UI now, MCP later), state, pipeline
+  application/   app lifecycle and operations (UI now, MCP later), state, pipeline, hand motion stage
   capture/       frame source contract and the webcam source
   perception/
     observations/  draft observation contracts and landmark schemas
     providers/mediapipe/holistic/  first perception provider
     perceptionProvider.ts, landmarkMeasurements.ts
+  motion/
+    math/          vectors, quaternions, rotation matrices
+    hand/anatomy/  palm frame and finger chains from hand landmarks (HandAnatomy)
+    hand/solvers/  parent-relative joint rotations (SolvedHandPose)
+    hand/tracking/ tracking states and the hold/release policy
+    retargeting/unityHumanoid/  Unity normalized-humanoid finger bones
+  integrations/vmc/  OSC/VMC encoding, bridge protocol, browser bridge client
   recording/     clip format, recorder, replay source
   diagnostics/   inspection rows and overlay drawing (no React)
   ui/            React components
-  testSupport/   in-memory fakes used by the tests
+  testSupport/   in-memory fakes and synthetic hand fixtures used by the tests
+bridge/          local Node VMC bridge (WebSocket in, UDP out); no camera, MediaPipe or React code
 ```
 
 `AGENTS.md` holds the shared rules for every AI assistant working in the repo. `docs/ARCHITECTURE.md` explains the boundaries, and where future modules will go once they have a first feature slice.
@@ -80,3 +122,4 @@ src/
 - Inference runs synchronously on the main thread, so each inference briefly blocks the page (React included). React itself never re-renders per frame.
 - Holistic's hand and face landmarks have no meaningful visibility or presence values (their raw `visibility` is always 0). They're shown as "not reported". Pose landmarks report both.
 - Hand sides are the person's anatomical left and right, as Holistic assigns them. The viewer is not mirrored.
+- Finger rotations assume zero twist (it can't be seen from joint positions), a straight-finger rest pose and a fixed diagonal thumb rest. No smoothing and no avatar calibration yet, so the result is as noisy as the landmarks and the thumb may sit differently on different avatars.

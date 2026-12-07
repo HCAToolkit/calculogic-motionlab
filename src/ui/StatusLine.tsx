@@ -7,7 +7,7 @@ function ms(value: number | null): string {
 
 export function StatusLine() {
   const app = usePerceptionApp();
-  const { source, provider, recording, lastError } = useAppState();
+  const { source, provider, recording, vmcOutput, lastError } = useAppState();
   const stats = useSampled(useCallback(() => app.pipeline.stats, [app]), 4);
   const progress = useSampled(useCallback(() => app.recorderProgress, [app]), 4);
 
@@ -50,6 +50,9 @@ export function StatusLine() {
           {recording.framesSkipped > 0 ? `, ${recording.framesSkipped} skipped` : ""})
         </span>
       )}
+      {vmcOutput.status === "connecting" && <span>VMC: connecting to {vmcOutput.url}…</span>}
+      {vmcOutput.status === "connected" && <span>VMC: sending fingers via {vmcOutput.url}</span>}
+      {vmcOutput.status === "error" && <span className="error">VMC: {vmcOutput.error}</span>}
       {provider.status === "error" && <span className="error">Model failed to load: {provider.error}</span>}
       {lastError && (
         <span className="error">

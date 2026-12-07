@@ -1,5 +1,7 @@
 import type { CapturedFrame, FrameConsumer, FrameSource } from "../capture/capturedFrame";
-import type { PerceptionFrame, ProviderRef } from "../perception/observations/landmarkObservations";
+import type { BridgePoseMessage } from "../integrations/vmc/bridgeProtocol";
+import type { SendResult, VmcBridgeStatus } from "../integrations/vmc/vmcBridgeClient";
+import type { LandmarkObservation, PerceptionFrame, ProviderRef } from "../perception/observations/landmarkObservations";
 import type { PerceptionCapability, PerceptionProvider } from "../perception/perceptionProvider";
 
 export function deferred<T = void>() {
@@ -32,6 +34,8 @@ export class FakeProvider implements PerceptionProvider {
   readonly capabilities: readonly PerceptionCapability[] = ["body-landmarks"];
   ref: ProviderRef = { id: "fake", model: "fake model" };
   openGate: Promise<void> = Promise.resolve();
+  /** Observations to report for each frame (none by default). */
+  observationsFor: (frame: CapturedFrame) => LandmarkObservation[] = () => [];
   processError: unknown = null;
   opened = 0;
   closed = 0;
@@ -48,7 +52,7 @@ export class FakeProvider implements PerceptionProvider {
       timestampMs: frame.timestampMs,
       provider: this.ref,
       inferenceMs: 1,
-      observations: [],
+      observations: this.observationsFor(frame),
       source: { format: "fake", output: { frame: frame.index } },
     };
   }
@@ -79,5 +83,29 @@ export class ManualSource implements FrameSource {
   stop(): void {
     this.stopped = true;
     this.ended.resolve();
+  }
+}
+
+/** Records what the app sends; the test drives connection status. */
+export class FakeVmcBridge {
+  readonly sent: BridgePoseMessage[] = [];
+  connects = 0;
+  disconnects = 0;
+
+  constructor(
+    readonly url: string,
+    readonly report: (status: VmcBridgeStatus) => void,
+  ) {}
+
+  connect(): void {
+    this.connects++;
+    this.report({ status: "connecting" });
+  }
+  disconnect(): void {
+    this.disconnects++;
+  }
+  send(message: BridgePoseMessage): SendResult {
+    this.sent.push(message);
+    return "sent";
   }
 }

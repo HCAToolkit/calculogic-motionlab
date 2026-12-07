@@ -38,6 +38,13 @@ export type RecordingState =
   | { readonly status: "finishing"; readonly clipName: string }
   | { readonly status: "saved"; readonly clipName: string; readonly frameCount: number; readonly framesSkipped: number };
 
+/** Finger output to the local VMC bridge (and from there to Warudo or another VMC receiver). */
+export type VmcOutputState =
+  | { readonly status: "off" }
+  | { readonly status: "connecting"; readonly url: string }
+  | { readonly status: "connected"; readonly url: string }
+  | { readonly status: "error"; readonly url: string; readonly error: string };
+
 export interface AppState {
   readonly source: SourceState;
   readonly provider: ProviderState;
@@ -45,5 +52,6 @@ export interface AppState {
   readonly recording: RecordingState;
   readonly replayPacing: ReplayPacing;
   readonly clipStorageSupported: boolean;
+  readonly vmcOutput: VmcOutputState;
   readonly lastError: string | null;
 }

@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { FrameSource } from "../capture/capturedFrame";
 import { FakeDirectoryHandle } from "../testSupport/fakeFileSystem";
-import { FakeProvider, ManualSource, deferred, flush, makeFrame } from "../testSupport/fakes";
-import { PerceptionApp, type ClipRecorderLike, type PerceptionAppDependencies } from "./perceptionApp";
+import { FakeProvider, FakeVmcBridge, ManualSource, deferred, flush, makeFrame } from "../testSupport/fakes";
+import { POSES, handObservation } from "../testSupport/syntheticHand";
+import { DEFAULT_VMC_BRIDGE_URL, PerceptionApp, type ClipRecorderLike, type PerceptionAppDependencies } from "./perceptionApp";
 
 function fakeRecorder(onFinish: () => void = () => {}): ClipRecorderLike & { captured: number; aborted: boolean } {
   const recorder = {
@@ -29,6 +30,7 @@ function fakeRecorder(onFinish: () => void = () => {}): ClipRecorderLike & { cap
 function setup(overrides: Partial<PerceptionAppDependencies> = {}) {
   const provider = new FakeProvider();
   const cameras: ManualSource[] = [];
+  const bridges: FakeVmcBridge[] = [];
   const deps: PerceptionAppDependencies = {
     createProvider: () => provider,
     createCamera: () => {
@@ -39,11 +41,16 @@ function setup(overrides: Partial<PerceptionAppDependencies> = {}) {
     pickDirectory: async () => new FakeDirectoryHandle("picked").asHandle(),
     openReplay: async () => ({ source: new ManualSource() as FrameSource, clipName: "clip", frameCount: 1 }),
     createRecorder: async () => fakeRecorder(),
+    createVmcBridge: (url, onStatus) => {
+      const bridge = new FakeVmcBridge(url, onStatus);
+      bridges.push(bridge);
+      return bridge;
+    },
     clipStorageSupported: true,
     ...overrides,
   };
   const app = new PerceptionApp(deps);
-  return { app, provider, cameras, deps };
+  return { app, provider, cameras, deps, bridges };
 }
 
 async function startCamera(app: PerceptionApp, cameras: ManualSource[]) {
@@ -209,5 +216,90 @@ describe("PerceptionApp commands", () => {
     await second;
     expect(createRecorder).toHaveBeenCalledTimes(1);
     expect(app.state.getState().recording).toEqual({ status: "recording", clipName: "clip-test" });
+  });
+});
+
+describe("PerceptionApp VMC finger output", () => {
+  const withHands = (provider: FakeProvider, sides: () => ("left" | "right")[]) => {
+    provider.observationsFor = (frame) =>
+      sides().map((side) => handObservation(side, POSES.fist, {}, { frameIndex: frame.index, timestampMs: frame.timestampMs }));
+  };
+
+  it("sends finger bones for observed hands once the bridge is connected, and nothing before", async () => {
+    const { app, cameras, provider, bridges } = setup();
+    withHands(provider, () => ["left", "right"]);
+    const camera = await startCamera(app, cameras);
+
+    app.enableVmcOutput();
+    expect(app.state.getState().vmcOutput).toEqual({ status: "connecting", url: DEFAULT_VMC_BRIDGE_URL });
+    await camera.push(makeFrame(1));
+    expect(bridges[0]!.sent).toHaveLength(0);
+
+    bridges[0]!.report({ status: "connected" });
+    await camera.push(makeFrame(2));
+    expect(bridges[0]!.sent).toHaveLength(1);
+    const names = bridges[0]!.sent[0]!.bones.map((b) => b.name);
+    expect(names).toHaveLength(30);
+    expect(names.every((n) => /^(Left|Right)(Thumb|Index|Middle|Ring|Little)(Proximal|Intermediate|Distal)$/.test(n))).toBe(true);
+    expect(app.handMotion.latest?.hands.left.output.status).toBe("solved");
+  });
+
+  it("holds a briefly lost hand, then stops sending it", async () => {
+    const { app, cameras, provider, bridges } = setup();
+    let sides: ("left" | "right")[] = ["left"];
+    withHands(provider, () => sides);
+    const camera = await startCamera(app, cameras);
+    app.enableVmcOutput();
+    bridges[0]!.report({ status: "connected" });
+
+    sides = [];
+    await camera.push(makeFrame(3)); // 99 ms: held
+    expect(app.handMotion.latest?.hands.left.output).toMatchObject({ status: "held", cause: "missing" });
+    expect(bridges[0]!.sent).toHaveLength(1);
+    await camera.push(makeFrame(30)); // 990 ms: released
+    expect(app.handMotion.latest?.hands.left.output).toMatchObject({ status: "released" });
+    expect(bridges[0]!.sent).toHaveLength(1);
+  });
+
+  it("stops sending when disabled and ignores the old connection's late status", async () => {
+    const { app, cameras, provider, bridges } = setup();
+    withHands(provider, () => ["left"]);
+    const camera = await startCamera(app, cameras);
+    app.enableVmcOutput();
+    bridges[0]!.report({ status: "connected" });
+    app.disableVmcOutput();
+    expect(bridges[0]!.disconnects).toBe(1);
+    bridges[0]!.report({ status: "connected" });
+    expect(app.state.getState().vmcOutput).toEqual({ status: "off" });
+    await camera.push(makeFrame(1));
+    expect(bridges[0]!.sent).toHaveLength(0);
+  });
+
+  it("reports a failed connection and allows a retry", async () => {
+    const { app, bridges } = setup();
+    app.enableVmcOutput("ws://127.0.0.1:1");
+    app.enableVmcOutput("ws://127.0.0.1:1"); // ignored while connecting
+    expect(bridges).toHaveLength(1);
+    bridges[0]!.report({ status: "closed", error: "Could not reach the VMC bridge." });
+    expect(app.state.getState().vmcOutput).toEqual({ status: "error", url: "ws://127.0.0.1:1", error: "Could not reach the VMC bridge." });
+    app.enableVmcOutput();
+    expect(bridges).toHaveLength(2);
+  });
+
+  it("does not carry a held hand from one source into the next", async () => {
+    const { app, cameras, provider } = setup();
+    let sides: ("left" | "right")[] = ["left"];
+    withHands(provider, () => sides);
+    const camera = await startCamera(app, cameras);
+    await camera.push(makeFrame(1));
+    await app.stopSource();
+    camera.stop();
+    await flush();
+
+    sides = [];
+    await app.startCamera();
+    await flush();
+    await cameras[1]!.push(makeFrame(2)); // within holdMs of the old solve's timestamp
+    expect(app.handMotion.latest?.hands.left.output).toMatchObject({ status: "released" });
   });
 });

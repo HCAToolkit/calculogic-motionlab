@@ -4,7 +4,8 @@ import { useAppState, usePerceptionApp } from "./appContext";
 
 export function ControlBar() {
   const app = usePerceptionApp();
-  const { source, provider, delegate, recording, replayPacing, clipStorageSupported } = useAppState();
+  const { source, provider, delegate, recording, replayPacing, clipStorageSupported, vmcOutput } = useAppState();
+  const vmcActive = vmcOutput.status === "connecting" || vmcOutput.status === "connected";
   const idle = source.status === "idle";
   const ready = provider.status === "ready";
   const cameraRunning = source.status === "running" && source.kind === "camera";
@@ -31,6 +32,17 @@ export function ControlBar() {
             Record clip…
           </button>
         )}
+      </div>
+
+      <div className="group">
+        <label title="Sends finger rotations only, through the local bridge (npm run bridge), to Warudo or another VMC receiver.">
+          <input
+            type="checkbox"
+            checked={vmcActive}
+            onChange={(e) => (e.target.checked ? app.enableVmcOutput() : app.disableVmcOutput())}
+          />
+          VMC fingers
+        </label>
       </div>
 
       <div className="group">
