@@ -1,3 +1,7 @@
 node_modules
 dist
 public/mediapipe-wasm
+
+# Recordings stay local and out of the repository
+clip-*/
+clips/
