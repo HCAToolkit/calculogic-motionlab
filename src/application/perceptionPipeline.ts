@@ -1,4 +1,4 @@
-import type { CapturedFrame, FrameInfo, FrameSource } from "../capture/capturedFrame";
+import { frameInfoOf, type CapturedFrame, type FrameInfo, type FrameSource } from "../capture/capturedFrame";
 import { LandmarkMeasurer, type FrameMeasurements } from "../perception/landmarkMeasurements";
 import type { PerceptionFrame } from "../perception/observations/landmarkObservations";
 import type { PerceptionProvider } from "../perception/perceptionProvider";
@@ -37,10 +37,6 @@ const EMPTY_STATS: PipelineStats = {
   lastInferenceMs: null,
   meanInferenceMs: null,
 };
-
-function toFrameInfo({ image: _image, ...info }: CapturedFrame): FrameInfo {
-  return info;
-}
 
 /**
  * Runs one frame source through one perception provider. Knows nothing about
@@ -121,7 +117,7 @@ export class PerceptionPipeline {
       meanInferenceMs:
         s.meanInferenceMs === null ? perception.inferenceMs : s.meanInferenceMs * 0.9 + perception.inferenceMs * 0.1,
     };
-    this.latestSnapshot = { frame: toFrameInfo(frame), perception, measurements };
+    this.latestSnapshot = { frame: frameInfoOf(frame), perception, measurements };
 
     const delivery: PipelineDelivery = { frame, perception, measurements };
     for (const listener of this.listeners) {

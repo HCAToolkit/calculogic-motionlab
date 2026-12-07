@@ -129,7 +129,7 @@ describe("CameraFrameSource", () => {
     await run;
 
     expect(frames.map((f) => f.timestampMs)).toEqual([0, 33]);
-    expect(frames[1]?.timing).toEqual({ basis: "source-capture", sourceCaptureMs: 1033, arrivalMs: 5080 });
+    expect(frames[1]?.timing).toEqual({ basis: "source-capture", sourceCaptureMs: 1033, sourceMediaTimeMs: 0, arrivalMs: 5080 });
     expect(frames[1]?.missedSincePrevious).toBe(2);
   });
 
@@ -164,5 +164,52 @@ describe("CameraFrameSource", () => {
     expect(video.pendingCallbacks).toBe(1);
     camera.stop();
     await run;
+  });
+
+  /** Runs the camera through a sequence of frames, advancing the app clock between them. */
+  async function timeline(steps: { arriveAfterMs: number; captureTime?: number; mediaTime?: number }[]) {
+    const { camera, video, grantCamera, tick } = setup();
+    const frames: CapturedFrame[] = [];
+    const run = camera.run((f) => {
+      frames.push(f);
+    });
+    grantCamera();
+    await flush();
+    let presented = 0;
+    for (const step of steps) {
+      tick(step.arriveAfterMs);
+      video.present({ presentedFrames: ++presented, captureTime: step.captureTime, mediaTime: step.mediaTime ?? 0 });
+      await flush();
+    }
+    camera.stop();
+    await run;
+    return frames;
+  }
+
+  it("keeps one continuous timeline when capture time drops out and returns", async () => {
+    const frames = await timeline([
+      { arriveAfterMs: 0, captureTime: 1000 },
+      { arriveAfterMs: 33, captureTime: 1033 },
+      { arriveAfterMs: 34 }, // capture time missing: continue by arrival interval
+      { arriveAfterMs: 33, captureTime: 1100 },
+    ]);
+    expect(frames.map((f) => f.timestampMs)).toEqual([0, 33, 67, 100]);
+    expect(frames.map((f) => f.timing.basis)).toEqual(["source-capture", "source-capture", "callback-arrival", "source-capture"]);
+  });
+
+  it("stays on the arrival clock when capture time only appears later", async () => {
+    const frames = await timeline([
+      { arriveAfterMs: 0 },
+      { arriveAfterMs: 33, captureTime: 1 }, // a different clock's origin must not cause a jump
+      { arriveAfterMs: 33, captureTime: 34 },
+    ]);
+    expect(frames.map((f) => f.timestampMs)).toEqual([0, 33, 66]);
+    expect(frames.every((f) => f.timing.basis === "callback-arrival")).toBe(true);
+    expect(frames[2]?.timing.sourceCaptureMs).toBe(34); // still kept as a measurement
+  });
+
+  it("records the video media time in milliseconds", async () => {
+    const frames = await timeline([{ arriveAfterMs: 0, captureTime: 10, mediaTime: 1.5 }]);
+    expect(frames[0]?.timing.sourceMediaTimeMs).toBe(1500);
   });
 });

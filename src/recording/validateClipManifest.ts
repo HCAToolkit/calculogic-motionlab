@@ -67,7 +67,8 @@ export function validateClipManifest(value: unknown): ManifestValidation {
       if (entry.file !== frameFileName(i)) fail(`${at}.file must be "${frameFileName(i)}".`);
       const timing = entry.timing;
       if (!isObj(timing) || !BASES.has(timing.basis as string) || !isFiniteNumber(timing.arrivalOffsetMs) ||
-          (timing.sourceCaptureOffsetMs !== undefined && !isFiniteNumber(timing.sourceCaptureOffsetMs))) {
+          (timing.sourceCaptureOffsetMs !== undefined && !isFiniteNumber(timing.sourceCaptureOffsetMs)) ||
+          (timing.sourceMediaTimeOffsetMs !== undefined && !isFiniteNumber(timing.sourceMediaTimeOffsetMs))) {
         fail(`${at}.timing is malformed.`);
       }
       if (!isCount(entry.sourceMissedBefore) || !isCount(entry.recorderSkippedBefore)) fail(`${at} missed/skipped counts must be non-negative integers.`);

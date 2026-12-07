@@ -18,7 +18,7 @@ npm run dev
 
 Then open http://localhost:5173.
 
-`npm run dev` and `npm run build` copy MediaPipe's WebAssembly runtime into `public/mediapipe-wasm`, so it's served locally. The Holistic model (~14 MB) downloads from Google's model storage on first load. It's pinned to model version 1 and checked against a known SHA-256 hash; the status line warns if the file differs.
+`npm run dev` and `npm run build` copy MediaPipe's WebAssembly runtime into `public/mediapipe-wasm`, so it's served locally. The Holistic model (~14 MB) downloads from Google's model storage on first load. It's pinned to model version 1 and checked against a known SHA-256 hash; if the file differs, the model is refused rather than loaded.
 
 To typecheck and run the tests:
 

@@ -2,7 +2,7 @@ import { HolisticLandmarker } from "@mediapipe/tasks-vision";
 import type { CapturedFrame } from "../../../../capture/capturedFrame";
 import type { PerceptionFrame, ProviderProvenance, ProviderRef } from "../../../observations/landmarkObservations";
 import type { PerceptionCapability, PerceptionProvider } from "../../../perceptionProvider";
-import { loadModelAsset } from "../modelAsset";
+import { loadModelAsset, verifyModelAsset, type ModelAssetPolicy } from "../modelAsset";
 import { loadVisionRuntime, type InferenceDelegate } from "../visionRuntime";
 import { HOLISTIC_SOURCE_FORMAT, toHolisticSourceOutput, type HolisticSourceOutput } from "./holisticSourceOutput";
 import { normalizeHolisticOutput } from "./normalizeHolisticOutput";
@@ -16,7 +16,8 @@ export const HOLISTIC_MODEL = {
 export interface HolisticProviderOptions {
   readonly delegate: InferenceDelegate;
   readonly outputFaceBlendshapes: boolean;
-  readonly modelUrl?: string;
+  /** An experimental model in place of the pinned one. Loads unverified, and is marked so in provenance. */
+  readonly customModelUrl?: string;
 }
 
 export class HolisticProvider implements PerceptionProvider<HolisticSourceOutput> {
@@ -42,10 +43,11 @@ export class HolisticProvider implements PerceptionProvider<HolisticSourceOutput
     if (this.landmarker) return;
     const runtime = await loadVisionRuntime();
     if (!this.modelBytes) {
-      const asset = await loadModelAsset(this.options.modelUrl ?? HOLISTIC_MODEL.url);
-      if (asset.sha256 !== HOLISTIC_MODEL.sha256) {
-        console.warn(`Holistic model hash ${asset.sha256} differs from the expected ${HOLISTIC_MODEL.sha256}.`);
-      }
+      const policy: ModelAssetPolicy = this.options.customModelUrl
+        ? { kind: "custom", url: this.options.customModelUrl }
+        : { kind: "pinned", ...HOLISTIC_MODEL };
+      const asset = await loadModelAsset(policy.url);
+      const verification = verifyModelAsset(asset, policy);
       this.modelBytes = asset.bytes;
       const provenance: ProviderProvenance = {
         runtime: { name: "@mediapipe/tasks-vision", version: __MEDIAPIPE_TASKS_VISION_VERSION__ },
@@ -53,7 +55,8 @@ export class HolisticProvider implements PerceptionProvider<HolisticSourceOutput
           url: asset.url,
           sha256: asset.sha256,
           byteLength: asset.bytes.byteLength,
-          expectedSha256: HOLISTIC_MODEL.sha256,
+          verification,
+          ...(policy.kind === "pinned" ? { expectedSha256: policy.sha256 } : {}),
         },
         configuration: {
           delegate: this.options.delegate,

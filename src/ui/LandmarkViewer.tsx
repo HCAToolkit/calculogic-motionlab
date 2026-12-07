@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { PipelineSnapshot } from "../application/perceptionPipeline";
+import { frameInfoOf } from "../capture/capturedFrame";
 import { drawSnapshot } from "../diagnostics/drawObservations";
 import { usePerceptionApp } from "./appContext";
 
@@ -33,8 +34,7 @@ export function LandmarkViewer({ showFace, selectedKey }: Props) {
         preview.height = frame.height;
       }
       previewCtx.drawImage(frame.image, 0, 0, frame.width, frame.height);
-      const { image: _image, ...info } = frame;
-      pending = { frame: info, perception, measurements };
+      pending = { frame: frameInfoOf(frame), perception, measurements };
     });
 
     let frameId = 0;

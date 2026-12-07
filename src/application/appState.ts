@@ -23,7 +23,12 @@ export type SourceState =
 
 export type ProviderState =
   | { readonly status: "loading"; readonly description: string }
-  | { readonly status: "ready"; readonly description: string; readonly modelHashMatches: boolean | null }
+  | {
+      readonly status: "ready";
+      readonly description: string;
+      /** null when the provider reports no model provenance. */
+      readonly modelVerification: "verified" | "custom-unverified" | null;
+    }
   | { readonly status: "error"; readonly description: string; readonly error: string };
 
 export type RecordingState =

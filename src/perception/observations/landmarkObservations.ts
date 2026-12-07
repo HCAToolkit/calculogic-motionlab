@@ -67,8 +67,10 @@ export interface ProviderProvenance {
     readonly url: string;
     readonly sha256: string;
     readonly byteLength: number;
-    /** The hash this build expects for the pinned URL. */
-    readonly expectedSha256: string;
+    /** "verified": the pinned standard model, hash checked. "custom-unverified": an explicitly chosen experimental model. */
+    readonly verification: "verified" | "custom-unverified";
+    /** The expected hash, for a pinned model. */
+    readonly expectedSha256?: string;
   };
   readonly configuration: Readonly<Record<string, string | number | boolean>>;
 }

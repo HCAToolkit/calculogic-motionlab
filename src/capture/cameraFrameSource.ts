@@ -76,9 +76,9 @@ export class CameraFrameSource implements FrameSource {
     return new Promise<void>((resolve, reject) => {
       this.finish = resolve;
       let index = 0;
-      let firstCaptureMs: number | null = null;
-      let firstArrivalMs: number | null = null;
-      let lastTimestamp = -Infinity;
+      // The session timeline uses one clock, chosen on the first frame.
+      let timeline: { clock: "source-capture" | "callback-arrival"; originMs: number } | null = null;
+      let previous: { timestampMs: number; arrivalMs: number } | null = null;
       let lastPresented: number | null = null;
 
       const schedule = () => {
@@ -91,13 +91,28 @@ export class CameraFrameSource implements FrameSource {
 
         const arrivalMs = this.media.now();
         const sourceCaptureMs = metadata.captureTime;
-        firstArrivalMs ??= arrivalMs;
-        if (sourceCaptureMs !== undefined) firstCaptureMs ??= sourceCaptureMs;
-        const basis = sourceCaptureMs !== undefined && firstCaptureMs !== null ? "source-capture" : "callback-arrival";
-        const raw = basis === "source-capture" ? sourceCaptureMs! - firstCaptureMs! : arrivalMs - firstArrivalMs;
+        const sourceMediaTimeMs = Number.isFinite(metadata.mediaTime) ? metadata.mediaTime * 1000 : undefined;
+        timeline ??= sourceCaptureMs !== undefined
+          ? { clock: "source-capture", originMs: sourceCaptureMs }
+          : { clock: "callback-arrival", originMs: arrivalMs };
+
+        let raw: number;
+        let basis: "source-capture" | "callback-arrival";
+        if (timeline.clock === "source-capture" && sourceCaptureMs !== undefined) {
+          raw = sourceCaptureMs - timeline.originMs;
+          basis = "source-capture";
+        } else if (timeline.clock === "callback-arrival") {
+          raw = arrivalMs - timeline.originMs;
+          basis = "callback-arrival";
+        } else {
+          // Capture time missing on a capture-clock session: continue from the
+          // previous frame by the arrival interval instead of switching clocks.
+          raw = previous ? previous.timestampMs + (arrivalMs - previous.arrivalMs) : 0;
+          basis = "callback-arrival";
+        }
         // Perception requires strictly increasing timestamps.
-        const timestampMs = Math.max(raw, lastTimestamp + 0.001);
-        lastTimestamp = timestampMs;
+        const timestampMs = previous ? Math.max(raw, previous.timestampMs + 0.001) : raw;
+        previous = { timestampMs, arrivalMs };
 
         const missed = lastPresented === null ? 0 : Math.max(0, metadata.presentedFrames - lastPresented - 1);
         lastPresented = metadata.presentedFrames;
@@ -105,7 +120,12 @@ export class CameraFrameSource implements FrameSource {
         const frame: CapturedFrame = {
           index: index++,
           timestampMs,
-          timing: { basis, sourceCaptureMs, arrivalMs },
+          timing: {
+            basis,
+            ...(sourceCaptureMs !== undefined ? { sourceCaptureMs } : {}),
+            ...(sourceMediaTimeMs !== undefined ? { sourceMediaTimeMs } : {}),
+            arrivalMs,
+          },
           image: video,
           width: metadata.width,
           height: metadata.height,

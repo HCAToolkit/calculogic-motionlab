@@ -29,8 +29,8 @@ export function StatusLine() {
   return (
     <div className="status-line">
       <span>Model: {provider.description} — {provider.status}</span>
-      {provider.status === "ready" && provider.modelHashMatches === false && (
-        <span className="error">Model file differs from the pinned version: results may not match other recordings.</span>
+      {provider.status === "ready" && provider.modelVerification === "custom-unverified" && (
+        <span className="error">Custom model (unverified): results are not comparable with standard recordings.</span>
       )}
       <span>{sourceText}</span>
       <span>Frames: {stats.framesProcessed}</span>

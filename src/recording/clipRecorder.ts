@@ -1,4 +1,4 @@
-import type { CapturedFrame } from "../capture/capturedFrame";
+import { frameInfoOf, type CapturedFrame, type FrameInfo } from "../capture/capturedFrame";
 import type { PerceptionFrame } from "../perception/observations/landmarkObservations";
 import {
   CLIP_FILES,
@@ -43,7 +43,8 @@ export interface ClipRecorderOptions {
 export class ClipRecorder {
   private readonly frames: ClipFrameEntry[] = [];
   private rawMeta: ClipManifest["rawObservations"] = null;
-  private firstFrame: CapturedFrame | null = null;
+  /** Timing and size of the first recorded frame. Never the frame itself: its image is borrowed. */
+  private firstFrame: FrameInfo | null = null;
   private writeQueue: Promise<void> = Promise.resolve();
   private pendingWrites = 0;
   private framesSkipped = 0;
@@ -89,15 +90,15 @@ export class ClipRecorder {
       return;
     }
 
-    const first = (this.firstFrame ??= frame);
+    const first = (this.firstFrame ??= frameInfoOf(frame));
     const index = this.frames.length;
     const timestampMs = frame.timestampMs - first.timestampMs;
     const file = frameFileName(index);
     const { timing } = frame;
-    const sourceCaptureOffsetMs =
-      timing.sourceCaptureMs !== undefined && first.timing.sourceCaptureMs !== undefined
-        ? timing.sourceCaptureMs - first.timing.sourceCaptureMs
-        : undefined;
+    const offset = (value: number | undefined, origin: number | undefined) =>
+      value !== undefined && origin !== undefined ? value - origin : undefined;
+    const sourceCaptureOffsetMs = offset(timing.sourceCaptureMs, first.timing.sourceCaptureMs);
+    const sourceMediaTimeOffsetMs = offset(timing.sourceMediaTimeMs, first.timing.sourceMediaTimeMs);
     this.frames.push({
       index,
       timestampMs,
@@ -105,6 +106,7 @@ export class ClipRecorder {
       timing: {
         basis: timing.basis === "recorded" ? "callback-arrival" : timing.basis,
         ...(sourceCaptureOffsetMs !== undefined ? { sourceCaptureOffsetMs } : {}),
+        ...(sourceMediaTimeOffsetMs !== undefined ? { sourceMediaTimeOffsetMs } : {}),
         arrivalOffsetMs: timing.arrivalMs - first.timing.arrivalMs,
       },
       sourceMissedBefore: frame.missedSincePrevious,

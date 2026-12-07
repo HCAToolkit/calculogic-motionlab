@@ -34,12 +34,24 @@ export type TimestampBasis =
   /** Taken from a recording's manifest. */
   | "recorded";
 
+/**
+ * The original timing measurements of one frame, kept independently of the
+ * session timeline (`timestampMs`). The timeline's clock is fixed by the
+ * session's first frame; `basis` says what this particular timestamp came from.
+ */
 export interface FrameTiming {
   readonly basis: TimestampBasis;
   /** When the source captured the frame (performance.now timebase), if the source reports it. */
   readonly sourceCaptureMs?: number;
+  /** The frame's position on the video's own media timeline, in ms, if the source reports it. */
+  readonly sourceMediaTimeMs?: number;
   /** When the app received the frame (performance.now timebase). */
   readonly arrivalMs: number;
+}
+
+/** The retainable part of a frame (drops the borrowed image). */
+export function frameInfoOf({ image: _image, ...info }: CapturedFrame): FrameInfo {
+  return info;
 }
 
 export type FrameConsumer = (frame: CapturedFrame) => void | Promise<void>;

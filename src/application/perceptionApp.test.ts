@@ -156,4 +156,58 @@ describe("PerceptionApp commands", () => {
     expect(ready.app.state.getState().lastError).toMatch(/Stop the current source/);
     expect(cameras).toHaveLength(0);
   });
+
+  it("returns to idle when stopped while the replay is still opening", async () => {
+    const opening = deferred<{ source: FrameSource; clipName: string; frameCount: number }>();
+    const { app } = setup({ openReplay: () => opening.promise });
+    await app.initialize();
+    const replay = app.replayClip();
+    await flush();
+    expect(app.state.getState().source).toEqual({ status: "starting", kind: "replay" });
+    await app.stopSource();
+    const source = new ManualSource();
+    opening.resolve({ source, clipName: "clip", frameCount: 1 });
+    await replay;
+    expect(app.state.getState().source).toEqual({ status: "idle" });
+    expect(source.stopped).toBe(true);
+    await app.startCamera(); // the app is usable again
+    expect(app.state.getState().source).toEqual({ status: "starting", kind: "camera" });
+  });
+
+  it("returns to idle when a stopped replay then fails to open", async () => {
+    const opening = deferred<{ source: FrameSource; clipName: string; frameCount: number }>();
+    const { app } = setup({ openReplay: () => opening.promise });
+    await app.initialize();
+    const replay = app.replayClip();
+    await flush();
+    await app.stopSource();
+    opening.reject(new Error("bad manifest"));
+    await replay;
+    expect(app.state.getState().source).toEqual({ status: "idle" });
+    expect(app.state.getState().lastError).toBeNull();
+  });
+
+  it("never lets a cancelled recording start clobber a newer one", async () => {
+    const pickers = [deferred<FileSystemDirectoryHandle>(), deferred<FileSystemDirectoryHandle>()];
+    let pick = 0;
+    const createRecorder = vi.fn(async () => fakeRecorder());
+    const { app, cameras } = setup({ pickDirectory: () => pickers[pick++]!.promise, createRecorder });
+    await startCamera(app, cameras);
+
+    const first = app.startRecording(); // operation 1 waits in its picker
+    await app.stopRecording(); // cancels operation 1
+    expect(app.state.getState().recording).toEqual({ status: "idle" });
+    const second = app.startRecording(); // operation 2 waits in its picker
+    expect(app.state.getState().recording).toEqual({ status: "preparing" });
+
+    pickers[0]!.resolve(new FakeDirectoryHandle("one").asHandle());
+    await first;
+    expect(app.state.getState().recording).toEqual({ status: "preparing" }); // still operation 2's
+    expect(app.state.getState().lastError).toBeNull();
+
+    pickers[1]!.resolve(new FakeDirectoryHandle("two").asHandle());
+    await second;
+    expect(createRecorder).toHaveBeenCalledTimes(1);
+    expect(app.state.getState().recording).toEqual({ status: "recording", clipName: "clip-test" });
+  });
 });

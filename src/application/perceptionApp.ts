@@ -40,6 +40,13 @@ export const browserDependencies = (): PerceptionAppDependencies => ({
   clipStorageSupported: isClipStorageSupported(),
 });
 
+type RecordingCancelReason = "user" | "source-stopped";
+
+/** One startRecording call. Only the operation that is still pending may change recording state. */
+interface PendingRecordingStart {
+  cancelled: RecordingCancelReason | null;
+}
+
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -60,7 +67,8 @@ export class PerceptionApp {
   private recorder: ClipRecorderLike | null = null;
   private unsubscribeRecorder: (() => void) | null = null;
   private sourceSession = 0;
-  private recordingSession = 0;
+  /** The recording start in progress (folder picker or recorder creation), if any. */
+  private pendingRecordingStart: PendingRecordingStart | null = null;
 
   constructor(private readonly deps: PerceptionAppDependencies = browserDependencies()) {
     const delegate: InferenceDelegate = "GPU";
@@ -98,12 +106,11 @@ export class PerceptionApp {
     try {
       await provider.open();
       if (this.pipeline.activeProvider !== provider) return; // replaced while loading
-      const asset = provider.ref.provenance?.modelAsset;
       this.state.update({
         provider: {
           status: "ready",
           description: provider.ref.model,
-          modelHashMatches: asset ? asset.sha256 === asset.expectedSha256 : null,
+          modelVerification: provider.ref.provenance?.modelAsset.verification ?? null,
         },
       });
     } catch (error) {
@@ -123,28 +130,40 @@ export class PerceptionApp {
     );
   }
 
-  /** Must be called from a user gesture (it opens a folder picker). */
+  /**
+   * Must be called from a user gesture (it opens a folder picker).
+   * Owns the source state until the replay is handed to the pipeline,
+   * including settling a stop that arrives while the clip is opening.
+   */
   async replayClip(): Promise<void> {
     if (!this.canStartSource()) return;
     if (!this.deps.clipStorageSupported) return this.fail("Replay needs Chrome or Edge (File System Access API).");
     const session = ++this.sourceSession;
+    const cancelled = () => session !== this.sourceSession;
     this.state.update({ source: { status: "selecting", kind: "replay" }, lastError: null });
+
+    let replay: OpenedReplay;
     try {
       const dir = await this.deps.pickDirectory("read");
-      if (session !== this.sourceSession) return;
+      if (cancelled()) return; // stopSource already returned the state to idle
       this.state.update({ source: { status: "starting", kind: "replay" } });
-      const replay = await this.deps.openReplay(dir, this.state.getState().replayPacing);
-      if (session !== this.sourceSession) return;
-      this.runSource(session, "replay", replay.source, () =>
-        this.state.update({
-          source: { status: "running", kind: "replay", clipName: replay.clipName, frameCount: replay.frameCount },
-        }),
-      );
+      replay = await this.deps.openReplay(dir, this.state.getState().replayPacing);
     } catch (error) {
-      if (session !== this.sourceSession) return;
+      if (cancelled()) return this.settleCancelledStart();
       this.state.update({ source: { status: "idle" } });
       if (!isAbort(error)) this.fail(message(error));
+      return;
     }
+
+    if (cancelled()) {
+      replay.source.stop();
+      return this.settleCancelledStart();
+    }
+    this.runSource(session, "replay", replay.source, () =>
+      this.state.update({
+        source: { status: "running", kind: "replay", clipName: replay.clipName, frameCount: replay.frameCount },
+      }),
+    );
   }
 
   setReplayPacing(replayPacing: ReplayPacing): void {
@@ -162,7 +181,16 @@ export class PerceptionApp {
     }
     this.state.update({ source: { status: "stopping", kind: source.kind } });
     this.pipeline.stop();
-    await this.stopRecording();
+    await this.stopRecording("source-stopped");
+  }
+
+  /**
+   * Finishes a stop that arrived before the source reached the pipeline
+   * (nothing else will). No new source can start while "stopping", so this
+   * cannot clobber a newer source.
+   */
+  private settleCancelledStart(): void {
+    if (this.state.getState().source.status === "stopping") this.state.update({ source: { status: "idle" } });
   }
 
   private canStartSource(): boolean {
@@ -190,7 +218,7 @@ export class PerceptionApp {
       .catch((error: unknown) => this.fail(`${kind === "camera" ? "Camera" : "Replay"} stopped: ${message(error)}`))
       .finally(async () => {
         unsubscribe();
-        await this.stopRecording();
+        await this.stopRecording("source-stopped");
         this.state.update({ source: { status: "idle" } });
       });
   }
@@ -205,31 +233,40 @@ export class PerceptionApp {
     if (!this.deps.clipStorageSupported) return this.fail("Recording needs Chrome or Edge (File System Access API).");
 
     const sourceSession = this.sourceSession;
-    const recordingSession = ++this.recordingSession;
-    const stillWanted = () => sourceSession === this.sourceSession && recordingSession === this.recordingSession;
+    const operation: PendingRecordingStart = { cancelled: null };
+    this.pendingRecordingStart = operation;
     this.state.update({ recording: { status: "preparing" }, lastError: null });
 
-    const cancelled = () => {
-      this.leavePreparing();
-      if (sourceSession !== this.sourceSession) this.fail("The camera stopped before recording began, so nothing was recorded.");
+    /** True (and reported) when this operation may no longer proceed. */
+    const abandoned = (): boolean => {
+      if (!operation.cancelled && sourceSession !== this.sourceSession) this.cancelPendingStart("source-stopped");
+      if (!operation.cancelled) return false;
+      if (operation.cancelled === "source-stopped") {
+        this.fail("The camera stopped before recording began, so nothing was recorded.");
+      }
+      return true;
     };
 
     let recorder: ClipRecorderLike;
     try {
       const parent = await this.deps.pickDirectory("readwrite");
-      if (!stillWanted()) return cancelled();
+      if (abandoned()) return;
       recorder = await this.deps.createRecorder(parent);
     } catch (error) {
-      this.leavePreparing();
-      if (!isAbort(error)) this.fail(message(error));
+      if (this.pendingRecordingStart === operation) {
+        this.pendingRecordingStart = null;
+        this.state.update({ recording: { status: "idle" } });
+        if (!isAbort(error)) this.fail(message(error));
+      }
       return;
     }
 
-    if (!stillWanted()) {
+    if (abandoned()) {
       await recorder.abort();
-      return cancelled();
+      return;
     }
 
+    this.pendingRecordingStart = null;
     this.recorder = recorder;
     this.unsubscribeRecorder = this.pipeline.subscribe(({ frame, perception }) => {
       try {
@@ -242,13 +279,14 @@ export class PerceptionApp {
     this.state.update({ recording: { status: "recording", clipName: recorder.clipName } });
   }
 
-  async stopRecording(): Promise<void> {
-    this.recordingSession++;
-    const recorder = this.recorder;
-    if (!recorder) {
-      if (this.state.getState().recording.status === "preparing") this.state.update({ recording: { status: "idle" } });
+  /** Stops (or cancels the start of) the current recording. */
+  async stopRecording(reason: RecordingCancelReason = "user"): Promise<void> {
+    if (this.pendingRecordingStart) {
+      this.cancelPendingStart(reason);
       return;
     }
+    const recorder = this.recorder;
+    if (!recorder) return;
     this.recorder = null;
     this.unsubscribeRecorder?.();
     this.unsubscribeRecorder = null;
@@ -269,13 +307,16 @@ export class PerceptionApp {
     }
   }
 
-  get recorderProgress() {
-    return this.recorder?.progress ?? null;
+  private cancelPendingStart(reason: RecordingCancelReason): void {
+    const pending = this.pendingRecordingStart;
+    if (!pending) return;
+    pending.cancelled = reason;
+    this.pendingRecordingStart = null;
+    this.state.update({ recording: { status: "idle" } });
   }
 
-  /** Leaves "preparing" after a start that did not complete. */
-  private leavePreparing(): void {
-    if (this.state.getState().recording.status === "preparing") this.state.update({ recording: { status: "idle" } });
+  get recorderProgress() {
+    return this.recorder?.progress ?? null;
   }
 
   // ---- errors ---------------------------------------------------------------

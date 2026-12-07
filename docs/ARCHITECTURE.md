@@ -28,7 +28,9 @@ FrameSource (camera | clip replay)
 - **Frame images** live only for the duration of their delivery. The pipeline retains image-free snapshots; consumers that need pixels copy them during delivery. This keeps the viewer's image and its landmarks from the same frame.
 - **Frame sources** own their whole lifecycle: startup, consumer errors, stop at any point, and release of the camera. A consumer error rejects the run.
 - **Commands** in `PerceptionApp` enforce their own preconditions, use transitional states (`selecting`, `starting`, `stopping`, `preparing`, `finishing`), and re-check after every await using session counters. Stopping a source stops frames before finishing a recording.
-- **Time:** frames carry a session timestamp (fed to perception) plus its basis, the camera capture time when available, and the arrival time.
+- **Time:** frames carry a session timestamp (fed to perception) plus its basis, and keep the original measurements separately: camera capture time, video media time (when reported) and arrival time. The timeline's clock is fixed by the first frame; a frame missing capture time continues the timeline by its arrival interval rather than switching clocks.
+- **Recording start** is an explicit pending operation. Only the operation that is still pending may change recording state, and it records why it was cancelled (user, or source stopped).
+- **Replay start** owns the source state until the source reaches the pipeline, including settling a stop that arrives while the clip opens.
 
 ## Representations
 

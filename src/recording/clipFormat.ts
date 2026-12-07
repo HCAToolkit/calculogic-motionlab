@@ -41,6 +41,8 @@ export interface ClipFrameEntry {
     readonly basis: Exclude<TimestampBasis, "recorded">;
     /** Camera capture time relative to the first recorded frame's, when the camera reported it. */
     readonly sourceCaptureOffsetMs?: number;
+    /** Video media time relative to the first recorded frame's, when reported. */
+    readonly sourceMediaTimeOffsetMs?: number;
     /** App arrival time relative to the first recorded frame's. */
     readonly arrivalOffsetMs: number;
   };

@@ -11,7 +11,7 @@ Shared instructions for every AI assistant working in this repository (Claude Co
 
 ## Prioritization
 
-- Use return on investment as the main lens: the change that unlocks the most working functionality for the least added complexity goes first.
+- Use return on investment (ROI) as the primary prioritization lens, balancing immediate functionality with clean ownership boundaries, modular decomposition, future extraction paths, deterministic organization, extensibility, semantic fidelity, and long-term maintenance costs. Prefer the smallest implementation that preserves these qualities without introducing speculative infrastructure.
 - Build vertical slices (a narrow feature working end to end) before horizontal infrastructure.
 - Do not add speculative infrastructure: no registries, schedulers, worker pools, fusion frameworks or plugin systems before a concrete feature needs them. Document intended boundaries in `docs/ARCHITECTURE.md` instead.
 - A module gets a folder when it gets its first working feature.
@@ -34,7 +34,7 @@ Shared instructions for every AI assistant working in this repository (Claude Co
 
 ## Reproducibility
 
-- Pin model assets to versioned URLs and record their hash, runtime version and configuration with every recording.
+- Pin model assets to versioned URLs and record their hash, runtime version and configuration with every recording. A standard model whose hash does not match is refused; an explicitly chosen experimental model may load, marked unverified.
 - Replay guarantees identical inputs, not identical outputs: GPU results can differ between machines. CPU is the repeatable baseline.
 - Validate files read from disk (clip manifests) at runtime instead of trusting TypeScript types.
 
