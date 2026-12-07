@@ -1,0 +1,62 @@
+import type { InferenceDelegate } from "../perception/providers/mediapipe/visionRuntime";
+import type { ReplayPacing } from "../recording/clipReplaySource";
+import { useAppState, usePerceptionApp } from "./appContext";
+
+export function ControlBar() {
+  const app = usePerceptionApp();
+  const { source, provider, delegate, recording, replayPacing, clipStorageSupported } = useAppState();
+  const idle = source.status === "idle";
+  const ready = provider.status === "ready";
+  const cameraRunning = source.status === "running" && source.kind === "camera";
+  const isRecording = recording.status === "recording";
+
+  return (
+    <div className="control-bar">
+      <div className="group">
+        <button disabled={!idle || !ready} onClick={() => void app.startCamera()}>Start camera</button>
+        <button disabled={!idle || !ready || !clipStorageSupported} onClick={() => void app.replayClip()}>Replay clip…</button>
+        <button disabled={idle} onClick={() => void app.stopSource()}>Stop</button>
+      </div>
+
+      <div className="group">
+        {isRecording ? (
+          <button className="danger" onClick={() => void app.stopRecording()}>Stop recording</button>
+        ) : (
+          <button
+            disabled={!cameraRunning || !clipStorageSupported || recording.status === "finishing"}
+            onClick={() => void app.startRecording()}
+          >
+            Record clip…
+          </button>
+        )}
+      </div>
+
+      <div className="group">
+        <label>
+          Delegate
+          <select
+            value={delegate}
+            disabled={!idle}
+            onChange={(e) => void app.setDelegate(e.target.value as InferenceDelegate)}
+          >
+            <option value="GPU">GPU</option>
+            <option value="CPU">CPU (more repeatable)</option>
+          </select>
+        </label>
+        <label>
+          Replay pacing
+          <select
+            value={replayPacing}
+            disabled={!idle}
+            onChange={(e) => app.setReplayPacing(e.target.value as ReplayPacing)}
+          >
+            <option value="realtime">Real time</option>
+            <option value="as-fast-as-possible">As fast as possible</option>
+          </select>
+        </label>
+      </div>
+
+      {!clipStorageSupported && <span className="note">Recording and replay need Chrome or Edge.</span>}
+    </div>
+  );
+}
