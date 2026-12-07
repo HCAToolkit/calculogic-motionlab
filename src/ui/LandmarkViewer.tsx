@@ -1,5 +1,7 @@
 import { useEffect, useRef } from "react";
-import { drawResult } from "../diagnostics/drawObservations";
+import type { PipelineSnapshot } from "../application/perceptionPipeline";
+import { frameInfoOf } from "../capture/capturedFrame";
+import { drawSnapshot } from "../diagnostics/drawObservations";
 import { usePerceptionApp } from "./appContext";
 
 interface Props {
@@ -7,7 +9,12 @@ interface Props {
   readonly selectedKey: string | null;
 }
 
-/** Draws the latest pipeline result on its own animation loop, outside React rendering. */
+/**
+ * Shows each frame together with the observations made on that exact frame.
+ * During delivery (the only time the frame image is valid) it copies the
+ * pixels into its own preview canvas; its animation loop then draws that copy
+ * and the matching snapshot, outside React rendering.
+ */
 export function LandmarkViewer({ showFace, selectedKey }: Props) {
   const app = usePerceptionApp();
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -15,22 +22,43 @@ export function LandmarkViewer({ showFace, selectedKey }: Props) {
   options.current = { showFace, selectedKey };
 
   useEffect(() => {
+    const preview = document.createElement("canvas");
+    const previewCtx = preview.getContext("2d");
+    let shown: PipelineSnapshot | null = null;
+    let pending: PipelineSnapshot | null = null;
+
+    const unsubscribe = app.pipeline.subscribe(({ frame, perception, measurements }) => {
+      if (!previewCtx) return;
+      if (preview.width !== frame.width || preview.height !== frame.height) {
+        preview.width = frame.width;
+        preview.height = frame.height;
+      }
+      previewCtx.drawImage(frame.image, 0, 0, frame.width, frame.height);
+      pending = { frame: frameInfoOf(frame), perception, measurements };
+    });
+
     let frameId = 0;
     const draw = () => {
       const canvas = canvasRef.current;
-      const result = app.pipeline.latest;
       const ctx = canvas?.getContext("2d");
-      if (canvas && ctx && result) {
-        if (canvas.width !== result.frame.width || canvas.height !== result.frame.height) {
-          canvas.width = result.frame.width;
-          canvas.height = result.frame.height;
+      if (pending) {
+        shown = pending;
+        pending = null;
+      }
+      if (canvas && ctx && shown) {
+        if (canvas.width !== shown.frame.width || canvas.height !== shown.frame.height) {
+          canvas.width = shown.frame.width;
+          canvas.height = shown.frame.height;
         }
-        drawResult(ctx, result, options.current);
+        drawSnapshot(ctx, preview, shown, options.current);
       }
       frameId = requestAnimationFrame(draw);
     };
     frameId = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(frameId);
+    return () => {
+      unsubscribe();
+      cancelAnimationFrame(frameId);
+    };
   }, [app]);
 
   return <canvas ref={canvasRef} className="viewer" width={1280} height={720} />;

@@ -9,13 +9,15 @@ export function ControlBar() {
   const ready = provider.status === "ready";
   const cameraRunning = source.status === "running" && source.kind === "camera";
   const isRecording = recording.status === "recording";
+  const recordingBusy = recording.status === "preparing" || recording.status === "finishing";
+  const stoppable = source.status !== "idle" && source.status !== "stopping";
 
   return (
     <div className="control-bar">
       <div className="group">
         <button disabled={!idle || !ready} onClick={() => void app.startCamera()}>Start camera</button>
         <button disabled={!idle || !ready || !clipStorageSupported} onClick={() => void app.replayClip()}>Replay clip…</button>
-        <button disabled={idle} onClick={() => void app.stopSource()}>Stop</button>
+        <button disabled={!stoppable} onClick={() => void app.stopSource()}>Stop</button>
       </div>
 
       <div className="group">
@@ -23,7 +25,7 @@ export function ControlBar() {
           <button className="danger" onClick={() => void app.stopRecording()}>Stop recording</button>
         ) : (
           <button
-            disabled={!cameraRunning || !clipStorageSupported || recording.status === "finishing"}
+            disabled={!cameraRunning || !clipStorageSupported || recordingBusy}
             onClick={() => void app.startRecording()}
           >
             Record clip…

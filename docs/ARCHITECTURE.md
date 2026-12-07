@@ -18,14 +18,25 @@ FrameSource (camera | clip replay)
   → PerceptionPipeline
       → PerceptionProvider (Holistic) → PerceptionFrame { observations, source output }
       → LandmarkMeasurer                → FrameMeasurements (calculated)
-  → listeners: ClipRecorder, LandmarkViewer (sampled), InspectorPanel (sampled)
+  → delivery to listeners (frame image valid only during the call):
+      ClipRecorder (copies pixels), LandmarkViewer (copies a preview)
+  → retained PipelineSnapshot (image-free): InspectorPanel, StatusLine (sampled)
 ```
+
+## Lifetimes and lifecycles
+
+- **Frame images** live only for the duration of their delivery. The pipeline retains image-free snapshots; consumers that need pixels copy them during delivery. This keeps the viewer's image and its landmarks from the same frame.
+- **Frame sources** own their whole lifecycle: startup, consumer errors, stop at any point, and release of the camera. A consumer error rejects the run.
+- **Commands** in `PerceptionApp` enforce their own preconditions, use transitional states (`selecting`, `starting`, `stopping`, `preparing`, `finishing`), and re-check after every await using session counters. Stopping a source stops frames before finishing a recording.
+- **Time:** frames carry a session timestamp (fed to perception) plus its basis, and keep the original measurements separately: camera capture time, video media time (when reported) and arrival time. The timeline's clock is fixed by the first frame; a frame missing capture time continues the timeline by its arrival interval rather than switching clocks.
+- **Recording start** is an explicit pending operation. Only the operation that is still pending may change recording state, and it records why it was cancelled (user, or source stopped).
+- **Replay start** owns the source state until the source reaches the pipeline, including settling a stop that arrives while the clip opens.
 
 ## Representations
 
 | Representation | Meaning | Status |
 |---|---|---|
-| `LandmarkObservation` | Anatomical points a model estimated from an image | Draft, implemented |
+| `LandmarkObservation` | Anatomical points a model estimated from an image | Draft, implemented (image-normalized and world-metric references) |
 | `TrackerObservation` | Measurements from one physical tracker (SolarXR) | Future |
 | `SkeletonObservation` | A pose another system already solved (SlimeVR over VMC) | Future |
 | `SolvedPose` | A pose this app solved | Future (finger solver) |
@@ -59,6 +70,13 @@ FrameSource (camera | clip replay)
 12. Object detection, then segmentation
 13. SolarXR per-tracker access, if fusion needs it
 14. Custom MediaPipe graphs, only if justified
+
+## Deferred on purpose
+
+- Fuller coordinate semantics (units, axis convention, handedness, transforms): introduced by the finger solver, as it needs them.
+- Web Worker inference: after measuring responsiveness on real hardware.
+- Provider registry and multi-provider scheduling: with the second provider.
+- Reliability scoring beyond raw measurements: once there is tracking evidence to base it on.
 
 ## Open questions (don't block anything)
 

@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { inspectResult, summarizeSourceOutput, type ObservationSection } from "../diagnostics/landmarkInspection";
+import { inspectSnapshot, summarizeSourceOutput, type ObservationSection } from "../diagnostics/landmarkInspection";
 import { usePerceptionApp, useSampled } from "./appContext";
 
 interface Props {
@@ -18,7 +18,7 @@ export function InspectorPanel({ selectedKey, onSelect, frozen }: Props) {
   if (!frozen && frozenResult !== sampled) setFrozenResult(sampled);
   const result = frozen ? frozenResult : sampled;
 
-  const sections = useMemo(() => (result ? inspectResult(result) : []), [result]);
+  const sections = useMemo(() => (result ? inspectSnapshot(result) : []), [result]);
   const selected = sections.find((s) => s.key === selectedKey) ?? sections[0] ?? null;
 
   if (!result) return <aside className="inspector empty">No observations yet. Start the camera or replay a clip.</aside>;

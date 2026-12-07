@@ -3,7 +3,7 @@
  * signals and app-calculated measurements visibly separate.
  */
 
-import type { PipelineResult } from "../application/perceptionPipeline";
+import type { PipelineSnapshot } from "../application/perceptionPipeline";
 import { observationKey, type LandmarkObservation } from "../perception/observations/landmarkObservations";
 import { pointName } from "../perception/observations/landmarkSchemas";
 import type { PointMeasurement } from "../perception/landmarkMeasurements";
@@ -33,7 +33,7 @@ function titleOf(observation: LandmarkObservation): string {
   return observation.kind === "body" ? "Body" : "Face";
 }
 
-export function inspectResult(result: PipelineResult): ObservationSection[] {
+export function inspectSnapshot(result: PipelineSnapshot): ObservationSection[] {
   return result.perception.observations.map((observation) => {
     const key = observationKey(observation);
     const measured = result.measurements.get(key) ?? null;

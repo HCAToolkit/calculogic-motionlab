@@ -18,7 +18,13 @@ npm run dev
 
 Then open http://localhost:5173.
 
-`npm run dev` and `npm run build` copy MediaPipe's WebAssembly runtime into `public/mediapipe-wasm`, so it's served locally. The Holistic model (~14 MB) downloads from Google's model storage on first load.
+`npm run dev` and `npm run build` copy MediaPipe's WebAssembly runtime into `public/mediapipe-wasm`, so it's served locally. The Holistic model (~14 MB) downloads from Google's model storage on first load. It's pinned to model version 1 and checked against a known SHA-256 hash; if the file differs, the model is refused rather than loaded.
+
+To typecheck and run the tests:
+
+```bash
+npm run check
+```
 
 ## What you can do
 
@@ -32,16 +38,22 @@ Then open http://localhost:5173.
 - **Replay clip…:** pick a clip folder. Its frames run through perception again with their original timestamps. No frames are dropped, and tracking state resets first, so every replay sees the same input.
 - **Delegate:** GPU is faster. CPU is more repeatable between replays.
 
-## Clip format (v1)
+## Clip format (v2)
 
 ```
-clip-YYYY-MM-DD_HH-MM-SS/
-  manifest.json            frame list with timestamps, source size, encoding, provider
+clip-YYYY-MM-DD_HH-MM-SS-mmm/
+  manifest.json            frames with timestamps, timing and missed-frame counts; source size; encoding; model provenance
   frames/000000.jpg        source frames as perception saw them (JPEG q0.92)
   raw-observations.jsonl   one line per frame: the provider's original output
 ```
 
-Replayed frames are the decoded JPEGs, so a replay differs slightly from the live run. Compare replays with each other, on the same machine and delegate. See `src/recording/clipFormat.ts`.
+- Each frame records its timestamp basis (camera capture time when the browser reports it, otherwise callback arrival), plus how many camera frames perception missed and how many the recorder skipped before it.
+- The manifest records the exact model: runtime version, model URL, SHA-256 hash and settings.
+- Replay validates the manifest before using it.
+- Replay feeds identical inputs, but outputs can still differ between GPUs. Compare replays with each other on the same machine and delegate; CPU is the most repeatable. The decoded JPEGs also differ slightly from the live run.
+- Keep clips outside the repository. `.gitignore` excludes `clip-*/` folders in case one lands inside it.
+
+See `src/recording/clipFormat.ts`.
 
 ## Layout
 
@@ -56,9 +68,10 @@ src/
   recording/     clip format, recorder, replay source
   diagnostics/   inspection rows and overlay drawing (no React)
   ui/            React components
+  testSupport/   in-memory fakes used by the tests
 ```
 
-`docs/ARCHITECTURE.md` explains the boundaries, and where future modules will go once they have a first feature slice.
+`AGENTS.md` holds the shared rules for every AI assistant working in the repo. `docs/ARCHITECTURE.md` explains the boundaries, and where future modules will go once they have a first feature slice.
 
 ## Known limits of this slice
 

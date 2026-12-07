@@ -3,26 +3,40 @@ import type { ReplayPacing } from "../recording/clipReplaySource";
 
 /**
  * Low-frequency application state (changes on commands, not per frame).
- * Per-frame data (latest result, stats) is read from the pipeline directly so
- * that inference never drives React re-renders.
+ * Per-frame data (latest snapshot, stats) is read from the pipeline directly
+ * so that inference never drives React re-renders.
+ *
+ * Transitional states (selecting, starting, stopping, preparing, finishing)
+ * are real states: commands check them, so overlapping operations from the UI
+ * or a future MCP client cannot interleave.
  */
+
+export type SourceKind = "camera" | "replay";
 
 export type SourceState =
   | { readonly status: "idle" }
-  | { readonly status: "starting"; readonly kind: "camera" | "replay" }
+  | { readonly status: "selecting"; readonly kind: "replay" }
+  | { readonly status: "starting"; readonly kind: SourceKind }
   | { readonly status: "running"; readonly kind: "camera" }
-  | { readonly status: "running"; readonly kind: "replay"; readonly clipName: string; readonly frameCount: number };
+  | { readonly status: "running"; readonly kind: "replay"; readonly clipName: string; readonly frameCount: number }
+  | { readonly status: "stopping"; readonly kind: SourceKind };
 
 export type ProviderState =
   | { readonly status: "loading"; readonly description: string }
-  | { readonly status: "ready"; readonly description: string }
+  | {
+      readonly status: "ready";
+      readonly description: string;
+      /** null when the provider reports no model provenance. */
+      readonly modelVerification: "verified" | "custom-unverified" | null;
+    }
   | { readonly status: "error"; readonly description: string; readonly error: string };
 
 export type RecordingState =
   | { readonly status: "idle" }
+  | { readonly status: "preparing" }
   | { readonly status: "recording"; readonly clipName: string }
   | { readonly status: "finishing"; readonly clipName: string }
-  | { readonly status: "saved"; readonly clipName: string; readonly frameCount: number };
+  | { readonly status: "saved"; readonly clipName: string; readonly frameCount: number; readonly framesSkipped: number };
 
 export interface AppState {
   readonly source: SourceState;

@@ -1,0 +1,83 @@
+import type { CapturedFrame, FrameConsumer, FrameSource } from "../capture/capturedFrame";
+import type { PerceptionFrame, ProviderRef } from "../perception/observations/landmarkObservations";
+import type { PerceptionCapability, PerceptionProvider } from "../perception/perceptionProvider";
+
+export function deferred<T = void>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+/** Lets queued promise callbacks run. */
+export const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+export function makeFrame(index: number, overrides: Partial<CapturedFrame> = {}): CapturedFrame {
+  return {
+    index,
+    timestampMs: index * 33,
+    timing: { basis: "source-capture", sourceCaptureMs: 1000 + index * 33, arrivalMs: 1005 + index * 33 },
+    image: {} as ImageBitmap,
+    width: 640,
+    height: 480,
+    missedSincePrevious: 0,
+    ...overrides,
+  };
+}
+
+export class FakeProvider implements PerceptionProvider {
+  readonly capabilities: readonly PerceptionCapability[] = ["body-landmarks"];
+  ref: ProviderRef = { id: "fake", model: "fake model" };
+  openGate: Promise<void> = Promise.resolve();
+  processError: unknown = null;
+  opened = 0;
+  closed = 0;
+
+  async open(): Promise<void> {
+    this.opened++;
+    await this.openGate;
+  }
+  async resetSession(): Promise<void> {}
+  process(frame: CapturedFrame): PerceptionFrame {
+    if (this.processError) throw this.processError;
+    return {
+      frameIndex: frame.index,
+      timestampMs: frame.timestampMs,
+      provider: this.ref,
+      inferenceMs: 1,
+      observations: [],
+      source: { format: "fake", output: { frame: frame.index } },
+    };
+  }
+  close(): void {
+    this.closed++;
+  }
+}
+
+/** A frame source the test drives by hand. */
+export class ManualSource implements FrameSource {
+  readonly kind = "camera" as const;
+  stopped = false;
+  private consumer: FrameConsumer | null = null;
+  private ended = deferred();
+
+  run(consumer: FrameConsumer): Promise<void> {
+    this.consumer = consumer;
+    if (this.stopped) this.ended.resolve();
+    return this.ended.promise;
+  }
+  async push(frame: CapturedFrame): Promise<void> {
+    if (!this.consumer) throw new Error("source not running");
+    await this.consumer(frame);
+  }
+  fail(error: unknown): void {
+    this.ended.reject(error);
+  }
+  stop(): void {
+    this.stopped = true;
+    this.ended.resolve();
+  }
+}
