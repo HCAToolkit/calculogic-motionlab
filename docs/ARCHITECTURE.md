@@ -209,9 +209,9 @@ Contracts get a revision pass at every new consumer.
 
 Recorded as observed on the owner's hardware. Causes are not assumed; each is to be settled with recordings and comparative tests before code changes.
 
-**Setup:** a dedicated Warudo test scene (character, camera, one VMC receiver mapped to left and right fingers only), kept separate from the streaming scene. Reusing the streaming scene's receiver bent the whole body, because that receiver was still mapped to body parts MotionLab doesn't send. In the test scene the body stays in T-pose, as expected for finger-only output.
+**Setup:** a dedicated Warudo test scene (character, camera, one VMC receiver mapped to left and right fingers only), kept separate from the streaming scene. Reusing the streaming scene's receiver bent the whole body. That is consistent with the receiver still being mapped to body parts MotionLab doesn't send, but the cause wasn't isolated. In the test scene the body stays in T-pose, as expected for finger-only output.
 
-**Worked:** browser → bridge → Warudo end to end; finger rotations animate the avatar; 1,095 messages relayed with no drops, rejections or send errors; MotionLab affected no bones besides the fingers.
+**Worked:** browser → bridge → Warudo end to end; finger rotations animate the avatar; 1,095 messages relayed with no drops, rejections or send errors; MotionLab affected no bones besides the fingers; release appeared to work (preliminary: what the receiver did after release, and how long it took, weren't measured); fists showed positive flexion on both hands (preliminary).
 
 **Observed limitations:**
 
@@ -219,10 +219,12 @@ Recorded as observed on the owner's hardware. Causes are not assumed; each is to
 |---|---|
 | Pinky sometimes bends unnaturally | landmark error, solver geometry (zero-twist knuckle), no plausibility limits |
 | Thumb accuracy depends heavily on viewing angle (also seen in other tracking apps) | depth uncertainty, fixed thumb rest direction, occlusion |
-| Fingers vibrate while moving | landmark jitter, no smoothing, about 6.6 processed updates per second |
+| Fingers vibrate while moving | landmark jitter, no smoothing, solver sensitivity; at about 6.6 processed updates per second motion is also stepped, which can look similar |
 | Finger curl gets less reliable at some palm orientations and viewing angles | foreshortening, occlusion, depth uncertainty |
-| Palm and wrist don't rotate on the avatar | by design: only finger bones are sent. The solver already computes a palm frame internally |
+| Palm and wrist don't rotate on the avatar | by design: only finger bones are sent. The solver computes a palm frame internally, but sending wrist rotation is more than exposing it: parent-relative rotation, avatar wrist rest calibration, coordinate transforms, loss and fallback, and an authority rule when another source (SlimeVR) drives the arms. Palm reconstruction and wrist tracking authority stay separate |
 | Tracking stops while the page is hidden | see known technical debt |
+
+Perceived motion quality is several distinct problems with different remedies: stepped motion (inference rate, interpolation), vibrating joints (temporal filtering, better reconstruction), sudden wrong rotations (reliability evaluation, anatomical constraints), freezing then jumping (runtime scheduling, freshness handling). A faster provider may look much smoother without removing landmark jitter.
 
 **Investigation candidates** (ordered later by ROI, after recordings): anatomical plausibility limits; chain-aware finger reconstruction; thumb-specific modelling and calibration; motion-adaptive smoothing; optional palm and wrist output; anatomical spatial reasoning as an extra constraint source; a desktop runtime independent of UI visibility.
 
@@ -243,11 +245,11 @@ Recorded as observed on the owner's hardware. Causes are not assumed; each is to
 - **Tracking stops when the browser page is hidden (confirmed on hardware).** Minimizing the browser, covering it with a fullscreen application, or switching tabs stopped finger output; the bridge relay count stopped rising with no errors, and the fingers jumped to a new pose when the page became visible again. Likely mechanism: the browser stops presenting video frames to a hidden or covered page, so `requestVideoFrameCallback` (`capture/cameraFrameSource.ts`) stops firing. With no frames, the hold never expires (see stall detection above), so the receiver keeps the last pose. Acceptable for development with the window visible; not for streaming. Addressed by the desktop runtime direction.
 - **Knuckle spread hidden at full curl:** with a zero-twist knuckle, sideways spread at the knuckle is invisible in the first finger bone at high flexion and shows up as hinge residual at the next joints. A synthetic check built with an anatomical spread-then-curl knuckle gave about 8° of residual at 10° spread and 80° curl, and 20° at 20° spread and 90° curl. That shows the solver causes some residual. It is not an upper bound, so observed residuals can't yet be split between the solver and the landmarks. Not yet a committed test.
 - **No anatomical plausibility check:** valid geometry can still be an implausible hand (extreme hyperextension or sideways bend). `hingeResidual` measures fit; joint limits and reliability scoring wait for real recordings.
-- **Hand chirality** is derived from MediaPipe's documented axes and checked only on synthetic hands. Verify on a real recording: with the palm to the camera, a fist must show positive flexion. If it shows negative (hyperextension), the palmar sign is inverted.
+- **Hand chirality** is derived from MediaPipe's documented axes. Preliminary real-world check: closed fists showed predominantly positive flexion on both hands, on screen and in Warudo. Still to confirm on recordings across palm orientations: a fist must show positive flexion; negative (hyperextension) would mean the palmar sign is inverted.
 
 ## Open questions (don't block anything)
 
-- What Warudo does with a hand MotionLab stops sending: keep the last pose, fall back to another tracking source, or reset. (First Warudo test: finger rotations arrive and are applied; release behaviour not yet checked.)
+- What exactly Warudo does with a hand MotionLab stops sending (keep the last pose, fall back to another source, return to neutral), and how long it takes. First test: release appeared to work; not yet measured.
 - Whether Warudo ignores VMC bone positions for fingers, as normalized-humanoid receivers usually do (MotionLab sends zero).
 - Which Warudo integration (if any) can supply avatar dimensions and skeleton measurements for retargeting ratios.
 - How well the fixed thumb rest direction matches common VRM avatars before calibration exists.
