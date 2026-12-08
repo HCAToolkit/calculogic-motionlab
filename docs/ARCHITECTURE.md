@@ -88,12 +88,14 @@ The idea comes from how artists build a 3D pose on paper. They don't place each 
 - *reconstructed*: the pose a solver settled on.
 A relationship computed only from the same landmarks is not independent evidence. Example: shoulder, elbow and wrist positions give the elbow angle directly, and the law of cosines on the same three points gives the same angle again. It becomes a check only when one side comes from elsewhere, such as a calibrated forearm length.
 
-**Reference frames, each with an explicit transform to the others:** physical webcam; reconstruction space; gravity (from an adjustable horizon guide, or a calibrated camera pitch and roll); body-relative frames (torso, pelvis, head, each limb) with lateral, vertical and front/back axes; external sensors (SlimeVR); avatar. The avatar's virtual camera in Warudo is separate: moving it for framing must never change tracking.
+**Reference frames, each with an explicit transform to the others:** physical webcam; reconstruction space; gravity (a calibrated camera pitch and roll; an adjustable horizon guide is a visual reference for relative measurements until it is calibrated against the camera's real orientation); body-relative frames (torso, pelvis, head, each limb) with lateral, vertical and front/back axes; external sensors (SlimeVR); avatar. The avatar's virtual camera in Warudo is separate: moving it for framing must never change tracking.
+
+*Possible integration:* external applications such as Warudo may supply virtual camera position, orientation, field of view and projection type, avatar skeleton dimensions, and their coordinate transforms. MotionLab can use these for projection comparisons, avatar visualization and spatial alignment through explicit transforms. They never gain authority over physical tracking.
 
 **Torso: shoulder, waist and hip references.** The torso is three stacked references, not one shoulder-to-hip rectangle: upper torso (shoulder line), waist, pelvis (hip line). Each has a centre, local axes, width and estimated depth, plus distances and angles to its neighbours. Together they separate leaning, side bending, twisting and perspective.
 - Shoulders and hips are observed. MediaPipe has no waist or spine landmarks, so the waist starts as an *inferred* reference, placed by an adjustable proportion between the two lines, and is labelled as inferred everywhere it appears.
-- An interpolated waist sits on the straight line between shoulders and hips, so on its own it adds no information about bending or twist. Twist and side bend are already measurable as the relative rotation of the shoulder line against the hip line.
-- The waist becomes real evidence when something observes it: SlimeVR chest, waist and hip trackers (the most direct source), user skeleton corrections, or silhouettes later.
+- An interpolated waist sits on the straight line between shoulders and hips, so on its own it adds no information about bending or twist. The relative rotation and tilt of the shoulder line against the hip line are evidence of twist and side bend, but two lines don't fully determine how the torso articulates between them (for example, the same lines fit different spine curves).
+- The waist gains evidence when something observes it: SlimeVR chest, waist and hip trackers, user skeleton corrections, or silhouettes later. SlimeVR's IMUs measure orientation; waist position, width and depth still come from reconstruction with anatomical dimensions and calibration.
 - Drawing stays simple: three lines, their centre points, optional axes.
 
 **Measurement kinds:**
@@ -106,7 +108,7 @@ A relationship computed only from the same landmarks is not independent evidence
 | Directional | front/back, local axes, orientation relative to the body and to gravity |
 | Projective | apparent length vs. expected length (foreshortening), above or below the horizon |
 
-**Monocular limits.** Apparent shortening of a limb gives how much it points toward or away from the camera, not which of the two. Artists settle that with overlap, context and the previous pose; MotionLab must keep both possibilities open until evidence decides. MediaPipe's world landmarks already estimate depth, and it is their least reliable axis. Absolute scale is a model guess (an average person) until the user's height calibrates it.
+**Monocular limits.** Apparent shortening of a limb gives how much it points toward or away from the camera, not which of the two. Artists settle that with overlap, context and the previous pose; MotionLab must keep both possibilities open until evidence decides. MediaPipe's world landmarks already estimate depth, and it is their least reliable axis. Absolute scale is a model guess (an average person). The user's height constrains scale; it doesn't by itself give the distance from the camera or resolve every depth ambiguity.
 
 **Calibration domains** (kept separate, because one profile can serve several avatars and gesture recognition):
 
@@ -117,7 +119,7 @@ A relationship computed only from the same landmarks is not independent evidence
 | Sensor | sensor mounting and alignment | SlimeVR tracker orientation |
 | Avatar | the avatar's rest pose and dimensions | the thumb's T-pose direction, forearm length |
 
-**Anatomical profile.** It starts from editable artistic proportions, and the user can refine it: enter a height, adjust proportions, or perform known contact poses (hand to cheek, hands together) until contact behaves correctly. Each value keeps its source and can be inspected, overridden or locked. Several estimates of a stable dimension can be reconciled with weights and outlier rejection. A pose-dependent conflict (a forearm that looks 40% longer for one frame) is evidence against the current pose, not a reason to change the profile. Rotations and front/back hypotheses are never averaged.
+**Anatomical profile.** It starts from editable artistic proportions, and the user can refine it: enter a height, adjust proportions, or perform known contact poses (hand to cheek, hands together) until contact behaves correctly. Each value keeps its source and can be inspected, overridden or locked. Several estimates of a stable dimension can be reconciled with weights and outlier rejection. A pose-dependent conflict (a forearm that looks 40% longer for one frame) is evidence against the current pose, not a reason to change the profile. Rotations need rotation-aware reconciliation (weighted quaternion averaging, interpolation or constrained optimization), never component-wise arithmetic on quaternions or Euler angles. Distinct front/back pose hypotheses stay separate until evidence selects one.
 
 **Skeleton editing.** The user can freeze a frame (live or from a recording) and drag the skeleton to fit their body. Each kind of edit means something different and is stored as that kind, never as "the skeleton changed":
 
@@ -133,7 +135,8 @@ A relationship computed only from the same landmarks is not independent evidence
 Limits and safeguards:
 - A drag in the 2D camera view doesn't fix a point's depth. A length edited on one frame is one estimate; it should be confirmed across several frames or poses before it outweighs other sources, unless the user locks it.
 - Original observations are never overwritten; corrections sit beside them with their provenance.
-- Frame corrections on recordings double as labelled ground truth, which turns recorded clips into benchmarks for providers and solvers.
+- Frame corrections on recordings become user-annotated reference data, which lets recorded clips serve as benchmarks for providers and solvers. They are not ground truth: a corrected elbow is an annotated 2D position; a depth adjustment is a user estimate; a tape-measured length is a physical constraint; a confirmed touch is a contact constraint. Only an independently measured 3D position would be 3D ground truth. Each annotation records which of these it is.
+- Clips used to calibrate a user's profile are kept apart from clips used to evaluate accuracy, so a method is never scored on the data that tuned it.
 - Three skeletons can be shown together to locate errors: observed (the provider's landmarks), reconstructed (MotionLab's solve), retargeted (the avatar). The hand pipeline already keeps these separate.
 - First version: a frozen-frame editor that affects nothing live. Edits influence reconstruction only once constraint-based reconstruction exists and its measurement semantics are tested.
 
@@ -141,7 +144,7 @@ Limits and safeguards:
 
 **Contact** is measured against region surfaces (centre, axes, extents), not centre points. Gestures consume contact relationships instead of each detecting distances itself.
 
-**First slice, when it comes (diagnostic only, no effect on output):** adjustable horizon guide (height, tilt) as a gravity reference; shoulder and hip frames with their relative rotation (twist) and tilt (side bend), plus an inferred waist line; segment lengths with their stability over a recording; three-point joint angles; a few non-adjacent distances (wrist to cheek). Segment-length stability is a cheap reliability signal that needs no new model. No generalized constraint engine, region catalogue or fusion framework before a feature needs one.
+**First slice, when it comes (diagnostic only, no effect on output):** adjustable horizon guide (height, tilt) as a visual reference, marked uncalibrated; shoulder and hip frames with their relative rotation (twist) and tilt (side bend), plus an inferred waist line; segment lengths with their stability over a recording; three-point joint angles; a few non-adjacent distances (wrist to cheek). Segment-length stability is a cheap reliability signal that needs no new model. No generalized constraint engine, region catalogue or fusion framework before a feature needs one.
 
 **Likely ownership:** measuring relationships, interpreting them (contact, gestures), using them to constrain reconstruction, and drawing them are four different owners. Folders get created with their first slice.
 
