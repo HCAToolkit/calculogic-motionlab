@@ -13,6 +13,11 @@ export type HandOutput =
       /** Time since the held pose was solved, in the evaluation's timestamp basis. */
       readonly ageMs: number;
     }
+  /**
+   * MotionLab stops transmitting this hand. That is all it means: what the
+   * receiver then does with the hand (keep the last pose, fall back to another
+   * tracking source, reset) is the receiver's behavior, not guaranteed here.
+   */
   | { readonly status: "released"; readonly cause: "missing" | "degenerate" };
 
 export interface HandHoldOptions {
@@ -25,9 +30,12 @@ export const DEFAULT_HOLD: HandHoldOptions = { holdMs: 400 };
 /**
  * Hold/release policy, per hand side. A brief tracking dropout keeps the
  * last solved pose (fingers don't snap open on one lost frame); a longer one
- * releases the hand so the receiver falls back to its own pose.
+ * releases the hand: MotionLab stops sending it.
  *
- * Purely timestamp-driven, so replay produces the same decisions.
+ * Observation-relative: purely timestamp-driven and evaluated per frame, so
+ * replay produces the same decisions. It cannot notice frames that never
+ * arrive; source freshness (a stopped camera) belongs to the live output
+ * lifecycle in PerceptionApp, which resets this stage when the source ends.
  * No smoothing: a fresh solve replaces the held pose immediately.
  */
 export class HandHoldPolicy {

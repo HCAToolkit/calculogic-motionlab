@@ -108,4 +108,7 @@ export class FakeVmcBridge {
     this.sent.push(message);
     return "sent";
   }
+  get stats() {
+    return { sent: this.sent.length, dropped: 0 };
+  }
 }

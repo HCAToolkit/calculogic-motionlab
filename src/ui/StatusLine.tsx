@@ -1,4 +1,5 @@
 import { useCallback } from "react";
+import { describeVmcOutput } from "../diagnostics/vmcOutputStatus";
 import { useAppState, usePerceptionApp, useSampled } from "./appContext";
 
 function ms(value: number | null): string {
@@ -10,6 +11,8 @@ export function StatusLine() {
   const { source, provider, recording, vmcOutput, lastError } = useAppState();
   const stats = useSampled(useCallback(() => app.pipeline.stats, [app]), 4);
   const progress = useSampled(useCallback(() => app.recorderProgress, [app]), 4);
+  const vmcActivity = useSampled(useCallback(() => app.vmcOutputActivity, [app]), 2);
+  const vmcStatus = describeVmcOutput(vmcOutput, source, vmcActivity);
 
   const sourceText = (() => {
     switch (source.status) {
@@ -50,9 +53,7 @@ export function StatusLine() {
           {recording.framesSkipped > 0 ? `, ${recording.framesSkipped} skipped` : ""})
         </span>
       )}
-      {vmcOutput.status === "connecting" && <span>VMC: connecting to {vmcOutput.url}…</span>}
-      {vmcOutput.status === "connected" && <span>VMC: sending fingers via {vmcOutput.url}</span>}
-      {vmcOutput.status === "error" && <span className="error">VMC: {vmcOutput.error}</span>}
+      {vmcStatus && <span className={vmcStatus.isError ? "error" : undefined}>{vmcStatus.text}</span>}
       {provider.status === "error" && <span className="error">Model failed to load: {provider.error}</span>}
       {lastError && (
         <span className="error">

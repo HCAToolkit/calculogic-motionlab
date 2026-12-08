@@ -34,7 +34,9 @@ export function inspectHands(snapshot: HandMotionSnapshot): HandInspection[] {
         ? describeDegeneracy(evaluation.degeneracy)
         : output.status === "held"
           ? `holding pose from ${output.ageMs.toFixed(0)} ms ago (${output.cause})`
-          : null;
+          : output.status === "released"
+            ? "not transmitted; the receiver decides what this hand does"
+            : null;
     const pose = output.status === "released" ? null : output.pose;
     const joints: JointRow[] = pose
       ? FINGER_NAMES.flatMap((finger) =>

@@ -21,6 +21,10 @@ export interface RunningBridge {
  * Loopback WebSocket server -> BridgeRelay -> UDP. One browser connection at
  * a time: a newer connection (a reloaded page) replaces the older one.
  * Connections without an allowed Origin header are refused at the handshake.
+ *
+ * Trust model: the Origin check stops other websites in the user's browser from
+ * driving the avatar. It is not authentication against other local programs,
+ * which can send any Origin header; anything running on this machine is trusted.
  */
 export function startBridge(config: BridgeConfig, log: BridgeLog): Promise<RunningBridge> {
   const udp = createSocket(isIP(config.vmcHost) === 6 ? "udp6" : "udp4");
@@ -46,6 +50,9 @@ export function startBridge(config: BridgeConfig, log: BridgeLog): Promise<Runni
     // Without a listener they would be thrown and stop the bridge.
     socket.on("error", (error) => log.warn(`Connection error: ${error.message}`));
     socket.on("message", (data, isBinary) => {
+      // Only the current connection may drive output. A replaced one can still deliver
+      // messages while its close handshake completes.
+      if (current !== socket) return;
       if (isBinary) return void socket.close(1003, "text messages only");
       const result = relay.handle(data.toString());
       if (result.status === "rejected") log.warn(`Rejected message: ${result.error}`);

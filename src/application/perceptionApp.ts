@@ -15,7 +15,7 @@ import { StateStore } from "./stateStore";
 
 export type ClipRecorderLike = Pick<ClipRecorder, "clipName" | "progress" | "capture" | "finish" | "abort">;
 
-export type VmcBridgeLike = Pick<VmcBridgeClient, "connect" | "disconnect" | "send">;
+export type VmcBridgeLike = Pick<VmcBridgeClient, "connect" | "disconnect" | "send" | "stats">;
 
 /** The bridge started with `npm run bridge`. */
 export const DEFAULT_VMC_BRIDGE_URL = "ws://127.0.0.1:39600";
@@ -238,6 +238,8 @@ export class PerceptionApp {
       .catch((error: unknown) => this.fail(`${kind === "camera" ? "Camera" : "Replay"} stopped: ${message(error)}`))
       .finally(async () => {
         unsubscribe();
+        // No frames, no fresh hand state: don't leave the last solve looking current.
+        this.handMotion.reset();
         await this.stopRecording("source-stopped");
         this.state.update({ source: { status: "idle" } });
       });
@@ -357,6 +359,15 @@ export class PerceptionApp {
     this.vmcBridge = bridge;
     this.state.update({ vmcOutput: { status: "connecting", url } });
     bridge.connect();
+  }
+
+  /**
+   * Browser-side counts for the current bridge connection: poses handed to the
+   * socket and poses dropped under backpressure. Neither proves the receiver
+   * applied anything (UDP has no acknowledgement). Null when output is off.
+   */
+  get vmcOutputActivity(): { readonly sent: number; readonly dropped: number } | null {
+    return this.vmcBridge?.stats ?? null;
   }
 
   disableVmcOutput(): void {

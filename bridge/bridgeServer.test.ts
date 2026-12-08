@@ -5,6 +5,7 @@ import { decodeBundle } from "../src/testSupport/oscDecode";
 import { startBridge, type RunningBridge } from "./bridgeServer";
 
 const quiet = { info: () => {}, warn: () => {} };
+const pose = (name: string) => JSON.stringify({ type: "pose", version: 1, bones: [{ name, rotation: [0, 0, 0, 1] }] });
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!();
@@ -71,6 +72,18 @@ describe("VMC bridge server", () => {
     const closed = new Promise<number>((resolve) => socket.once("close", resolve));
     socket.send("x".repeat(64 * 1024));
     expect(await closed).toBe(1009);
+  });
+
+  it("ignores late messages from a connection a newer one replaced", async () => {
+    const receiver = await udpReceiver();
+    const bridge = await bridgeTo(receiver.port);
+    const older = await connect(bridge.port, "http://localhost:5173");
+    await connect(bridge.port, "http://localhost:5173");
+    // The bridge has started closing `older`, but its close handshake may not have finished.
+    expect(older.readyState).toBe(WebSocket.OPEN);
+    older.send(pose("LeftIndexProximal"));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(bridge.stats.relayed).toBe(0);
   });
 
   it("binds only to loopback", async () => {

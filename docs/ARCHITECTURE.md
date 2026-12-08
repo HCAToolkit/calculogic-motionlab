@@ -56,14 +56,23 @@ Each representation is owned by one module and knows nothing about the ones afte
 
 **Degeneracy** is explicit (`HandDegeneracy`): no world landmarks, unexpected schema, non-finite values, collapsed palm, palm with no width, collapsed finger segment. Thresholds are relative to palm length, so reconstruction is scale-invariant.
 
-**Tracking states:** observed, missing, degenerate, solved (per frame), then held and released (hold policy, 400 ms by default). The solver never holds; the policy never solves. The policy is timestamp-driven, so replay makes the same decisions, and it resets when a new source starts.
+**Tracking states:** observed, missing, degenerate, solved (per frame), then held and released (hold policy, 400 ms by default). The solver never holds; the policy never solves.
+
+Three separate concerns, three owners:
+- *Observation-relative holding* (`HandHoldPolicy`): timestamp-driven and evaluated per frame, so replay makes the same decisions. It cannot notice frames that never arrive.
+- *Source freshness and output lifecycle* (`PerceptionApp`): when the source ends, hand state is cleared and the status line says nothing is being sent. A stall while the source still runs (inference hung, camera delivering nothing) is not detected yet.
+- *Tracking authority on the receiver* (Warudo): "released" means only that MotionLab stops transmitting the hand. Stopping the camera, disabling VMC output or losing the bridge does the same. Whether the receiver keeps the last pose, falls back to another source or resets is its own behavior, unverified for Warudo. MotionLab deliberately does not send a neutral pose on release: that would still assert authority over the hand.
+
+**Output status claims only what is known.** "Bridge connected" means the browser reaches the bridge; the counts are poses the browser submitted or dropped under backpressure. The bridge's own relay counts and UDP send errors stay in its console for now. Whether Warudo received or applied a pose is unknowable over UDP.
 
 **VMC conventions** (checked against the VMC protocol specification and Warudo's handbook):
 - `/VMC/Ext/Bone/Pos (s name)(f px py pz)(f qx qy qz qw)`: a local transform, named by Unity `HumanBodyBones`, in Unity coordinates. Packets may be bundled. Default receiver port 39539.
 - Warudo requires normalized bones (zero rotation in T-pose), and can restrict a tracking system to selected body parts (fingers).
 - MotionLab sends rotations only; position fields are zero. Also sent: `/VMC/Ext/OK 1` and `/VMC/Ext/T`.
 
-**Bridge:** loopback-only WebSocket (Origin allowlist, 16 KB message limit, one client at a time), validated JSON protocol (`integrations/vmc/bridgeProtocol.ts`) that accepts the 30 finger bones and nothing else, explicitly configured UDP destination, bounded in-flight datagrams (a pose is dropped whole, never queued). The browser client drops a pose instead of queueing when the socket is backed up.
+**Bridge:** loopback-only WebSocket (Origin allowlist, 16 KB message limit, one client at a time), validated JSON protocol (`integrations/vmc/bridgeProtocol.ts`) that accepts the 30 finger bones and nothing else, explicitly configured UDP destination, bounded in-flight datagrams (a pose is dropped whole, never queued). Only the current connection may relay: a replaced connection's late messages are ignored.
+
+*Trust model:* the Origin allowlist stops other websites open in the browser from driving the avatar. It is not authentication against other local programs, which can send any Origin header. Anything already running on the machine is trusted, as with any local VMC receiver. The browser client drops a pose instead of queueing when the socket is backed up.
 
 ## Lifetimes and lifecycles
 
@@ -124,11 +133,14 @@ Each representation is owned by one module and knows nothing about the ones afte
 - **Timeline bunching:** when camera capture time returns after a gap, timestamps can bunch together (`capture/cameraFrameSource.ts`).
 - **Stale error after cancelling a recording:** a cancelled recording start can leave an earlier error message showing.
 - **Replay cancellation settle:** the `replayClip` failure path calls `settleCancelledStart` even when cancellation happened while selecting, so in a narrow race it can settle a newer source that is stopping. The fix is to settle only if this operation reached "starting".
+- **No live stall detection:** if inference or the camera stalls while the source still counts as running, no hold expires (the policy is evaluated per frame) and the receiver keeps the last pose.
+- **No anatomical plausibility check:** valid geometry can still be an implausible hand (extreme hyperextension or sideways bend). `hingeResidual` measures fit; joint limits and reliability scoring wait for real recordings.
 - **Hand chirality** is derived from MediaPipe's documented axes and checked only on synthetic hands. Verify on a real recording: with the palm to the camera, a fist must show positive flexion. If it shows negative (hyperextension), the palmar sign is inverted.
 
 ## Open questions (don't block anything)
 
 - Electron versus the Node bridge for further desktop integration (the bridge covers UDP for now).
+- What Warudo does with a hand MotionLab stops sending: keep the last pose, fall back to another tracking source, or reset.
 - Whether Warudo ignores VMC bone positions for fingers, as normalized-humanoid receivers usually do (MotionLab sends zero).
 - How well the fixed thumb rest direction matches common VRM avatars before calibration exists.
 - Which MediaPipe providers perform best on the target hardware.

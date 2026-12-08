@@ -286,6 +286,26 @@ describe("PerceptionApp VMC finger output", () => {
     expect(bridges).toHaveLength(2);
   });
 
+  it("clears hand state when the source stops, so nothing looks current without frames", async () => {
+    const { app, cameras, provider, bridges } = setup();
+    withHands(provider, () => ["left"]);
+    const camera = await startCamera(app, cameras);
+    app.enableVmcOutput();
+    bridges[0]!.report({ status: "connected" });
+    await camera.push(makeFrame(1));
+    expect(app.vmcOutputActivity).toEqual({ sent: 1, dropped: 0 });
+    expect(app.handMotion.latest?.hands.left.output.status).toBe("solved");
+
+    await app.stopSource();
+    camera.stop();
+    await flush();
+    expect(app.state.getState().source).toEqual({ status: "idle" });
+    expect(app.handMotion.latest).toBeNull();
+    expect(app.state.getState().vmcOutput.status).toBe("connected");
+    app.disableVmcOutput();
+    expect(app.vmcOutputActivity).toBeNull();
+  });
+
   it("does not carry a held hand from one source into the next", async () => {
     const { app, cameras, provider } = setup();
     let sides: ("left" | "right")[] = ["left"];

@@ -52,11 +52,13 @@ For example, to send to Warudo on another PC:
 npm run bridge -- --vmc-host 192.168.1.20
 ```
 
-In the app, tick **VMC fingers**. The status line shows the bridge connection.
+In the app, tick **VMC fingers**. The status line shows whether the browser reaches the bridge and how many poses it has submitted. It can't show whether Warudo applied them: VMC runs over UDP, which has no acknowledgement. The bridge console prints its own relay counts and UDP send errors every 10 seconds.
 
 In Warudo, add the VMC receiver as a tracking system for fingers only: during onboarding use it as **Secondary Pose Tracking**, or in **Character → Setup Motion Capture** set **Track Full Body** to **No** and select only the fingers in **Tracked Body Parts**. The avatar needs normalized bones (zero rotation in T-pose); VRM models normally have them.
 
-What is sent: `/VMC/Ext/OK`, `/VMC/Ext/T` and `/VMC/Ext/Bone/Pos` for up to 30 finger bones (Unity HumanBodyBones names), local rotations in Unity coordinates, positions zero. A hand that loses tracking keeps its last pose for 400 ms, then stops being sent.
+What is sent: `/VMC/Ext/OK`, `/VMC/Ext/T` and `/VMC/Ext/Bone/Pos` for up to 30 finger bones (Unity HumanBodyBones names), local rotations in Unity coordinates, positions zero. A hand that loses tracking keeps its last pose for 400 ms, then stops being sent. Stopping the camera or turning VMC off also just stops sending. What Warudo does with a hand that is no longer sent (keep the last pose, or hand it back to another tracker) is Warudo's behavior, still to be verified.
+
+The bridge accepts connections only from the app's page in your browser. It doesn't authenticate other programs on your PC, so treat it like any local VMC port.
 
 ## What you can do
 
