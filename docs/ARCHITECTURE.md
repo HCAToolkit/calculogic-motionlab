@@ -42,6 +42,8 @@ Each representation is owned by one module and knows nothing about the ones afte
 
 `HandAnatomy` and `SolvedHandPose` are avatar-free and output-free, so gesture recognition can read them later without knowing about Unity or VMC.
 
+**Solver family.** `solveHandPose` (zero-twist, joint by joint) is the baseline and stays. Alternatives can consume the same `HandAnatomy` without touching perception or retargeting: a chain-aware solver (later joints constrain the knuckle's twist), a temporal solver, a sensor-assisted solver. Which comes first depends on recordings.
+
 **Coordinate spaces.**
 - *Observation world space:* MediaPipe hand world landmarks, metres, x right, y down, z away from the camera (right-handed). Only world landmarks are used; image landmarks' z is on a different scale.
 - *Hand anatomical space:* x distal (wrist to middle-finger base), y radial (toward the thumb), z palmar (out of the palm). The components mean the same for both hands, so mirrored poses solve identically. Palmar is distal × radial for a left hand and its negative for a right hand.
@@ -73,6 +75,51 @@ Three separate concerns, three owners:
 **Bridge:** loopback-only WebSocket (Origin allowlist, 16 KB message limit, one client at a time), validated JSON protocol (`integrations/vmc/bridgeProtocol.ts`) that accepts the 30 finger bones and nothing else, explicitly configured UDP destination, bounded in-flight datagrams (a pose is dropped whole, never queued). Only the current connection may relay: a replaced connection's late messages are ignored.
 
 *Trust model:* the Origin allowlist stops other websites open in the browser from driving the avatar. It is not authentication against other local programs, which can send any Origin header. Anything already running on the machine is trusted, as with any local VMC receiver. The browser client drops a pose instead of queueing when the socket is backed up.
+
+## Direction: anatomical spatial reasoning (documented, not built)
+
+The idea comes from how artists build a 3D pose on paper. They don't place each joint on its own. They judge every part against reference lines and its neighbours: the horizon, the shoulder line, the length a limb should have, how short it looks, what overlaps what. MotionLab can make that reasoning explicit: measured relationships between body parts, checked against a body model, instead of trusting every landmark on its own.
+
+**Evidence vs. construction.** Reference lines, axes and regions are tools for measuring, not new observations. Every value keeps what kind it is:
+- *observed*: landmark positions a model reported;
+- *assumed*: artistic proportion defaults, joint models;
+- *calibrated*: values the user entered or confirmed (height, a contact pose);
+- *derived*: angles, distances and ratios calculated from the above;
+- *reconstructed*: the pose a solver settled on.
+A relationship computed only from the same landmarks is not independent evidence. Example: shoulder, elbow and wrist positions give the elbow angle directly, and the law of cosines on the same three points gives the same angle again. It becomes a check only when one side comes from elsewhere, such as a calibrated forearm length.
+
+**Reference frames, each with an explicit transform to the others:** physical webcam; reconstruction space; gravity (from an adjustable horizon guide, or a calibrated camera pitch and roll); body-relative frames (torso, pelvis, head, each limb) with lateral, vertical and front/back axes; external sensors (SlimeVR); avatar. The avatar's virtual camera in Warudo is separate: moving it for framing must never change tracking.
+
+**Measurement kinds:**
+
+| Kind | Examples |
+|---|---|
+| Absolute | height, segment lengths, region extents (front, back, sides, top, bottom; not assumed symmetric) |
+| Proportional | head lengths per height, forearm ÷ upper arm, avatar ÷ human per segment |
+| Relational | two-point distances, three-point joint angles, non-adjacent distances (wrist to cheek) |
+| Directional | front/back, local axes, orientation relative to the body and to gravity |
+| Projective | apparent length vs. expected length (foreshortening), above or below the horizon |
+
+**Monocular limits.** Apparent shortening of a limb gives how much it points toward or away from the camera, not which of the two. Artists settle that with overlap, context and the previous pose; MotionLab must keep both possibilities open until evidence decides. MediaPipe's world landmarks already estimate depth, and it is their least reliable axis. Absolute scale is a model guess (an average person) until the user's height calibrates it.
+
+**Calibration domains** (kept separate, because one profile can serve several avatars and gesture recognition):
+
+| Domain | Establishes | Example |
+|---|---|---|
+| Observation | systematic bias in a provider's landmarks | an offset seen in every open-hand recording |
+| Anatomical | the user's own proportions and neutral pose | height, adjusted proportions, open-hand capture, touching a cheek |
+| Sensor | sensor mounting and alignment | SlimeVR tracker orientation |
+| Avatar | the avatar's rest pose and dimensions | the thumb's T-pose direction, forearm length |
+
+**Anatomical profile.** It starts from editable artistic proportions, and the user can refine it: enter a height, adjust proportions, or perform known contact poses (hand to cheek, hands together) until contact behaves correctly. Each value keeps its source and can be inspected, overridden or locked. Several estimates of a stable dimension can be reconciled with weights and outlier rejection. A pose-dependent conflict (a forearm that looks 40% longer for one frame) is evidence against the current pose, not a reason to change the profile. Rotations and front/back hypotheses are never averaged.
+
+**Retargeting.** Per-segment avatar ÷ human ratios matter for positions and contact, never for rotations: a 90° elbow stays 90°. The current rotation-only VMC output needs no ratios. Contact (hand on cheek reaching the avatar's cheek) is a separate, semantic constraint, likely solved with inverse kinematics later.
+
+**Contact** is measured against region surfaces (centre, axes, extents), not centre points. Gestures consume contact relationships instead of each detecting distances itself.
+
+**First slice, when it comes (diagnostic only, no effect on output):** adjustable horizon guide (height, tilt) as a gravity reference; torso frame from shoulders and hips; segment lengths with their stability over a recording; three-point joint angles; a few non-adjacent distances (wrist to cheek). Segment-length stability is a cheap reliability signal that needs no new model. No generalized constraint engine, region catalogue or fusion framework before a feature needs one.
+
+**Likely ownership:** measuring relationships, interpreting them (contact, gestures), using them to constrain reconstruction, and drawing them are four different owners. Folders get created with their first slice.
 
 ## Lifetimes and lifecycles
 
@@ -106,20 +153,26 @@ Three separate concerns, three owners:
 
 ## Roadmap
 
+Revised after the first hardware test (Holistic GPU about 125 ms per frame, about 6.6 processed FPS):
+
 1. ✅ Camera + Holistic provider
 2. ✅ Landmark viewer
 3. ✅ Recording (frames, timestamps, raw observations) and frame replay
 4. ✅ Finger solver + VMC output to Warudo (Warudo takes SlimeVR body separately)
-5. **Next:** contract revision pass (and again at every new consumer)
-6. Independent MediaPipe providers
-7. Benchmarking on recorded clips
-8. MCP diagnostics and controls
-9. SlimeVR into the app (contact detection, fusion)
-10. Semantic gestures and contact
-11. Optical full-body reconstruction (webcam-only mode, without SlimeVR)
-12. Object detection, then segmentation
-13. SolarXR per-tracker access, if fusion needs it
-14. Custom MediaPipe graphs, only if justified
+5. **Now:** Warudo integration testing and representative recordings (open hands, fists, spread, thumb opposition, hand to cheek)
+6. Perception benchmarking on those recordings: Holistic GPU and CPU, with and without face blendshapes, Hand Landmarker alone, Pose Landmarker Lite alone, Hand + Pose
+7. Small read-only MCP diagnostics: configuration, timing, frame counts, hand states and joint diagnostics, recording metadata, VMC status. No camera frames
+8. Selectable perception configurations (Holistic stays a first-class option)
+9. Spatial diagnostics: the first, diagnostic-only slice of anatomical spatial reasoning
+10. Data-driven: alternative hand solvers, observation and anatomical calibration, smoothing
+11. Semantic gestures and contact
+12. SlimeVR into the app (comparison against the anatomical model, then fusion)
+13. Optical full-body reconstruction (webcam-only mode, without SlimeVR)
+14. Object detection, then segmentation
+15. SolarXR per-tracker access, if fusion needs it
+16. Custom MediaPipe graphs, only if justified
+
+Contracts get a revision pass at every new consumer.
 
 ## Deferred on purpose
 
@@ -134,6 +187,7 @@ Three separate concerns, three owners:
 - **Stale error after cancelling a recording:** a cancelled recording start can leave an earlier error message showing.
 - **Replay cancellation settle:** the `replayClip` failure path calls `settleCancelledStart` even when cancellation happened while selecting, so in a narrow race it can settle a newer source that is stopping. The fix is to settle only if this operation reached "starting".
 - **No live stall detection:** if inference or the camera stalls while the source still counts as running, no hold expires (the policy is evaluated per frame) and the receiver keeps the last pose.
+- **Knuckle spread hidden at full curl:** with a zero-twist knuckle, sideways spread at the knuckle is invisible in the first finger bone at high flexion and shows up as hinge residual at the next joints. A synthetic check built with an anatomical spread-then-curl knuckle gave about 8° of residual at 10° spread and 80° curl, and 20° at 20° spread and 90° curl. That shows the solver causes some residual. It is not an upper bound, so observed residuals can't yet be split between the solver and the landmarks. Not yet a committed test.
 - **No anatomical plausibility check:** valid geometry can still be an implausible hand (extreme hyperextension or sideways bend). `hingeResidual` measures fit; joint limits and reliability scoring wait for real recordings.
 - **Hand chirality** is derived from MediaPipe's documented axes and checked only on synthetic hands. Verify on a real recording: with the palm to the camera, a fist must show positive flexion. If it shows negative (hyperextension), the palmar sign is inverted.
 
@@ -142,6 +196,7 @@ Three separate concerns, three owners:
 - Electron versus the Node bridge for further desktop integration (the bridge covers UDP for now).
 - What Warudo does with a hand MotionLab stops sending: keep the last pose, fall back to another tracking source, or reset.
 - Whether Warudo ignores VMC bone positions for fingers, as normalized-humanoid receivers usually do (MotionLab sends zero).
+- Which Warudo integration (if any) can supply avatar dimensions and skeleton measurements for retargeting ratios.
 - How well the fixed thumb rest direction matches common VRM avatars before calibration exists.
 - Which MediaPipe providers perform best on the target hardware.
 - How repeatable replay is across GPU environments (CPU delegate is the baseline).
