@@ -175,7 +175,7 @@ Tree: two advisory `TREE_UNEXPECTED_TOP_LEVEL_FOLDER` findings, `bridge/` and `d
 
 **Adoption plan** (each step its own PR, separate from recording and benchmarking work):
 1. Report-only integration (this baseline).
-2. A read-only semantic inventory: each file's primary responsibility, ownership area, candidate role, candidate semantic name, and open classification questions. Grammar compliance and role correctness are judged separately; non-UI code isn't `logic` by default, and new roles are proposed only after reviewing their semantics and overlap, in the validator repository.
+2. A read-only semantic inventory ([`docs/conventions/motionlab-files.inventory.md`](conventions/motionlab-files.inventory.md)): each file's primary responsibility, ownership area, candidate role, candidate semantic name, and open classification questions. Grammar compliance and role correctness are judged separately; non-UI code isn't `logic` by default, and new roles are proposed only after reviewing their semantics and overlap, in the validator repository.
 3. A pilot migration of `motion/math/`.
 4. Feedback to the validator from what the pilot shows.
 5. Module-by-module migration while MotionLab is small, never a mechanical bulk rename. Framework- and tool-required filenames keep their names.
