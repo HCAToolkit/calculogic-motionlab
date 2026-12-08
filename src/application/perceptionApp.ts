@@ -4,6 +4,7 @@ import type { PerceptionProvider } from "../perception/perceptionProvider";
 import { HolisticProvider } from "../perception/providers/mediapipe/holistic/holisticProvider";
 import type { InferenceDelegate } from "../perception/providers/mediapipe/visionRuntime";
 import { ClipRecorder } from "../recording/clipRecorder";
+import type { RecordingFailure } from "../recording/clipFormat";
 import { ClipReplaySource, type ReplayPacing } from "../recording/clipReplaySource";
 import { isClipStorageSupported, pickDirectory } from "../recording/clipStorage";
 import { handPoseMessage } from "../integrations/vmc/handPoseMessage";
@@ -294,7 +295,8 @@ export class PerceptionApp {
       try {
         recorder.capture(frame, perception);
       } catch (error) {
-        this.fail(`Recording failed: ${message(error)}`);
+        // A write failed: stop taking frames and save what was committed as a partial clip.
+        this.fail(`Recording stopped: ${message(error)}`);
         void this.stopRecording();
       }
     });
@@ -315,12 +317,18 @@ export class PerceptionApp {
     this.state.update({ recording: { status: "finishing", clipName: recorder.clipName } });
     try {
       const result = await recorder.finish();
+      const describe = (f: RecordingFailure) =>
+        `${f.operation}${f.frameIndex !== undefined ? ` (frame ${f.frameIndex})` : ""}: ${f.name}: ${f.message}`;
+      const failure = result.failure
+        ? [describe(result.failure), ...(result.finalizationFailures ?? []).map((f) => `then ${describe(f)}`)].join("; ")
+        : null;
       this.state.update({
         recording: {
           status: "saved",
           clipName: result.clipName,
           frameCount: result.framesCaptured,
           framesSkipped: result.framesSkipped,
+          ...(failure ? { partial: { failure } } : {}),
         },
       });
     } catch (error) {

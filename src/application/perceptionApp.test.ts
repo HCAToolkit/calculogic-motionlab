@@ -3,9 +3,10 @@ import type { FrameSource } from "../capture/capturedFrame";
 import { FakeDirectoryHandle } from "../testSupport/fakeFileSystem";
 import { FakeProvider, FakeVmcBridge, ManualSource, deferred, flush, makeFrame } from "../testSupport/fakes";
 import { POSES, handObservation } from "../testSupport/syntheticHand";
+import type { RecorderResult } from "../recording/clipRecorder";
 import { DEFAULT_VMC_BRIDGE_URL, PerceptionApp, type ClipRecorderLike, type PerceptionAppDependencies } from "./perceptionApp";
 
-function fakeRecorder(onFinish: () => void = () => {}): ClipRecorderLike & { captured: number; aborted: boolean } {
+function fakeRecorder(onFinish: () => void = () => {}, finishResult: Pick<RecorderResult, "status" | "failure"> = { status: "complete" }): ClipRecorderLike & { captured: number; aborted: boolean } {
   const recorder = {
     clipName: "clip-test",
     captured: 0,
@@ -18,7 +19,7 @@ function fakeRecorder(onFinish: () => void = () => {}): ClipRecorderLike & { cap
     },
     async finish() {
       onFinish();
-      return recorder.progress;
+      return { ...recorder.progress, ...finishResult };
     },
     async abort() {
       recorder.aborted = true;
@@ -138,6 +139,33 @@ describe("PerceptionApp commands", () => {
     expect(cameraStoppedAtFinish).toBe(true);
     expect(app.state.getState().recording).toMatchObject({ status: "saved", frameCount: 1 });
     expect(app.state.getState().source).toEqual({ status: "idle" });
+  });
+
+  it("stops recording on a write failure, keeps the camera running and reports the partial clip", async () => {
+    const failure = { operation: "close-image", frameIndex: 1, name: "InvalidStateError", message: "changed on disk" } as const;
+    const recorder = fakeRecorder(() => {}, { status: "partial", failure });
+    recorder.capture = () => {
+      recorder.captured++;
+      if (recorder.captured > 1) throw new Error("close-image (frame 1) failed: InvalidStateError: changed on disk");
+    };
+    const { app, cameras } = setup({ createRecorder: async () => recorder });
+    const camera = await startCamera(app, cameras);
+    await app.startRecording();
+    await camera.push(makeFrame(1));
+    await camera.push(makeFrame(2));
+    await flush();
+
+    expect(app.state.getState().lastError).toMatch(/^Recording stopped: close-image \(frame 1\)/);
+    expect(app.state.getState().recording).toEqual({
+      status: "saved",
+      clipName: "clip-test",
+      frameCount: 2,
+      framesSkipped: 0,
+      partial: { failure: "close-image (frame 1): InvalidStateError: changed on disk" },
+    });
+    expect(app.state.getState().source).toEqual({ status: "running", kind: "camera" });
+    await camera.push(makeFrame(3));
+    expect(recorder.captured).toBe(2);
   });
 
   it("returns to idle and reports the error when the camera fails", async () => {

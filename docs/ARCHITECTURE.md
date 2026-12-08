@@ -190,7 +190,7 @@ Revised after the first hardware test (Holistic GPU about 125 ms per frame, abou
 2. ✅ Landmark viewer
 3. ✅ Recording (frames, timestamps, raw observations) and frame replay
 4. ✅ Finger solver + VMC output to Warudo (Warudo takes SlimeVR body separately)
-5. **Now:** Warudo integration testing (first test done, see field observations) and representative recordings (open hands, fists, spread, thumb opposition, hand to cheek, and the problem cases: pinky, thumb at difficult angles, curled fingers with the palm turned)
+5. **Now:** recording reliability and per-stage timing (partial clips, failure diagnostics), validated on the owner's hardware. Done before: Warudo integration testing (see field observations) and a first set of representative recordings (open hands, fists, spread, thumb opposition, hand to cheek, and the problem cases: pinky, thumb at difficult angles, curled fingers with the palm turned)
 6. Perception benchmarking on those recordings: Holistic GPU and CPU, with and without face blendshapes, Hand Landmarker alone, Pose Landmarker Lite alone, Hand + Pose
 7. Small read-only MCP diagnostics: configuration, timing, frame counts, hand states and joint diagnostics, recording metadata, VMC status. No camera frames
 8. Selectable perception configurations (Holistic stays a first-class option)
@@ -227,6 +227,25 @@ Recorded as observed on the owner's hardware. Causes are not assumed; each is to
 Perceived motion quality is several distinct problems with different remedies: stepped motion (inference rate, interpolation), vibrating joints (temporal filtering, better reconstruction), sudden wrong rotations (reliability evaluation, anatomical constraints), freezing then jumping (runtime scheduling, freshness handling). A faster provider may look much smoother without removing landmark jitter.
 
 **Investigation candidates** (ordered later by ROI, after recordings): anatomical plausibility limits; chain-aware finger reconstruction; thumb-specific modelling and calibration; motion-adaptive smoothing; optional palm and wrist output; anatomical spatial reasoning as an extra constraint source; a desktop runtime independent of UI visibility.
+
+## Field observations: first recording session
+
+Derived statistics only; the clips stay on the owner's machine. Eight clips at 640×360, Holistic GPU with face blendshapes, verified model hash.
+
+**Recording throughput and failure.** In the slow clips the first ~20 frames saved every 32–96 ms, then saved frames were about 1.7 s apart: the write backlog filled and later frames were skipped. 1,551 of 2,393 recorder candidates (65%) were skipped across the seven complete clips; two clips kept up at about 10 saved frames per second, so throughput varied between runs. One clip has no manifest: frame 23's image file was left empty by a write that failed with `InvalidStateError` just as writes slowed, the recorder kept writing 19 more frames, then finishing failed, so 42 good frames could not be replayed. Where the 1.7 s goes (encoding, opening, writing or closing the image file, the observation line) wasn't measured; the recorder now times each stage per frame. Those timings are elapsed wall-clock durations: they include browser scheduling and contention with inference, so they show where recording time goes, not isolated CPU or disk cost. Per-file writes through the File System Access API on Windows (for example antivirus scanning or a synced folder) are a hypothesis, not a finding. The single format-changing fix (one frames file instead of a file per frame) waits for those timings.
+
+**Perception.** Recorded inference time: median 52–57 ms, p90 about 60 ms per clip, less than half the 125 ms seen in the first hardware test. The cause of the difference is not known; benchmarking should measure it before comparing providers. Hands occupy a small part of the 640×360 frame in this camera position; input resolution and effective hand size in pixels are benchmark variables (640×360, 1280×720, 1920×1080 if supported, a cropped hand region). A larger input doesn't guarantee better landmarks, since models resize internally.
+
+**Hand reconstruction baseline** (current zero-twist solver, kept as the baseline): hands were solved in 97–100% of frames while in view; the right hand had more degenerate frames (35 versus 1). Hinge residual rises from index to pinky on both hands:
+
+| Finger | Hinge residual p50 / p90 | Frames with a joint hyperextended past 10° |
+|---|---|---|
+| Index | 0–0.4° / 10–15° | 4–7% |
+| Pinky | 8.5–10.7° / 29–35° | 7% left, 17% right |
+
+The gradient is consistent across hands, which suggests something systematic (palm frame and finger reference directions, the zero-twist knuckle affecting outer fingers more, landmark accuracy for outer fingers, their size in the image), but it doesn't identify the cause. An open hand still reads 30–60° of summed curl per finger.
+
+Jitter as measured here (median second difference about 3° per joint per frame, p90 13–21°) is only indicative: skipped frames make observation intervals irregular, and it isn't normalized by time. Motion-quality diagnostics should report degrees per observation, degrees per second, the residual from an estimated smooth path, variation during stationary poses, and the observation intervals. Stationary open-hand segments and the clips that kept up are the ones suited to stability measurements; heavily skipped clips still serve for anatomical fit and difficult viewing angles.
 
 ## Deferred on purpose
 

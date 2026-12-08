@@ -36,7 +36,14 @@ export type RecordingState =
   | { readonly status: "preparing" }
   | { readonly status: "recording"; readonly clipName: string }
   | { readonly status: "finishing"; readonly clipName: string }
-  | { readonly status: "saved"; readonly clipName: string; readonly frameCount: number; readonly framesSkipped: number };
+  | {
+      readonly status: "saved";
+      readonly clipName: string;
+      readonly frameCount: number;
+      readonly framesSkipped: number;
+      /** Present when a write failed: the clip holds only the frames saved before it, and still replays. */
+      readonly partial?: { readonly failure: string };
+    };
 
 /** Finger output to the local VMC bridge (and from there to Warudo or another VMC receiver). */
 export type VmcOutputState =
