@@ -93,5 +93,25 @@ describe("validateClipManifest", () => {
     const capture = { framesSkipped: 0, sourceFramesMissed: 0, maxPendingFrames: 20, peakPendingWrites: 1.5 };
     expect(errorsOf({ ...manifest(), capture })[0]).toMatch(/peakPendingWrites/);
   });
+
+  it("checks that per-frame and trailing counts add up to the totals when trailing counts are present", () => {
+    const counted = manifest(2);
+    (counted.frames as Record<string, unknown>[]).forEach((frame) => {
+      frame.sourceMissedBefore = 2;
+      frame.recorderSkippedBefore = 1;
+    });
+    const capture = { framesSkipped: 3, sourceFramesMissed: 9, maxPendingFrames: 20, trailingFramesSkipped: 1, trailingSourceFramesMissed: 5, framesAbandoned: 0 };
+    expect(validateClipManifest({ ...counted, capture }).ok).toBe(true);
+    expect(errorsOf({ ...counted, capture: { ...capture, trailingSourceFramesMissed: 4 } })[0]).toMatch(/sourceMissedBefore plus trailingSourceFramesMissed/);
+    expect(errorsOf({ ...counted, capture: { ...capture, trailingFramesSkipped: 0 } })[0]).toMatch(/recorderSkippedBefore plus trailingFramesSkipped/);
+  });
+
+  it("allows finalization failures only on a partial clip", () => {
+    const failure = { operation: "close-image", frameIndex: 1, name: "InvalidStateError", message: "m" };
+    const secondary = [{ operation: "close-observations", name: "QuotaExceededError", message: "disk full" }];
+    expect(validateClipManifest({ ...manifest(), status: "partial", failure, finalizationFailures: secondary }).ok).toBe(true);
+    expect(errorsOf({ ...manifest(), status: "partial", failure, finalizationFailures: [{ operation: "x" }] })[0]).toMatch(/finalizationFailures must be/);
+    expect(errorsOf({ ...manifest(), status: "complete", finalizationFailures: secondary })[0]).toMatch(/only allowed on a partial clip/);
+  });
 });
 

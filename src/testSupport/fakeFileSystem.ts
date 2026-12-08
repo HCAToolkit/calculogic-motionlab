@@ -9,26 +9,48 @@ export interface FakeFault {
   readonly error: Error;
 }
 
+/**
+ * Like the real stream: data goes to a temporary buffer and only reaches the
+ * file on close. A failed write or close leaves the stream errored (every later
+ * call rejects with that error) and the file unchanged; abort() discards it.
+ */
 class FakeWritable {
   private chunks: (Blob | string)[] = [];
   closed = false;
+  aborted = false;
+  private error: Error | null = null;
   constructor(private readonly file: FakeFileHandle) {}
   async write(data: Blob | string): Promise<void> {
-    this.file.trip("write");
-    if (this.closed) throw new Error("write after close");
+    this.check("write");
     this.chunks.push(data);
   }
   async close(): Promise<void> {
-    this.file.trip("close");
-    if (this.closed) throw new Error("already closed");
+    this.check("close");
     this.closed = true;
     this.file.contents = new Blob(this.chunks);
+  }
+  async abort(): Promise<void> {
+    this.aborted = true;
+    this.closed = true;
+    this.file.aborts++;
+  }
+  private check(stage: FakeWriteStage): void {
+    if (this.error) throw this.error;
+    if (this.closed) throw new TypeError("stream is closed");
+    try {
+      this.file.trip(stage);
+    } catch (error) {
+      this.error = error as Error;
+      throw error;
+    }
   }
 }
 
 export class FakeFileHandle {
   readonly kind = "file";
   contents: Blob = new Blob([]);
+  /** How many writables on this file were aborted. */
+  aborts = 0;
   constructor(readonly name: string, private readonly faults: FakeFault[] = []) {}
   async createWritable(): Promise<FakeWritable> {
     this.trip("open");

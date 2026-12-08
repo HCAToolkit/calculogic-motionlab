@@ -13,7 +13,7 @@ import {
   type RecordingFailure,
   type RecordingOperation,
 } from "./clipFormat";
-import { getFileHandle, writeFile } from "./clipStorage";
+import { getFileHandle } from "./clipStorage";
 import { jpegFrameEncoder, type FrameEncoder } from "./frameEncoder";
 
 const JPEG_QUALITY = 0.92;
@@ -39,6 +39,8 @@ export interface RecorderResult extends RecorderProgress {
   readonly status: ClipStatus;
   /** Present for a partial clip: the first write failure. */
   readonly failure?: RecordingFailure;
+  /** Later failures while finishing the partial clip. */
+  readonly finalizationFailures?: readonly RecordingFailure[];
 }
 
 export interface ClipRecorderOptions {
@@ -88,7 +90,12 @@ export class ClipRecorder {
   private sourceMissedSinceLast = 0;
   /** Frames whose image and observation line are both written. Always a prefix of `records`. */
   private committed = 0;
+  /** Frames whose pixel copy threw; they never entered `records`. */
+  private copyFailures = 0;
+  private writeFailed = false;
   private failure: RecordingWriteError | null = null;
+  /** Failures while finishing, after the primary failure (kept separate so the primary stays first). */
+  private readonly finalizationFailures: RecordingFailure[] = [];
   private closed = false;
 
   private constructor(
@@ -132,8 +139,20 @@ export class ClipRecorder {
       return;
     }
 
-    const first = (this.firstFrame ??= frameInfoOf(frame));
     const index = this.records.length;
+    // Copy the pixels first: the image is only valid now. If this throws, the frame is never registered.
+    const copyStart = this.clock();
+    let encode: () => Promise<Blob>;
+    try {
+      encode = this.encoder(frame);
+    } catch (error) {
+      this.copyFailures++;
+      this.failure = toWriteError("copy-image", index, error);
+      throw this.failure;
+    }
+    const copyMs = this.clock() - copyStart;
+
+    const first = (this.firstFrame ??= frameInfoOf(frame));
     const timestampMs = frame.timestampMs - first.timestampMs;
     const file = frameFileName(index);
     const { timing } = frame;
@@ -161,9 +180,6 @@ export class ClipRecorder {
     this.skippedSinceLast = 0;
     this.sourceMissedSinceLast = 0;
 
-    const copyStart = this.clock();
-    const encode = this.encoder(frame);
-    const copyMs = this.clock() - copyStart;
     this.rawMeta ??= { file: CLIP_FILES.rawObservations, provider: perception.provider, sourceFormat: perception.source.format };
     const observation: RawObservationRecord = {
       frameIndex: index,
@@ -177,7 +193,8 @@ export class ClipRecorder {
     const queuedAt = this.clock();
     this.enqueue(async () => {
       const queueWaitMs = this.clock() - queuedAt;
-      const step = <T>(operation: RecordingOperation, run: () => Promise<T>) => this.step(operation, index, run);
+      const step = <T>(operation: RecordingOperation, run: () => Promise<T>, cleanup?: () => Promise<void>) =>
+        this.step(operation, index, run, cleanup);
       const blob = await step("encode-image", encode);
       const encodeMs = this.clock() - queuedAt - queueWaitMs;
       let mark = this.clock();
@@ -189,9 +206,9 @@ export class ClipRecorder {
       };
       const writable = await step("open-image", async () => (await getFileHandle(this.clipDir, file, true)).createWritable());
       const imageOpenMs = since();
-      await step("write-image", () => writable.write(blob));
+      await step("write-image", () => writable.write(blob), () => abortQuietly(writable));
       const imageWriteMs = since();
-      await step("close-image", () => writable.close());
+      await step("close-image", () => writable.close(), () => abortQuietly(writable));
       const imageCloseMs = since();
       await step("write-observation", () => this.rawWriter.write(JSON.stringify(observation) + "\n"));
       const observationWriteMs = since();
@@ -213,11 +230,13 @@ export class ClipRecorder {
     let observationsCloseMs: number | undefined;
     const closeStart = this.clock();
     try {
-      await this.rawWriter.close();
+      await this.step("close-observations", undefined, () => this.rawWriter.close(), () => abortQuietly(this.rawWriter));
       observationsCloseMs = this.clock() - closeStart;
     } catch (error) {
       // Without a committed observations file the frames still replay; record why the observations are missing.
-      this.failure ??= toWriteError("close-observations", undefined, error);
+      const closeError = error as RecordingWriteError;
+      if (this.failure) this.finalizationFailures.push(closeError.failure);
+      else this.failure = closeError;
       rawObservations = null;
     }
 
@@ -229,6 +248,10 @@ export class ClipRecorder {
     }
     if (failure?.frameIndex !== undefined) await this.removeUncommittedImage(failure.frameIndex);
 
+    const frames = this.records
+      .slice(0, this.committed)
+      .map(({ entry, timing }): ClipFrameEntry => (timing ? { ...entry, recording: timing } : entry));
+    const sum = (key: "sourceMissedBefore" | "recorderSkippedBefore") => frames.reduce((total, frame) => total + frame[key], 0);
     const manifest: ClipManifest = {
       format: CLIP_FORMAT,
       version: CLIP_FORMAT_VERSION,
@@ -238,24 +261,45 @@ export class ClipRecorder {
       rawObservations,
       status: failure ? "partial" : "complete",
       ...(failure ? { failure } : {}),
+      ...(this.finalizationFailures.length ? { finalizationFailures: [...this.finalizationFailures] } : {}),
       capture: {
         framesSkipped: this.framesSkipped,
         sourceFramesMissed: this.sourceFramesMissed,
         maxPendingFrames: MAX_PENDING_FRAMES,
         peakPendingWrites: this.peakPendingWrites,
         ...(observationsCloseMs !== undefined ? { observationsCloseMs } : {}),
+        trailingSourceFramesMissed: this.sourceFramesMissed - sum("sourceMissedBefore"),
+        trailingFramesSkipped: this.framesSkipped - sum("recorderSkippedBefore"),
+        framesAbandoned: this.records.length - this.committed + this.copyFailures,
       },
-      frames: this.records
-        .slice(0, this.committed)
-        .map(({ entry, timing }) => (timing ? { ...entry, recording: timing } : entry)),
+      frames,
     };
-    await writeFile(this.clipDir, CLIP_FILES.manifest, JSON.stringify(manifest, null, 2));
+    await this.writeManifest(manifest);
     return {
       ...this.progress,
       framesCaptured: this.committed,
       status: manifest.status ?? "complete",
       ...(failure ? { failure } : {}),
+      ...(this.finalizationFailures.length ? { finalizationFailures: [...this.finalizationFailures] } : {}),
     };
+  }
+
+  /** A clip whose manifest can't be written is not saved, even if its frames are on disk: the error says so. */
+  private async writeManifest(manifest: ClipManifest): Promise<void> {
+    let writable: FileSystemWritableFileStream | null = null;
+    try {
+      writable = await (await getFileHandle(this.clipDir, CLIP_FILES.manifest, true)).createWritable();
+      await writable.write(JSON.stringify(manifest, null, 2));
+      await writable.close();
+    } catch (error) {
+      if (writable) await abortQuietly(writable);
+      const base = toWriteError("write-manifest", undefined, error).failure;
+      const count = manifest.frames.length;
+      throw new RecordingWriteError(
+        { ...base, message: `${base.message}. ${count} frame${count === 1 ? " was" : "s were"} written but the clip has no manifest, so it can't be replayed.` },
+        { cause: error },
+      );
+    }
   }
 
   /** Discards the clip: stops writing and removes its folder. */
@@ -266,10 +310,12 @@ export class ClipRecorder {
     await this.parent.removeEntry(this.clipName, { recursive: true }).catch(() => {});
   }
 
-  private async step<T>(operation: RecordingOperation, frameIndex: number, run: () => Promise<T>): Promise<T> {
+  /** Runs one stage; on failure, runs its best-effort cleanup and throws the original error tagged with the stage. */
+  private async step<T>(operation: RecordingOperation, frameIndex: number | undefined, run: () => Promise<T>, cleanup?: () => Promise<void>): Promise<T> {
     try {
       return await run();
     } catch (error) {
+      await cleanup?.();
       throw toWriteError(operation, frameIndex, error);
     }
   }
@@ -284,18 +330,32 @@ export class ClipRecorder {
     }
   }
 
-  /** Queued writes run one at a time; after the first failure the rest are skipped. */
+  /**
+   * Queued writes run one at a time; after the first write failure the rest are
+   * skipped, so committed frames stay a prefix. A copy failure stops new frames
+   * but lets frames already copied finish writing.
+   */
   private enqueue(task: () => Promise<void>): void {
     this.pendingWrites++;
     this.peakPendingWrites = Math.max(this.peakPendingWrites, this.pendingWrites);
     this.writeQueue = this.writeQueue
-      .then(() => (this.failure ? undefined : task()))
+      .then(() => (this.writeFailed ? undefined : task()))
       .catch((error: unknown) => {
+        this.writeFailed = true;
         this.failure ??= error instanceof RecordingWriteError ? error : toWriteError("write-image", undefined, error);
       })
       .finally(() => {
         this.pendingWrites--;
       });
+  }
+}
+
+/** Best effort: discards an errored or unfinished stream so it doesn't hold the file. Never throws. */
+async function abortQuietly(writable: FileSystemWritableFileStream): Promise<void> {
+  try {
+    await writable.abort();
+  } catch {
+    // Already closed or errored beyond abort: nothing more to release.
   }
 }
 

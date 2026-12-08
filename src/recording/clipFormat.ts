@@ -60,7 +60,12 @@ export interface ClipFrameEntry {
   readonly recording?: FrameRecordingTiming;
 }
 
-/** Durations in milliseconds of the recording stages for one frame. */
+/**
+ * Durations in milliseconds of the recording stages for one frame. These are
+ * elapsed wall-clock times: they include browser scheduling and contention with
+ * inference, so read them as where recording time goes, not as isolated CPU or
+ * disk cost.
+ */
 export interface FrameRecordingTiming {
   /** Copying the pixels during delivery (blocks the perception loop). */
   readonly copyMs: number;
@@ -78,12 +83,15 @@ export interface FrameRecordingTiming {
 
 /** Recording stages that can fail, named so a failure says exactly which operation broke. */
 export type RecordingOperation =
+  | "copy-image"
   | "encode-image"
   | "open-image"
   | "write-image"
   | "close-image"
   | "write-observation"
-  | "close-observations";
+  | "close-observations"
+  /** Never appears in a manifest: a manifest that can't be written isn't saved. */
+  | "write-manifest";
 
 export interface RecordingFailure {
   readonly operation: RecordingOperation;
@@ -107,6 +115,8 @@ export interface ClipManifest {
   readonly status?: ClipStatus;
   /** Present when status is "partial": the first write failure, which stopped the recording. */
   readonly failure?: RecordingFailure;
+  /** Later failures while finishing a partial clip (e.g. the observations file could not be committed). */
+  readonly finalizationFailures?: readonly RecordingFailure[];
   readonly capture: {
     readonly framesSkipped: number;
     readonly sourceFramesMissed: number;
@@ -115,6 +125,17 @@ export interface ClipManifest {
     readonly peakPendingWrites?: number;
     /** Closing (committing) the observations file at the end. */
     readonly observationsCloseMs?: number;
+    /**
+     * Accounting, when present: per-frame counts plus trailing counts equal the totals.
+     *   sum(frames[].sourceMissedBefore) + trailingSourceFramesMissed = sourceFramesMissed
+     *   sum(frames[].recorderSkippedBefore) + trailingFramesSkipped = framesSkipped
+     * Trailing counts are those after the last recorded frame, including any
+     * carried by abandoned frames.
+     */
+    readonly trailingSourceFramesMissed?: number;
+    readonly trailingFramesSkipped?: number;
+    /** Frames accepted for recording but not committed because a write failed first. */
+    readonly framesAbandoned?: number;
   };
   readonly frames: readonly ClipFrameEntry[];
 }

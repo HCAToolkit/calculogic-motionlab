@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PerceptionFrame } from "../perception/observations/landmarkObservations";
-import { FakeDirectoryHandle } from "../testSupport/fakeFileSystem";
+import { FakeDirectoryHandle, type FakeFileHandle } from "../testSupport/fakeFileSystem";
 import { deferred, flush, makeFrame } from "../testSupport/fakes";
 import { ClipRecorder, MAX_PENDING_FRAMES, RecordingWriteError } from "./clipRecorder";
 import type { FrameEncoder } from "./frameEncoder";
@@ -210,4 +210,113 @@ describe("ClipRecorder", () => {
     // The second frame waited behind the first.
     expect(manifest.frames[1].recording.queueWaitMs).toBeGreaterThan(manifest.frames[0].recording.queueWaitMs);
   });
+
+  describe("review refinements", () => {
+    const fileIn = (root: FakeDirectoryHandle, path: string) => {
+      let node: FakeDirectoryHandle | FakeFileHandle = root;
+      for (const part of path.split("/")) node = (node as FakeDirectoryHandle).entries.get(part)!;
+      return node as FakeFileHandle;
+    };
+
+    it("A: a pixel copy that throws stops the recording as a partial clip, never as a complete one", async () => {
+      const root = new FakeDirectoryHandle("root");
+      let calls = 0;
+      const encoder: FrameEncoder = (frame) => {
+        if (++calls === 2) throw new Error("2D canvas unavailable for frame capture");
+        return instantEncoder(frame);
+      };
+      const recorder = await ClipRecorder.create(root.asHandle(), { encoder, now: fixedNow });
+      recorder.capture(makeFrame(0), perception(0));
+      expect(() => recorder.capture(makeFrame(1), perception(1))).toThrow(/copy-image \(frame 1\) failed/);
+      expect(() => recorder.capture(makeFrame(2), perception(2))).toThrow(RecordingWriteError);
+      const result = await recorder.finish();
+
+      expect(result).toMatchObject({ status: "partial", framesCaptured: 1, failure: { operation: "copy-image", frameIndex: 1 } });
+      const manifest = JSON.parse(await root.readText(`${recorder.clipName}/manifest.json`));
+      expect(validateClipManifest(manifest).ok).toBe(true);
+      expect(manifest.frames).toHaveLength(1);
+      expect(manifest.capture.framesAbandoned).toBe(1);
+    });
+
+    it("B: aborts an image stream whose write failed, and keeps the original failure", async () => {
+      const root = new FakeDirectoryHandle("root");
+      const recorder = await ClipRecorder.create(root.asHandle(), { encoder: instantEncoder, now: fixedNow });
+      recorder.capture(makeFrame(0), perception(0));
+      await flush();
+      root.injectFault("000001.jpg", "write");
+      const frames = (root.entries.get(recorder.clipName) as FakeDirectoryHandle).entries.get("frames") as FakeDirectoryHandle;
+      recorder.capture(makeFrame(1), perception(1));
+      await flush();
+      const failedImage = frames.entries.get("000001.jpg") as FakeFileHandle;
+      const result = await recorder.finish();
+
+      expect(failedImage.aborts).toBe(1);
+      expect(result.failure).toMatchObject({ operation: "write-image", frameIndex: 1, name: "InvalidStateError" });
+    });
+
+    it("C: per-frame counts plus trailing counts add up to the clip totals, and abandoned frames are counted", async () => {
+      const root = new FakeDirectoryHandle("root");
+      const { encoder, release } = gatedEncoder();
+      const recorder = await ClipRecorder.create(root.asHandle(), { encoder, now: fixedNow });
+      for (let i = 0; i < MAX_PENDING_FRAMES; i++) recorder.capture(makeFrame(i, { missedSincePrevious: 1 }), perception(i));
+      // Stop with a saturated queue: these are skipped and their misses come after the last recorded frame.
+      recorder.capture(makeFrame(100, { missedSincePrevious: 3 }), perception(100));
+      recorder.capture(makeFrame(105, { missedSincePrevious: 4 }), perception(105));
+      release();
+      await recorder.finish();
+
+      const { capture, frames } = JSON.parse(await root.readText(`${recorder.clipName}/manifest.json`));
+      const sum = (key: string) => frames.reduce((total: number, f: Record<string, number>) => total + f[key]!, 0);
+      expect(capture.trailingSourceFramesMissed).toBe(7);
+      expect(capture.trailingFramesSkipped).toBe(2);
+      expect(capture.framesAbandoned).toBe(0);
+      expect(sum("sourceMissedBefore") + capture.trailingSourceFramesMissed).toBe(capture.sourceFramesMissed);
+      expect(sum("recorderSkippedBefore") + capture.trailingFramesSkipped).toBe(capture.framesSkipped);
+    });
+
+    it("C: frames accepted but not committed after a failure are abandoned, and their counts move to the trailing totals", async () => {
+      const root = new FakeDirectoryHandle("root");
+      const { encoder, release } = gatedEncoder();
+      const recorder = await ClipRecorder.create(root.asHandle(), { encoder, now: fixedNow });
+      root.injectFault("000001.jpg", "close");
+      for (let i = 0; i < 4; i++) recorder.capture(makeFrame(i, { missedSincePrevious: 2 }), perception(i));
+      release();
+      const result = await recorder.finish();
+
+      const { capture, frames } = JSON.parse(await root.readText(`${recorder.clipName}/manifest.json`));
+      expect(result.framesCaptured).toBe(1);
+      expect(frames).toHaveLength(1);
+      expect(capture.framesAbandoned).toBe(3);
+      expect(capture.trailingSourceFramesMissed).toBe(6);
+      expect(frames[0].sourceMissedBefore + capture.trailingSourceFramesMissed).toBe(capture.sourceFramesMissed);
+    });
+
+    it("D: records a consequential finalization failure beside the primary one", async () => {
+      const root = new FakeDirectoryHandle("root");
+      const recorder = await ClipRecorder.create(root.asHandle(), { encoder: instantEncoder, now: fixedNow });
+      recorder.capture(makeFrame(0), perception(0));
+      await flush();
+      root.injectFault("000001.jpg", "close");
+      root.injectFault("raw-observations.jsonl", "close", new DOMException("disk full", "QuotaExceededError"));
+      recorder.capture(makeFrame(1), perception(1));
+      const result = await recorder.finish();
+
+      const manifest = JSON.parse(await root.readText(`${recorder.clipName}/manifest.json`));
+      expect(validateClipManifest(manifest).ok).toBe(true);
+      expect(manifest.failure).toMatchObject({ operation: "close-image", frameIndex: 1 });
+      expect(manifest.rawObservations).toBeNull();
+      expect(manifest.finalizationFailures).toEqual([{ operation: "close-observations", name: "QuotaExceededError", message: "disk full" }]);
+      expect(result.finalizationFailures).toHaveLength(1);
+    });
+
+    it("D: a manifest that cannot be written is a failed save, not a partial clip, and its stream is aborted", async () => {
+      const root = new FakeDirectoryHandle("root");
+      const recorder = await ClipRecorder.create(root.asHandle(), { encoder: instantEncoder, now: fixedNow });
+      recorder.capture(makeFrame(0), perception(0));
+      root.injectFault("manifest.json", "write");
+      await expect(recorder.finish()).rejects.toThrow(/write-manifest failed: InvalidStateError.*1 frame was written but the clip has no manifest/);
+      expect(fileIn(root, `${recorder.clipName}/manifest.json`).aborts).toBe(1);
+    });
+  });
 });
+

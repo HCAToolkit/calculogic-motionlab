@@ -7,9 +7,13 @@ export type ManifestValidation =
 const MAX_ERRORS = 20;
 const BASES = new Set(["source-capture", "callback-arrival"]);
 const STATUSES = new Set(["complete", "partial"]);
-const OPERATIONS = new Set(["encode-image", "open-image", "write-image", "close-image", "write-observation", "close-observations"]);
+const OPERATIONS = new Set(["copy-image", "encode-image", "open-image", "write-image", "close-image", "write-observation", "close-observations"]);
 const TIMING_FIELDS = ["copyMs", "queueWaitMs", "encodeMs", "imageOpenMs", "imageWriteMs", "imageCloseMs", "observationWriteMs"] as const;
 const isDuration = (v: unknown): v is number => isFiniteNumber(v) && v >= 0;
+const ACCOUNTING_FIELDS = ["trailingSourceFramesMissed", "trailingFramesSkipped", "framesAbandoned"] as const;
+const isFailure = (v: unknown): boolean =>
+  isObj(v) && OPERATIONS.has(v.operation as string) && typeof v.name === "string" && typeof v.message === "string" &&
+  (v.frameIndex === undefined || isCount(v.frameIndex));
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -55,20 +59,21 @@ export function validateClipManifest(value: unknown): ManifestValidation {
   if (!isObj(capture) || !isCount(capture.framesSkipped) || !isCount(capture.sourceFramesMissed) || !isCount(capture.maxPendingFrames)) {
     fail("capture must hold non-negative integer framesSkipped, sourceFramesMissed and maxPendingFrames.");
   } else if ((capture.peakPendingWrites !== undefined && !isCount(capture.peakPendingWrites)) ||
-             (capture.observationsCloseMs !== undefined && !isDuration(capture.observationsCloseMs))) {
-    fail("capture.peakPendingWrites and capture.observationsCloseMs, when present, must be non-negative numbers.");
+             (capture.observationsCloseMs !== undefined && !isDuration(capture.observationsCloseMs)) ||
+             ACCOUNTING_FIELDS.some((field) => capture[field] !== undefined && !isCount(capture[field]))) {
+    fail(`capture.peakPendingWrites, observationsCloseMs and ${ACCOUNTING_FIELDS.join(", ")}, when present, must be non-negative numbers.`);
   }
 
   // Optional (absent in older clips): status, and the failure that made a clip partial.
   if (value.status !== undefined && !STATUSES.has(value.status as string)) fail(`status must be "complete" or "partial".`);
   const failure = value.failure;
   if (value.status === "partial") {
-    if (!isObj(failure) || !OPERATIONS.has(failure.operation as string) || typeof failure.name !== "string" ||
-        typeof failure.message !== "string" || (failure.frameIndex !== undefined && !isCount(failure.frameIndex))) {
-      fail("a partial clip must describe its failure: { operation, name, message, frameIndex? }.");
+    if (!isFailure(failure)) fail("a partial clip must describe its failure: { operation, name, message, frameIndex? }.");
+    if (value.finalizationFailures !== undefined && (!Array.isArray(value.finalizationFailures) || !value.finalizationFailures.every(isFailure))) {
+      fail("finalizationFailures must be a list of failures.");
     }
-  } else if (failure !== undefined) {
-    fail("failure is only allowed on a partial clip.");
+  } else if (failure !== undefined || value.finalizationFailures !== undefined) {
+    fail("failure and finalizationFailures are only allowed on a partial clip.");
   }
 
   const frames = value.frames;
@@ -96,6 +101,19 @@ export function validateClipManifest(value: unknown): ManifestValidation {
         fail(`${at}.recording must hold non-negative durations: ${TIMING_FIELDS.join(", ")}.`);
       }
     });
+  }
+
+  // When the trailing counts are present, per-frame counts plus trailing counts must equal the totals.
+  if (!errors.length && isObj(capture) && Array.isArray(frames)) {
+    const sum = (key: string) => frames.reduce((total: number, entry: Obj) => total + (entry[key] as number), 0);
+    if (capture.trailingSourceFramesMissed !== undefined &&
+        sum("sourceMissedBefore") + (capture.trailingSourceFramesMissed as number) !== capture.sourceFramesMissed) {
+      fail("per-frame sourceMissedBefore plus trailingSourceFramesMissed must equal capture.sourceFramesMissed.");
+    }
+    if (capture.trailingFramesSkipped !== undefined &&
+        sum("recorderSkippedBefore") + (capture.trailingFramesSkipped as number) !== capture.framesSkipped) {
+      fail("per-frame recorderSkippedBefore plus trailingFramesSkipped must equal capture.framesSkipped.");
+    }
   }
 
   return errors.length ? { ok: false, errors } : { ok: true, manifest: value as unknown as ClipManifest };
