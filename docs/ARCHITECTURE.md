@@ -190,7 +190,7 @@ Revised after the first hardware test (Holistic GPU about 125 ms per frame, abou
 2. ✅ Landmark viewer
 3. ✅ Recording (frames, timestamps, raw observations) and frame replay
 4. ✅ Finger solver + VMC output to Warudo (Warudo takes SlimeVR body separately)
-5. **Now:** Warudo integration testing and representative recordings (open hands, fists, spread, thumb opposition, hand to cheek)
+5. **Now:** Warudo integration testing (first test done, see field observations) and representative recordings (open hands, fists, spread, thumb opposition, hand to cheek, and the problem cases: pinky, thumb at difficult angles, curled fingers with the palm turned)
 6. Perception benchmarking on those recordings: Holistic GPU and CPU, with and without face blendshapes, Hand Landmarker alone, Pose Landmarker Lite alone, Hand + Pose
 7. Small read-only MCP diagnostics: configuration, timing, frame counts, hand states and joint diagnostics, recording metadata, VMC status. No camera frames
 8. Selectable perception configurations (Holistic stays a first-class option)
@@ -204,6 +204,27 @@ Revised after the first hardware test (Holistic GPU about 125 ms per frame, abou
 16. Custom MediaPipe graphs, only if justified
 
 Contracts get a revision pass at every new consumer.
+
+## Field observations: first Warudo test
+
+Recorded as observed on the owner's hardware. Causes are not assumed; each is to be settled with recordings and comparative tests before code changes.
+
+**Setup:** a dedicated Warudo test scene (character, camera, one VMC receiver mapped to left and right fingers only), kept separate from the streaming scene. Reusing the streaming scene's receiver bent the whole body, because that receiver was still mapped to body parts MotionLab doesn't send. In the test scene the body stays in T-pose, as expected for finger-only output.
+
+**Worked:** browser → bridge → Warudo end to end; finger rotations animate the avatar; 1,095 messages relayed with no drops, rejections or send errors; MotionLab affected no bones besides the fingers.
+
+**Observed limitations:**
+
+| Observation | Candidate factors (unverified) |
+|---|---|
+| Pinky sometimes bends unnaturally | landmark error, solver geometry (zero-twist knuckle), no plausibility limits |
+| Thumb accuracy depends heavily on viewing angle (also seen in other tracking apps) | depth uncertainty, fixed thumb rest direction, occlusion |
+| Fingers vibrate while moving | landmark jitter, no smoothing, about 6.6 processed updates per second |
+| Finger curl gets less reliable at some palm orientations and viewing angles | foreshortening, occlusion, depth uncertainty |
+| Palm and wrist don't rotate on the avatar | by design: only finger bones are sent. The solver already computes a palm frame internally |
+| Tracking stops while the page is hidden | see known technical debt |
+
+**Investigation candidates** (ordered later by ROI, after recordings): anatomical plausibility limits; chain-aware finger reconstruction; thumb-specific modelling and calibration; motion-adaptive smoothing; optional palm and wrist output; anatomical spatial reasoning as an extra constraint source; a desktop runtime independent of UI visibility.
 
 ## Deferred on purpose
 
