@@ -36,7 +36,7 @@ npm run validate:naming
 npm run validate:tree
 ```
 
-Each prints a JSON report. The checks come from [`@calculogic/validator`](https://github.com/HCAToolkit/calculogic-validator), pinned to one commit as a dev dependency; that repository is the authoritative implementation. See "Conventions and the Calculogic Validator" in `docs/ARCHITECTURE.md`.
+They need Node 22.6 or newer (the validator's declared minimum; checked on 22.6.0, no flags needed). Each prints a JSON report. The checks come from [`@calculogic/validator`](https://github.com/HCAToolkit/calculogic-validator), pinned to one commit as a dev dependency; that repository is the authoritative implementation. See "Conventions and the Calculogic Validator" in `docs/ARCHITECTURE.md`.
 
 ## Send fingers to Warudo (VMC)
 
