@@ -51,6 +51,11 @@ export function StatusLine() {
         <span>
           Saved {recording.clipName} ({recording.frameCount} frames
           {recording.framesSkipped > 0 ? `, ${recording.framesSkipped} skipped` : ""})
+          {recording.partial && (
+            <span className="error" title={recording.partial.failure}>
+              {" "}partial: a write failed, frames saved before it still replay
+            </span>
+          )}
         </span>
       )}
       {vmcStatus && <span className={vmcStatus.isError ? "error" : undefined}>{vmcStatus.text}</span>}

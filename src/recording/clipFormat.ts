@@ -11,6 +11,12 @@
  * - raw observations → normalization / solvers / gesture rules              [recorded, replay later]
  * - solved poses → output processing                                         [later, with the solver]
  *
+ * A clip is "complete" or "partial". A partial clip stopped at its first write
+ * failure; its manifest lists only committed frames (image and observation line
+ * both written), so it replays like a complete one. Files or lines beyond the
+ * manifest's frames (a zero-byte image, an observation line whose frameIndex is
+ * not listed) are not part of the clip. Manifests without `status` are complete.
+ *
  * Recordings stay on the local disk; nothing in the app uploads them. Keep
  * real webcam clips out of the repository.
  *
@@ -46,11 +52,49 @@ export interface ClipFrameEntry {
     /** App arrival time relative to the first recorded frame's. */
     readonly arrivalOffsetMs: number;
   };
-  /** Frames the camera presented that perception never saw, just before this one. */
+  /** Frames the camera presented that perception never saw, since the previous recorded frame (including misses before recorder-skipped frames). */
   readonly sourceMissedBefore: number;
-  /** Frames perception saw but the recorder left out (write backlog full), just before this one. */
+  /** Frames perception saw but the recorder left out (write backlog full), since the previous recorded frame. */
   readonly recorderSkippedBefore: number;
+  /** How long each recording stage took for this frame. Optional: absent in clips recorded before it existed. */
+  readonly recording?: FrameRecordingTiming;
 }
+
+/** Durations in milliseconds of the recording stages for one frame. */
+export interface FrameRecordingTiming {
+  /** Copying the pixels during delivery (blocks the perception loop). */
+  readonly copyMs: number;
+  /** Waiting in the write queue behind earlier frames. */
+  readonly queueWaitMs: number;
+  /** Encoding the copy to JPEG. */
+  readonly encodeMs: number;
+  /** Image file: getting the handle and opening a writable, writing, closing (closing commits the file). */
+  readonly imageOpenMs: number;
+  readonly imageWriteMs: number;
+  readonly imageCloseMs: number;
+  /** Serializing and appending the observation line. */
+  readonly observationWriteMs: number;
+}
+
+/** Recording stages that can fail, named so a failure says exactly which operation broke. */
+export type RecordingOperation =
+  | "encode-image"
+  | "open-image"
+  | "write-image"
+  | "close-image"
+  | "write-observation"
+  | "close-observations";
+
+export interface RecordingFailure {
+  readonly operation: RecordingOperation;
+  /** The frame being written, when the failure belongs to one. Not part of the clip. */
+  readonly frameIndex?: number;
+  /** DOMException or Error name, e.g. "InvalidStateError". */
+  readonly name: string;
+  readonly message: string;
+}
+
+export type ClipStatus = "complete" | "partial";
 
 export interface ClipManifest {
   readonly format: typeof CLIP_FORMAT;
@@ -59,10 +103,18 @@ export interface ClipManifest {
   readonly source: { readonly kind: "camera"; readonly width: number; readonly height: number };
   readonly frameEncoding: { readonly mimeType: "image/jpeg"; readonly quality: number };
   readonly rawObservations: { readonly file: string; readonly provider: ProviderRef; readonly sourceFormat: string } | null;
+  /** Absent means complete (clips recorded before partial clips existed). */
+  readonly status?: ClipStatus;
+  /** Present when status is "partial": the first write failure, which stopped the recording. */
+  readonly failure?: RecordingFailure;
   readonly capture: {
     readonly framesSkipped: number;
     readonly sourceFramesMissed: number;
     readonly maxPendingFrames: number;
+    /** Largest write backlog reached. */
+    readonly peakPendingWrites?: number;
+    /** Closing (committing) the observations file at the end. */
+    readonly observationsCloseMs?: number;
   };
   readonly frames: readonly ClipFrameEntry[];
 }

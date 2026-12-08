@@ -6,6 +6,10 @@ export type ManifestValidation =
 
 const MAX_ERRORS = 20;
 const BASES = new Set(["source-capture", "callback-arrival"]);
+const STATUSES = new Set(["complete", "partial"]);
+const OPERATIONS = new Set(["encode-image", "open-image", "write-image", "close-image", "write-observation", "close-observations"]);
+const TIMING_FIELDS = ["copyMs", "queueWaitMs", "encodeMs", "imageOpenMs", "imageWriteMs", "imageCloseMs", "observationWriteMs"] as const;
+const isDuration = (v: unknown): v is number => isFiniteNumber(v) && v >= 0;
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -50,6 +54,21 @@ export function validateClipManifest(value: unknown): ManifestValidation {
   const capture = value.capture;
   if (!isObj(capture) || !isCount(capture.framesSkipped) || !isCount(capture.sourceFramesMissed) || !isCount(capture.maxPendingFrames)) {
     fail("capture must hold non-negative integer framesSkipped, sourceFramesMissed and maxPendingFrames.");
+  } else if ((capture.peakPendingWrites !== undefined && !isCount(capture.peakPendingWrites)) ||
+             (capture.observationsCloseMs !== undefined && !isDuration(capture.observationsCloseMs))) {
+    fail("capture.peakPendingWrites and capture.observationsCloseMs, when present, must be non-negative numbers.");
+  }
+
+  // Optional (absent in older clips): status, and the failure that made a clip partial.
+  if (value.status !== undefined && !STATUSES.has(value.status as string)) fail(`status must be "complete" or "partial".`);
+  const failure = value.failure;
+  if (value.status === "partial") {
+    if (!isObj(failure) || !OPERATIONS.has(failure.operation as string) || typeof failure.name !== "string" ||
+        typeof failure.message !== "string" || (failure.frameIndex !== undefined && !isCount(failure.frameIndex))) {
+      fail("a partial clip must describe its failure: { operation, name, message, frameIndex? }.");
+    }
+  } else if (failure !== undefined) {
+    fail("failure is only allowed on a partial clip.");
   }
 
   const frames = value.frames;
@@ -72,6 +91,10 @@ export function validateClipManifest(value: unknown): ManifestValidation {
         fail(`${at}.timing is malformed.`);
       }
       if (!isCount(entry.sourceMissedBefore) || !isCount(entry.recorderSkippedBefore)) fail(`${at} missed/skipped counts must be non-negative integers.`);
+      const recording = entry.recording;
+      if (recording !== undefined && (!isObj(recording) || TIMING_FIELDS.some((field) => !isDuration(recording[field])))) {
+        fail(`${at}.recording must hold non-negative durations: ${TIMING_FIELDS.join(", ")}.`);
+      }
     });
   }
 

@@ -294,7 +294,8 @@ export class PerceptionApp {
       try {
         recorder.capture(frame, perception);
       } catch (error) {
-        this.fail(`Recording failed: ${message(error)}`);
+        // A write failed: stop taking frames and save what was committed as a partial clip.
+        this.fail(`Recording stopped: ${message(error)}`);
         void this.stopRecording();
       }
     });
@@ -315,12 +316,16 @@ export class PerceptionApp {
     this.state.update({ recording: { status: "finishing", clipName: recorder.clipName } });
     try {
       const result = await recorder.finish();
+      const failure = result.failure
+        ? `${result.failure.operation}${result.failure.frameIndex !== undefined ? ` (frame ${result.failure.frameIndex})` : ""}: ${result.failure.name}: ${result.failure.message}`
+        : null;
       this.state.update({
         recording: {
           status: "saved",
           clipName: result.clipName,
           frameCount: result.framesCaptured,
           framesSkipped: result.framesSkipped,
+          ...(failure ? { partial: { failure } } : {}),
         },
       });
     } catch (error) {

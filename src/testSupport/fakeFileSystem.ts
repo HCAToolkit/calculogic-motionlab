@@ -1,14 +1,25 @@
 /** In-memory stand-in for the File System Access API handles the recorder uses. */
 
+export type FakeWriteStage = "open" | "write" | "close";
+
+/** A one-shot injected failure: the first matching operation throws `error`. */
+export interface FakeFault {
+  readonly file: string;
+  readonly stage: FakeWriteStage;
+  readonly error: Error;
+}
+
 class FakeWritable {
   private chunks: (Blob | string)[] = [];
   closed = false;
   constructor(private readonly file: FakeFileHandle) {}
   async write(data: Blob | string): Promise<void> {
+    this.file.trip("write");
     if (this.closed) throw new Error("write after close");
     this.chunks.push(data);
   }
   async close(): Promise<void> {
+    this.file.trip("close");
     if (this.closed) throw new Error("already closed");
     this.closed = true;
     this.file.contents = new Blob(this.chunks);
@@ -18,9 +29,15 @@ class FakeWritable {
 export class FakeFileHandle {
   readonly kind = "file";
   contents: Blob = new Blob([]);
-  constructor(readonly name: string) {}
+  constructor(readonly name: string, private readonly faults: FakeFault[] = []) {}
   async createWritable(): Promise<FakeWritable> {
+    this.trip("open");
     return new FakeWritable(this);
+  }
+  /** Throws (once) if a fault is planned for this file and stage. Like the real API, a failed close leaves the file as it was. */
+  trip(stage: FakeWriteStage): void {
+    const at = this.faults.findIndex((fault) => fault.file === this.name && fault.stage === stage);
+    if (at >= 0) throw this.faults.splice(at, 1)[0]!.error;
   }
   async getFile(): Promise<File> {
     return new File([this.contents], this.name);
@@ -30,13 +47,22 @@ export class FakeFileHandle {
 export class FakeDirectoryHandle {
   readonly kind = "directory";
   readonly entries = new Map<string, FakeDirectoryHandle | FakeFileHandle>();
-  constructor(readonly name: string) {}
+  /** Shared with every handle below this one. */
+  readonly faults: FakeFault[];
+  constructor(readonly name: string, faults: FakeFault[] = []) {
+    this.faults = faults;
+  }
+
+  /** Makes the next matching operation on a file with this name (anywhere below) throw. */
+  injectFault(file: string, stage: FakeWriteStage, error: Error = new DOMException("The state had changed since it was read from disk.", "InvalidStateError")): void {
+    this.faults.push({ file, stage, error });
+  }
 
   async getDirectoryHandle(name: string, options: { create?: boolean } = {}): Promise<FakeDirectoryHandle> {
     const existing = this.entries.get(name);
     if (existing instanceof FakeDirectoryHandle) return existing;
     if (existing || !options.create) throw new DOMException(`${name} not found`, "NotFoundError");
-    const dir = new FakeDirectoryHandle(name);
+    const dir = new FakeDirectoryHandle(name, this.faults);
     this.entries.set(name, dir);
     return dir;
   }
@@ -45,7 +71,7 @@ export class FakeDirectoryHandle {
     const existing = this.entries.get(name);
     if (existing instanceof FakeFileHandle) return existing;
     if (existing || !options.create) throw new DOMException(`${name} not found`, "NotFoundError");
-    const file = new FakeFileHandle(name);
+    const file = new FakeFileHandle(name, this.faults);
     this.entries.set(name, file);
     return file;
   }

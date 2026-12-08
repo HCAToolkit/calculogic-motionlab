@@ -66,4 +66,32 @@ describe("validateClipManifest", () => {
     for (const f of m.frames as Record<string, unknown>[]) f.file = "x";
     expect(errorsOf(m)).toHaveLength(20);
   });
+
+  it("accepts complete and partial clips, and older manifests without status", () => {
+    expect(validateClipManifest({ ...manifest(), status: "complete" }).ok).toBe(true);
+    const failure = { operation: "close-image", frameIndex: 3, name: "InvalidStateError", message: "changed on disk" };
+    expect(validateClipManifest({ ...manifest(), status: "partial", failure }).ok).toBe(true);
+    expect(validateClipManifest({ ...manifest(), status: "partial", failure: { ...failure, operation: "close-observations", frameIndex: undefined } }).ok).toBe(true);
+  });
+
+  it("rejects an unknown status, a partial clip without its failure, and a failure on a complete clip", () => {
+    expect(errorsOf({ ...manifest(), status: "done" })[0]).toMatch(/status must be/);
+    expect(errorsOf({ ...manifest(), status: "partial" })[0]).toMatch(/must describe its failure/);
+    expect(errorsOf({ ...manifest(), status: "partial", failure: { operation: "delete", name: "E", message: "m" } })[0]).toMatch(/must describe its failure/);
+    expect(errorsOf({ ...manifest(), status: "complete", failure: { operation: "close-image", name: "E", message: "m" } })[0]).toMatch(/only allowed on a partial clip/);
+  });
+
+  it("checks per-frame stage timings and backlog diagnostics when present", () => {
+    const timing = { copyMs: 1, queueWaitMs: 2, encodeMs: 3, imageOpenMs: 4, imageWriteMs: 5, imageCloseMs: 1700, observationWriteMs: 1 };
+    const timed = manifest(1);
+    (timed.frames as Record<string, unknown>[])[0]!.recording = timing;
+    expect(validateClipManifest(timed).ok).toBe(true);
+
+    (timed.frames as Record<string, unknown>[])[0]!.recording = { ...timing, imageCloseMs: -1 };
+    expect(errorsOf(timed)[0]).toMatch(/frames\[0\]\.recording must hold non-negative durations/);
+
+    const capture = { framesSkipped: 0, sourceFramesMissed: 0, maxPendingFrames: 20, peakPendingWrites: 1.5 };
+    expect(errorsOf({ ...manifest(), capture })[0]).toMatch(/peakPendingWrites/);
+  });
 });
+
