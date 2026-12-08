@@ -6,11 +6,19 @@ import type { InferenceDelegate } from "../perception/providers/mediapipe/vision
 import { ClipRecorder } from "../recording/clipRecorder";
 import { ClipReplaySource, type ReplayPacing } from "../recording/clipReplaySource";
 import { isClipStorageSupported, pickDirectory } from "../recording/clipStorage";
+import { handPoseMessage } from "../integrations/vmc/handPoseMessage";
+import { VmcBridgeClient, type VmcBridgeStatus } from "../integrations/vmc/vmcBridgeClient";
 import type { AppState } from "./appState";
+import { HandMotionStage } from "./handMotionStage";
 import { PerceptionPipeline } from "./perceptionPipeline";
 import { StateStore } from "./stateStore";
 
 export type ClipRecorderLike = Pick<ClipRecorder, "clipName" | "progress" | "capture" | "finish" | "abort">;
+
+export type VmcBridgeLike = Pick<VmcBridgeClient, "connect" | "disconnect" | "send" | "stats">;
+
+/** The bridge started with `npm run bridge`. */
+export const DEFAULT_VMC_BRIDGE_URL = "ws://127.0.0.1:39600";
 
 export interface OpenedReplay {
   readonly source: FrameSource;
@@ -25,6 +33,7 @@ export interface PerceptionAppDependencies {
   pickDirectory(mode: "read" | "readwrite"): Promise<FileSystemDirectoryHandle>;
   openReplay(dir: FileSystemDirectoryHandle, pacing: ReplayPacing): Promise<OpenedReplay>;
   createRecorder(parent: FileSystemDirectoryHandle): Promise<ClipRecorderLike>;
+  createVmcBridge(url: string, onStatus: (status: VmcBridgeStatus) => void): VmcBridgeLike;
   readonly clipStorageSupported: boolean;
 }
 
@@ -37,6 +46,7 @@ export const browserDependencies = (): PerceptionAppDependencies => ({
     return { source, clipName: source.name, frameCount: source.manifest.frames.length };
   },
   createRecorder: (parent) => ClipRecorder.create(parent),
+  createVmcBridge: (url, onStatus) => new VmcBridgeClient(url, onStatus),
   clipStorageSupported: isClipStorageSupported(),
 });
 
@@ -64,6 +74,8 @@ const isAbort = (error: unknown) => (error as DOMException | null)?.name === "Ab
 export class PerceptionApp {
   readonly state: StateStore<AppState>;
   readonly pipeline: PerceptionPipeline;
+  readonly handMotion = new HandMotionStage();
+  private vmcBridge: VmcBridgeLike | null = null;
   private recorder: ClipRecorderLike | null = null;
   private unsubscribeRecorder: (() => void) | null = null;
   private sourceSession = 0;
@@ -81,7 +93,14 @@ export class PerceptionApp {
       recording: { status: "idle" },
       replayPacing: "realtime",
       clipStorageSupported: deps.clipStorageSupported,
+      vmcOutput: { status: "off" },
       lastError: null,
+    });
+    this.pipeline.subscribe(({ perception }) => {
+      const snapshot = this.handMotion.process(perception);
+      if (this.state.getState().vmcOutput.status !== "connected") return;
+      const message = handPoseMessage([snapshot.hands.left.output, snapshot.hands.right.output]);
+      if (message) this.vmcBridge?.send(message);
     });
   }
 
@@ -208,6 +227,7 @@ export class PerceptionApp {
 
   private runSource(session: number, kind: "camera" | "replay", source: FrameSource, onFirstFrame: () => void): void {
     let started = false;
+    this.handMotion.reset();
     const unsubscribe = this.pipeline.subscribe(() => {
       if (started || session !== this.sourceSession) return;
       started = true;
@@ -218,6 +238,8 @@ export class PerceptionApp {
       .catch((error: unknown) => this.fail(`${kind === "camera" ? "Camera" : "Replay"} stopped: ${message(error)}`))
       .finally(async () => {
         unsubscribe();
+        // No frames, no fresh hand state: don't leave the last solve looking current.
+        this.handMotion.reset();
         await this.stopRecording("source-stopped");
         this.state.update({ source: { status: "idle" } });
       });
@@ -317,6 +339,42 @@ export class PerceptionApp {
 
   get recorderProgress() {
     return this.recorder?.progress ?? null;
+  }
+
+  // ---- VMC output -----------------------------------------------------------
+
+  /** Starts sending finger rotations to the local VMC bridge. Independent of the source: frames flow once one runs. */
+  enableVmcOutput(url: string = DEFAULT_VMC_BRIDGE_URL): void {
+    const current = this.state.getState().vmcOutput;
+    if (current.status === "connecting" || current.status === "connected") return;
+    const bridge = this.deps.createVmcBridge(url, (status) => {
+      if (this.vmcBridge !== bridge) return; // a stale connection
+      if (status.status === "closed") {
+        this.vmcBridge = null;
+        this.state.update({ vmcOutput: status.error ? { status: "error", url, error: status.error } : { status: "off" } });
+        return;
+      }
+      this.state.update({ vmcOutput: { status: status.status, url } });
+    });
+    this.vmcBridge = bridge;
+    this.state.update({ vmcOutput: { status: "connecting", url } });
+    bridge.connect();
+  }
+
+  /**
+   * Browser-side counts for the current bridge connection: poses handed to the
+   * socket and poses dropped under backpressure. Neither proves the receiver
+   * applied anything (UDP has no acknowledgement). Null when output is off.
+   */
+  get vmcOutputActivity(): { readonly sent: number; readonly dropped: number } | null {
+    return this.vmcBridge?.stats ?? null;
+  }
+
+  disableVmcOutput(): void {
+    const bridge = this.vmcBridge;
+    this.vmcBridge = null;
+    bridge?.disconnect();
+    this.state.update({ vmcOutput: { status: "off" } });
   }
 
   // ---- errors ---------------------------------------------------------------

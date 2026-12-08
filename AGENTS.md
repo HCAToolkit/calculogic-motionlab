@@ -18,7 +18,7 @@ Shared instructions for every AI assistant working in this repository (Claude Co
 
 ## Architecture
 
-- **Clean ownership boundaries.** Each module owns one responsibility. `application/` coordinates, `capture/` produces frames, `perception/` observes, `recording/` stores and replays, `diagnostics/` inspects, `ui/` renders.
+- **Clean ownership boundaries.** Each module owns one responsibility. `application/` coordinates, `capture/` produces frames, `perception/` observes, `motion/` reconstructs and solves, `integrations/` talks to other software, `recording/` stores and replays, `diagnostics/` inspects, `ui/` renders. `bridge/` is a separate Node process with no runtime dependency on capture, perception, application or UI code (checked by `bridge/bridgeBoundary.test.ts`).
 - **Perception is not tracking authority.** An observation is what a model saw. Deciding how the avatar moves belongs to motion reconstruction.
 - **External observations stay separate from internal results.** What a provider or another system reports (landmarks, a SlimeVR-solved skeleton) is never mixed with what this app solves.
 - **Model-reported values stay separate from calculated values.** Keep model signals exactly as reported, and only where the model actually reports them. "Not reported" is different from zero. App-calculated measurements are diagnostics, not reliability verdicts.
