@@ -80,15 +80,19 @@ Three separate concerns, three owners:
 
 The idea comes from how artists build a 3D pose on paper. They don't place each joint on its own. They judge every part against reference lines and its neighbours: the horizon, the shoulder line, the length a limb should have, how short it looks, what overlaps what. MotionLab can make that reasoning explicit: measured relationships between body parts, checked against a body model, instead of trusting every landmark on its own.
 
+Conceptual figures for this section live in [`docs/diagrams/anatomical-spatial-reasoning/`](diagrams/anatomical-spatial-reasoning/README.md). This text stays authoritative; the figures' values are hypothetical. Overview: [enhanced skeleton](diagrams/anatomical-spatial-reasoning/enhanced-skeleton.svg).
+
 **Evidence vs. construction.** Reference lines, axes and regions are tools for measuring, not new observations. Every value keeps what kind it is:
 - *observed*: landmark positions a model reported;
 - *assumed*: artistic proportion defaults, joint models;
 - *calibrated*: values the user entered or confirmed (height, a contact pose);
 - *derived*: angles, distances and ratios calculated from the above;
 - *reconstructed*: the pose a solver settled on.
-A relationship computed only from the same landmarks is not independent evidence. Example: shoulder, elbow and wrist positions give the elbow angle directly, and the law of cosines on the same three points gives the same angle again. It becomes a check only when one side comes from elsewhere, such as a calibrated forearm length.
+A relationship computed only from the same landmarks is not independent evidence. Example: shoulder, elbow and wrist positions give the elbow angle directly, and the law of cosines on the same three points gives the same angle again. It becomes a check only when one side comes from elsewhere, such as a calibrated forearm length ([figure](diagrams/anatomical-spatial-reasoning/geometric-relationships.svg)).
 
-**Reference frames, each with an explicit transform to the others:** physical webcam; reconstruction space; gravity (a calibrated camera pitch and roll; an adjustable horizon guide is a visual reference for relative measurements until it is calibrated against the camera's real orientation); body-relative frames (torso, pelvis, head, each limb) with lateral, vertical and front/back axes; external sensors (SlimeVR); avatar. The avatar's virtual camera in Warudo is separate: moving it for framing must never change tracking.
+**Reference frames, each with an explicit transform to the others:** physical webcam; reconstruction space; gravity (a calibrated camera pitch and roll; an adjustable horizon guide is a visual reference for relative measurements until it is calibrated against the camera's real orientation); body-relative frames (torso, pelvis, head, each limb) with lateral, vertical and front/back axes; external sensors (SlimeVR); avatar. The avatar's virtual camera in Warudo is separate: moving it for framing must never change tracking ([figure](diagrams/anatomical-spatial-reasoning/coordinate-alignment.svg)).
+
+A body-relative frame is an origin plus three directional axes; width, height and depth are separate values attached to it, and no visible box is needed. A front/back marker gives orientation, but an axis alone doesn't establish thickness, depth or an unobserved twist: those need measurement, calibration or a stated assumption ([figure](diagrams/anatomical-spatial-reasoning/reference-frames.svg)).
 
 *Possible integration:* external applications such as Warudo may supply virtual camera position, orientation, field of view and projection type, avatar skeleton dimensions, and their coordinate transforms. MotionLab can use these for projection comparisons, avatar visualization and spatial alignment through explicit transforms. They never gain authority over physical tracking.
 
@@ -119,9 +123,9 @@ A relationship computed only from the same landmarks is not independent evidence
 | Sensor | sensor mounting and alignment | SlimeVR tracker orientation |
 | Avatar | the avatar's rest pose and dimensions | the thumb's T-pose direction, forearm length |
 
-**Anatomical profile.** It starts from editable artistic proportions, and the user can refine it: enter a height, adjust proportions, or perform known contact poses (hand to cheek, hands together) until contact behaves correctly. Each value keeps its source and can be inspected, overridden or locked. Several estimates of a stable dimension can be reconciled with weights and outlier rejection. A pose-dependent conflict (a forearm that looks 40% longer for one frame) is evidence against the current pose, not a reason to change the profile. Rotations need rotation-aware reconciliation (weighted quaternion averaging, interpolation or constrained optimization), never component-wise arithmetic on quaternions or Euler angles. Distinct front/back pose hypotheses stay separate until evidence selects one.
+**Anatomical profile.** It starts from editable artistic proportions, and the user can refine it: enter a height, adjust proportions, or perform known contact poses (hand to cheek, hands together) until contact behaves correctly. Each value keeps its source, units, uncertainty and history, and can be inspected, overridden or locked; a lock overrides automatic refinement. Several estimates of a stable dimension can be reconciled with weights and outlier rejection, counting estimates that share underlying evidence only once ([figure](diagrams/anatomical-spatial-reasoning/measurement-reconciliation.svg)). The result is a weighted estimate, not a verified dimension. The human profile and avatar profiles stay separate. A pose-dependent conflict (a forearm that looks 40% longer for one frame) is evidence against the current pose, not a reason to change the profile. Rotations need rotation-aware reconciliation (weighted quaternion averaging, interpolation or constrained optimization), never component-wise arithmetic on quaternions or Euler angles. Distinct front/back pose hypotheses stay separate until evidence selects one.
 
-**Skeleton editing.** The user can freeze a frame (live or from a recording) and drag the skeleton to fit their body. Each kind of edit means something different and is stored as that kind, never as "the skeleton changed":
+**Skeleton editing.** The user can freeze a frame (live or from a recording) and drag the skeleton to fit their body. Each kind of edit means something different and is stored as that kind, never as "the skeleton changed" ([figure](diagrams/anatomical-spatial-reasoning/skeleton-calibration.svg)):
 
 | Edit | Meaning | Persists as |
 |---|---|---|
@@ -140,9 +144,9 @@ Limits and safeguards:
 - Three skeletons can be shown together to locate errors: observed (the provider's landmarks), reconstructed (MotionLab's solve), retargeted (the avatar). The hand pipeline already keeps these separate.
 - First version: a frozen-frame editor that affects nothing live. Edits influence reconstruction only once constraint-based reconstruction exists and its measurement semantics are tested.
 
-**Retargeting.** Per-segment avatar ÷ human ratios matter for positions and contact, never for rotations: a 90° elbow stays 90°. The current rotation-only VMC output needs no ratios. Contact (hand on cheek reaching the avatar's cheek) is a separate, semantic constraint, likely solved with inverse kinematics later.
+**Retargeting.** Per-segment avatar ÷ human ratios matter for positions and contact, never for rotations: a 90° elbow stays 90° ([figure](diagrams/anatomical-spatial-reasoning/proportional-retargeting.svg)). The current rotation-only VMC output needs no ratios. Contact (hand on cheek reaching the avatar's cheek) is a separate, semantic constraint, likely solved with inverse kinematics later.
 
-**Contact** is measured against region surfaces (centre, axes, extents), not centre points. Gestures consume contact relationships instead of each detecting distances itself.
+**Contact** is measured against region surfaces (centre, axes, extents), not centre points ([figure](diagrams/anatomical-spatial-reasoning/contact-boundaries.svg)). Gestures consume contact relationships instead of each detecting distances itself.
 
 **First slice, when it comes (diagnostic only, no effect on output):** adjustable horizon guide (height, tilt) as a visual reference, marked uncalibrated; shoulder and hip frames with their relative rotation (twist) and tilt (side bend), plus an inferred waist line; segment lengths with their stability over a recording; three-point joint angles; a few non-adjacent distances (wrist to cheek). Segment-length stability is a cheap reliability signal that needs no new model. No generalized constraint engine, region catalogue or fusion framework before a feature needs one.
 
