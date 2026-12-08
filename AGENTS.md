@@ -42,6 +42,7 @@ Shared instructions for every AI assistant working in this repository (Claude Co
 
 - Camera frames and recordings stay on the local machine. Nothing uploads them.
 - Never commit real webcam recordings. Shared regression tests use synthetic fixtures or anonymized landmark data.
+- Landmark data is not anonymous by default: the face mesh and body proportions describe a person. Treat `raw-observations.jsonl` as personal data; the owner decides what to share.
 - Future MCP tools get derived observations and diagnostics by default, not raw camera frames.
 
 ## Working rules
