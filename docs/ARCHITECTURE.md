@@ -190,7 +190,7 @@ Revised after the first hardware test (Holistic GPU about 125 ms per frame, abou
 2. ✅ Landmark viewer
 3. ✅ Recording (frames, timestamps, raw observations) and frame replay
 4. ✅ Finger solver + VMC output to Warudo (Warudo takes SlimeVR body separately)
-5. **Now:** Warudo integration testing and representative recordings (open hands, fists, spread, thumb opposition, hand to cheek)
+5. **Now:** Warudo integration testing (first test done, see field observations) and representative recordings (open hands, fists, spread, thumb opposition, hand to cheek, and the problem cases: pinky, thumb at difficult angles, curled fingers with the palm turned)
 6. Perception benchmarking on those recordings: Holistic GPU and CPU, with and without face blendshapes, Hand Landmarker alone, Pose Landmarker Lite alone, Hand + Pose
 7. Small read-only MCP diagnostics: configuration, timing, frame counts, hand states and joint diagnostics, recording metadata, VMC status. No camera frames
 8. Selectable perception configurations (Holistic stays a first-class option)
@@ -205,10 +205,34 @@ Revised after the first hardware test (Holistic GPU about 125 ms per frame, abou
 
 Contracts get a revision pass at every new consumer.
 
+## Field observations: first Warudo test
+
+Recorded as observed on the owner's hardware. Causes are not assumed; each is to be settled with recordings and comparative tests before code changes.
+
+**Setup:** a dedicated Warudo test scene (character, camera, one VMC receiver mapped to left and right fingers only), kept separate from the streaming scene. Reusing the streaming scene's receiver bent the whole body. That is consistent with the receiver still being mapped to body parts MotionLab doesn't send, but the cause wasn't isolated. In the test scene the body stays in T-pose, as expected for finger-only output.
+
+**Worked:** browser → bridge → Warudo end to end; finger rotations animate the avatar; 1,095 messages relayed with no drops, rejections or send errors; MotionLab affected no bones besides the fingers; release appeared to work (preliminary: what the receiver did after release, and how long it took, weren't measured); fists showed positive flexion on both hands (preliminary).
+
+**Observed limitations:**
+
+| Observation | Candidate factors (unverified) |
+|---|---|
+| Pinky sometimes bends unnaturally | landmark error, solver geometry (zero-twist knuckle), no plausibility limits |
+| Thumb accuracy depends heavily on viewing angle (also seen in other tracking apps) | depth uncertainty, fixed thumb rest direction, occlusion |
+| Fingers vibrate while moving | landmark jitter, no smoothing, solver sensitivity; at about 6.6 processed updates per second motion is also stepped, which can look similar |
+| Finger curl gets less reliable at some palm orientations and viewing angles | foreshortening, occlusion, depth uncertainty |
+| Palm and wrist don't rotate on the avatar | by design: only finger bones are sent. The solver computes a palm frame internally, but sending wrist rotation is more than exposing it: parent-relative rotation, avatar wrist rest calibration, coordinate transforms, loss and fallback, and an authority rule when another source (SlimeVR) drives the arms. Palm reconstruction and wrist tracking authority stay separate |
+| Tracking stops while the page is hidden | see known technical debt |
+
+Perceived motion quality is several distinct problems with different remedies: stepped motion (inference rate, interpolation), vibrating joints (temporal filtering, better reconstruction), sudden wrong rotations (reliability evaluation, anatomical constraints), freezing then jumping (runtime scheduling, freshness handling). A faster provider may look much smoother without removing landmark jitter.
+
+**Investigation candidates** (ordered later by ROI, after recordings): anatomical plausibility limits; chain-aware finger reconstruction; thumb-specific modelling and calibration; motion-adaptive smoothing; optional palm and wrist output; anatomical spatial reasoning as an extra constraint source; a desktop runtime independent of UI visibility.
+
 ## Deferred on purpose
 
 - Generalized skeletal reconstruction, smoothing, avatar calibration and fusion: each with its first concrete consumer. Shared math lives in `motion/math/` only where it already has a consumer.
-- Web Worker inference: after measuring responsiveness on real hardware.
+- Web Worker inference: after measuring responsiveness on real hardware. On its own it would not fix the visibility limitation below, because camera frames are still delivered through the page.
+- Desktop runtime: Electron is the preferred direction, after physical validation and perception benchmarking. The React interface stays. The goal is that tracking, VMC output, MCP and other integrations keep running when the interface is hidden. Electron does not provide that by itself: the tracking loop must not depend on page visibility (background throttling disabled, or tracking moved out of the renderer). The Node bridge stays until a desktop runtime replaces it. The existing boundaries (`PerceptionApp` as the one set of operations, a UI-free `bridge/`) keep this a move, not a rewrite.
 - Provider registry and multi-provider scheduling: with the second provider.
 - Reliability scoring beyond raw measurements: once there is tracking evidence to base it on.
 
@@ -218,14 +242,14 @@ Contracts get a revision pass at every new consumer.
 - **Stale error after cancelling a recording:** a cancelled recording start can leave an earlier error message showing.
 - **Replay cancellation settle:** the `replayClip` failure path calls `settleCancelledStart` even when cancellation happened while selecting, so in a narrow race it can settle a newer source that is stopping. The fix is to settle only if this operation reached "starting".
 - **No live stall detection:** if inference or the camera stalls while the source still counts as running, no hold expires (the policy is evaluated per frame) and the receiver keeps the last pose.
+- **Tracking stops when the browser page is hidden (confirmed on hardware).** Minimizing the browser, covering it with a fullscreen application, or switching tabs stopped finger output; the bridge relay count stopped rising with no errors, and the fingers jumped to a new pose when the page became visible again. Likely mechanism: the browser stops presenting video frames to a hidden or covered page, so `requestVideoFrameCallback` (`capture/cameraFrameSource.ts`) stops firing. With no frames, the hold never expires (see stall detection above), so the receiver keeps the last pose. Acceptable for development with the window visible; not for streaming. Addressed by the desktop runtime direction.
 - **Knuckle spread hidden at full curl:** with a zero-twist knuckle, sideways spread at the knuckle is invisible in the first finger bone at high flexion and shows up as hinge residual at the next joints. A synthetic check built with an anatomical spread-then-curl knuckle gave about 8° of residual at 10° spread and 80° curl, and 20° at 20° spread and 90° curl. That shows the solver causes some residual. It is not an upper bound, so observed residuals can't yet be split between the solver and the landmarks. Not yet a committed test.
 - **No anatomical plausibility check:** valid geometry can still be an implausible hand (extreme hyperextension or sideways bend). `hingeResidual` measures fit; joint limits and reliability scoring wait for real recordings.
-- **Hand chirality** is derived from MediaPipe's documented axes and checked only on synthetic hands. Verify on a real recording: with the palm to the camera, a fist must show positive flexion. If it shows negative (hyperextension), the palmar sign is inverted.
+- **Hand chirality** is derived from MediaPipe's documented axes. Preliminary real-world check: closed fists showed predominantly positive flexion on both hands, on screen and in Warudo. Still to confirm on recordings across palm orientations: a fist must show positive flexion; negative (hyperextension) would mean the palmar sign is inverted.
 
 ## Open questions (don't block anything)
 
-- Electron versus the Node bridge for further desktop integration (the bridge covers UDP for now).
-- What Warudo does with a hand MotionLab stops sending: keep the last pose, fall back to another tracking source, or reset.
+- What exactly Warudo does with a hand MotionLab stops sending (keep the last pose, fall back to another source, return to neutral), and how long it takes. First test: release appeared to work; not yet measured.
 - Whether Warudo ignores VMC bone positions for fingers, as normalized-humanoid receivers usually do (MotionLab sends zero).
 - Which Warudo integration (if any) can supply avatar dimensions and skeleton measurements for retargeting ratios.
 - How well the fixed thumb rest direction matches common VRM avatars before calibration exists.

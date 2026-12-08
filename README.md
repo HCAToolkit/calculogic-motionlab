@@ -119,6 +119,7 @@ bridge/          local Node VMC bridge (WebSocket in, UDP out); no camera, Media
 
 ## Known limits of this slice
 
+- Tracking stops while the browser page is hidden (minimized, covered by a fullscreen app, or in a background tab). Keep MotionLab visible while testing; a desktop runtime is the planned fix.
 - Moving inference to a Web Worker comes later, once there's a measured need.
 - Recording writes go through a background queue capped at 20 frames (~75 MB at 720p). If writing falls behind, extra frames are left out of the clip, and the status line and `manifest.json` show how many.
 - Inference runs synchronously on the main thread, so each inference briefly blocks the page (React included). React itself never re-renders per frame.
