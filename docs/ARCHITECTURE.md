@@ -113,6 +113,24 @@ A relationship computed only from the same landmarks is not independent evidence
 
 **Anatomical profile.** It starts from editable artistic proportions, and the user can refine it: enter a height, adjust proportions, or perform known contact poses (hand to cheek, hands together) until contact behaves correctly. Each value keeps its source and can be inspected, overridden or locked. Several estimates of a stable dimension can be reconciled with weights and outlier rejection. A pose-dependent conflict (a forearm that looks 40% longer for one frame) is evidence against the current pose, not a reason to change the profile. Rotations and front/back hypotheses are never averaged.
 
+**Skeleton editing.** The user can freeze a frame (live or from a recording) and drag the skeleton to fit their body. Each kind of edit means something different and is stored as that kind, never as "the skeleton changed":
+
+| Edit | Meaning | Persists as |
+|---|---|---|
+| Move a misplaced elbow | observation correction | an annotation on that frame |
+| Fix a wrongly reconstructed pose | pose correction | an annotation on that frame |
+| Lengthen the forearm, widen the shoulders | anatomical measurement | anatomical profile (source: skeleton edit) |
+| Rotate the horizon guide | camera reference | camera calibration |
+| Place the hand on the cheek | contact constraint | contact calibration pose |
+| Change how the avatar's arm reaches | avatar adjustment | avatar profile |
+
+Limits and safeguards:
+- A drag in the 2D camera view doesn't fix a point's depth. A length edited on one frame is one estimate; it should be confirmed across several frames or poses before it outweighs other sources, unless the user locks it.
+- Original observations are never overwritten; corrections sit beside them with their provenance.
+- Frame corrections on recordings double as labelled ground truth, which turns recorded clips into benchmarks for providers and solvers.
+- Three skeletons can be shown together to locate errors: observed (the provider's landmarks), reconstructed (MotionLab's solve), retargeted (the avatar). The hand pipeline already keeps these separate.
+- First version: a frozen-frame editor that affects nothing live. Edits influence reconstruction only once constraint-based reconstruction exists and its measurement semantics are tested.
+
 **Retargeting.** Per-segment avatar ÷ human ratios matter for positions and contact, never for rotations: a 90° elbow stays 90°. The current rotation-only VMC output needs no ratios. Contact (hand on cheek reaching the avatar's cheek) is a separate, semantic constraint, likely solved with inverse kinematics later.
 
 **Contact** is measured against region surfaces (centre, axes, extents), not centre points. Gestures consume contact relationships instead of each detecting distances itself.
