@@ -13,7 +13,9 @@
     "preview": "vite preview",
     "test": "vitest run",
     "check": "npm run typecheck && npm test",
-    "bridge": "tsx bridge/vmcBridge.ts"
+    "bridge": "tsx bridge/vmcBridge.ts",
+    "validate:naming": "calculogic-validate-naming --scope=repo",
+    "validate:tree": "calculogic-validate-tree --scope=repo"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "1.3.0",
@@ -22,6 +24,7 @@
     "ws": "^8.23.1"
   },
   "devDependencies": {
+    "@calculogic/validator": "git+https://github.com/HCAToolkit/calculogic-validator.git#65b039492f0574defac605ce9e0d6f32344c93e1",
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

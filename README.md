@@ -29,6 +29,15 @@ To typecheck and run the tests:
 npm run check
 ```
 
+To report how files compare with the Calculogic naming and structure conventions (report only: it never fails a build or changes files):
+
+```bash
+npm run validate:naming
+npm run validate:tree
+```
+
+Each prints a JSON report. The checks come from [`@calculogic/validator`](https://github.com/HCAToolkit/calculogic-validator), pinned to one commit as a dev dependency; that repository is the authoritative implementation. See "Conventions and the Calculogic Validator" in `docs/ARCHITECTURE.md`.
+
 ## Send fingers to Warudo (VMC)
 
 Browsers can't send UDP, so a small local bridge relays finger rotations from the app to a VMC receiver. Run it next to `npm run dev`:
