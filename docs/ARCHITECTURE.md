@@ -90,6 +90,12 @@ A relationship computed only from the same landmarks is not independent evidence
 
 **Reference frames, each with an explicit transform to the others:** physical webcam; reconstruction space; gravity (from an adjustable horizon guide, or a calibrated camera pitch and roll); body-relative frames (torso, pelvis, head, each limb) with lateral, vertical and front/back axes; external sensors (SlimeVR); avatar. The avatar's virtual camera in Warudo is separate: moving it for framing must never change tracking.
 
+**Torso: shoulder, waist and hip references.** The torso is three stacked references, not one shoulder-to-hip rectangle: upper torso (shoulder line), waist, pelvis (hip line). Each has a centre, local axes, width and estimated depth, plus distances and angles to its neighbours. Together they separate leaning, side bending, twisting and perspective.
+- Shoulders and hips are observed. MediaPipe has no waist or spine landmarks, so the waist starts as an *inferred* reference, placed by an adjustable proportion between the two lines, and is labelled as inferred everywhere it appears.
+- An interpolated waist sits on the straight line between shoulders and hips, so on its own it adds no information about bending or twist. Twist and side bend are already measurable as the relative rotation of the shoulder line against the hip line.
+- The waist becomes real evidence when something observes it: SlimeVR chest, waist and hip trackers (the most direct source), user skeleton corrections, or silhouettes later.
+- Drawing stays simple: three lines, their centre points, optional axes.
+
 **Measurement kinds:**
 
 | Kind | Examples |
@@ -135,7 +141,7 @@ Limits and safeguards:
 
 **Contact** is measured against region surfaces (centre, axes, extents), not centre points. Gestures consume contact relationships instead of each detecting distances itself.
 
-**First slice, when it comes (diagnostic only, no effect on output):** adjustable horizon guide (height, tilt) as a gravity reference; torso frame from shoulders and hips; segment lengths with their stability over a recording; three-point joint angles; a few non-adjacent distances (wrist to cheek). Segment-length stability is a cheap reliability signal that needs no new model. No generalized constraint engine, region catalogue or fusion framework before a feature needs one.
+**First slice, when it comes (diagnostic only, no effect on output):** adjustable horizon guide (height, tilt) as a gravity reference; shoulder and hip frames with their relative rotation (twist) and tilt (side bend), plus an inferred waist line; segment lengths with their stability over a recording; three-point joint angles; a few non-adjacent distances (wrist to cheek). Segment-length stability is a cheap reliability signal that needs no new model. No generalized constraint engine, region catalogue or fusion framework before a feature needs one.
 
 **Likely ownership:** measuring relationships, interpreting them (contact, gestures), using them to constrain reconstruction, and drawing them are four different owners. Folders get created with their first slice.
 
