@@ -2,7 +2,7 @@
 
 **Step 2 of the validator adoption plan** (see `docs/ARCHITECTURE.md`, "Conventions and the Calculogic Validator").
 
-**Snapshot:** first written at MotionLab `main` `32c825e` with the validator pinned at `65b0394`. Reconciled with the validator pinned at `bee8c3a` (MotionLab PR #8), whose role definitions clarify `logic`, `results`, `host`, `wiring` and `contracts` and add the agnostic core meanings. The [Reconciliation at `bee8c3a`](#reconciliation-at-bee8c3a) section lists what changed and why.
+**Snapshot:** first written at MotionLab `main` `32c825e` with the validator pinned at `65b0394`. Reconciled with the validator pinned at `bee8c3a` (MotionLab PR #8), whose role definitions clarify `logic`, `results`, `host`, `wiring` and `contracts`, and which formally governs and refines the existing agnostic core meanings. The [Reconciliation at `bee8c3a`](#reconciliation-at-bee8c3a) section lists what changed and why.
 
 **Content classification:** Informative. Every candidate role and filename below is a Draft-Assumption (validator `DocumentContentClassificationConvention-V1`) to be reviewed, not a decision. This document renames nothing and changes no runtime code. Renames happen module by module, starting with the `motion/math/` pilot, and only after this inventory is reviewed.
 
@@ -167,7 +167,7 @@ Of the 25 `logic` candidates, 13 are now clear, 5 probable and 7 open. At the fi
 | Current path | Semantic target | Primary responsibility | Ownership area | Candidate role | Candidate filename | Classification rationale | Unresolved concerns |
 |---|---|---|---|---|---|---|---|
 | `bridge/vmcBridge.ts` | VMC bridge | Process entry: parse config, start, report, stop on signals | bridge | `host` (clear) | `vmc-bridge.host.ts` | Starts an executable unit; matches the validator's own `bin/*.host.mjs` | `package.json` script path |
-| `bridge/bridgeServer.ts` | bridge server | Constructs and starts the UDP socket, relay and WebSocket server; origin checks; one-connection policy | bridge | `host` (open) | `bridge-server.host.ts` | Owns which parts form the running server, their construction and its start | The connection policy is behavior (`logic`); which is primary is a review judgment, no longer a vocabulary gap |
+| `bridge/bridgeServer.ts` | bridge server | Constructs and starts the UDP socket, relay and WebSocket server; origin checks; one-connection policy | bridge | `host` (open) | `bridge-server.host.ts` | Owns which parts form the running server, their construction and its start | The connection policy is behavior (`logic`), a possible decomposition (D13); which is primary is a review judgment, no longer a vocabulary gap |
 | `bridge/bridgeRelay.ts` | bridge relay | Validated message → OSC bundles → UDP, with stats | bridge | `logic` (clear) | `bridge-relay.logic.ts` | Stateful behavior | none |
 | `bridge/bridgeConfig.ts` | bridge config | Command-line and environment parsing, defaults, loopback rule | bridge | `logic` (open) | `bridge-config.logic.ts` | Parsing behavior | V10 (`cli` provisional, `config` lane, `contracts`) |
 
@@ -227,8 +227,9 @@ These are kept apart from renames. Each one is a responsibility split, done only
 | D8 | `tracking/handHoldPolicy.ts` | Hold behavior; the `HandOutput` type consumed by integrations | Minor; `HandOutput` could join a hand-output representation |
 | D9 | `capture/capturedFrame.ts` | Frame and timing types; the `FrameSource` interface | Minor |
 | D10 | `ui/styles.css` | Every section's styles | Per-section `build-style` partners, and `results-style` partners for readout styling, when sections are next restyled |
-| D11 | `ui/InspectorPanel.tsx` | Tab structure, frozen sampling, landmark section tables, raw output with copy | Tab structure as `build`; section tables and raw output as `results` |
+| D11 | `ui/InspectorPanel.tsx` | Tab structure, frozen sampling, tab and section selection, landmark section tables, raw output with copy | Tab structure as `build`; section tables and raw output as `results`; frozen sampling and interaction behavior as possible `logic` |
 | D12 | `ui/LandmarkViewer.tsx` | Canvas element, frame retention during delivery, animation-frame redraw | Frame retention and redraw as `logic`, if the viewer grows |
+| D13 | `bridge/bridgeServer.ts` | Composition, initialization and shutdown of the running server; connection ownership and message-handling policy | Connection policy as `logic`, if it grows. No extraction now |
 
 ## Open vocabulary questions
 
@@ -247,7 +248,7 @@ These questions are for the validator repository. MotionLab, as the second consu
 
 ## Reconciliation at `bee8c3a`
 
-The validator update between `65b0394` and `bee8c3a` changed registry definition text only: every Naming and Tree finding for MotionLab is identical at both pins (`docs/ARCHITECTURE.md`). The changes here are therefore semantic, not mechanical. No file is renamed.
+The validator update between `65b0394` and `bee8c3a` changed governing documentation, registry definitions and Naming registry validation (the style inheritance rules). None of it changed MotionLab's findings: every Naming and Tree finding is identical at both pins (`docs/ARCHITECTURE.md`). The changes here are therefore semantic, not mechanical. No file is renamed.
 
 | Change | Files | Governing text |
 |---|---|---|
@@ -260,7 +261,7 @@ The validator update between `65b0394` and `bee8c3a` changed registry definition
 | D1 target role | `perceptionApp.ts` | `browserDependencies` is `host` composition, not `wiring` |
 | Candidate filename | `vec3.ts` → `vector3.logic.ts` | Spells out the abbreviation (Rule 1, V6) |
 
-Still open, unchanged in substance: V3 (external protocols and library boundaries), V4 (representations), V5 (test support), V6 (semantic-name scoping), V7 (folder names), V8 (entry points) and V10 (command-line configuration). The seven open `logic` candidates and `normalizeHolisticOutput.ts` (`contracts`, open) wait on V3.
+Still open, unchanged in substance: V3 (external protocols and library boundaries), V4 (representations), V5 (test support), V6 (semantic-name scoping), V7 (folder names), V8 (entry points) and V10 (command-line configuration). Of the seven open `logic` candidates, six wait on V3 and `bridgeConfig.ts` on V10. `normalizeHolisticOutput.ts` (`contracts`, open) waits on V3.
 
 ## Pilot scope (next PR, after review)
 
