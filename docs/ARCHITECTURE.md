@@ -370,8 +370,10 @@ Additive, optional v2 diagnostics: `capture.persistenceSlots`, and per frame `re
 | Abandoned | 0 | 0 |
 | Peak outstanding frames | 20 of 20 | 4 of 20 |
 | Slot (queue) wait, median / max | 1586 / 1928 ms | 0 / 0.1 ms |
-| Frames saved per second | about 12.0 | about 14.8 |
-| Frames delivered by the source per second, including missed | about 15.0 | about 15.1 |
+| Source frames accounted for per second (delivered plus missed) | about 15.04 | about 15.08 |
+| Frames delivered to the recorder per second | about 14.98 | about 14.77 |
+| Frames saved per second | about 12.00 | about 14.77 |
+| Recorder retention (saved of delivered) | 80.1% | 100% |
 
 | Stage (ms per frame) | Mean | Median | p95 | Max |
 |---|---|---|---|---|
@@ -386,10 +388,10 @@ Additive, optional v2 diagnostics: `capture.persistenceSlots`, and per frame `re
 
 Under concurrency these stage times overlap between frames, so they don't add up to a capacity.
 
-- **The recorder is no longer the limit for this workload.** Every frame the source delivered was saved, in order: indices and file names are sequential, timestamps strictly increase, and per-frame missed and skipped counts reconcile with the totals. The saved rate rose because the recorder stopped skipping; the source rate (about 15 per second) didn't change.
+- **The recorder is no longer the limit for this workload.** Every frame the source delivered was saved, in order: indices and file names are sequential, timestamps strictly increase, and per-frame missed and skipped counts reconcile with the totals. The saved rate rose because the recorder stopped skipping. Upstream throughput didn't improve: the accounted source rate stayed at about 15 per second, and the rate delivered to the recorder fell slightly (14.98 to 14.77 per second) because more source frames were missed.
 - **Both new boundaries had headroom.** Slots were almost never waited for, peak occupancy was 4 of 20, and commits rarely waited behind an earlier frame.
 - **Each close took a little longer** (median 64.6 ms, against 59.1 ms serially), as the storage benchmark predicted for files in flight. The closes overlap, so this no longer limits throughput.
-- **Source misses rose from 2 to 17.** All are single frames, spread across the clip. This recording doesn't establish the cause: possible contributors are the recorder's own work on the page (encoding, file operations), perception, or the camera. Source misses are separate from recorder skips. The perception and frame-delivery investigation (roadmap item 6) should look at them.
+- **Source misses rose from 2 to 17.** All are single frames, spread across the clip. This recording doesn't establish the cause: possible contributors are the recorder's own work on the page (encoding, file operations), perception, or the camera. The recorder no longer has a storage backlog, but its work could still contend with perception and frame delivery; that is worth measuring. Source misses are separate from recorder skips. The perception and frame-delivery investigation (roadmap item 6) should look at them.
 
 **Decisions this supports:** keep the concurrent recorder, four slots, 20 outstanding frames and clip format v2. Further recorder tuning, a deeper queue and chunked storage are deferred until a concrete need appears, such as higher resolution or a faster perception provider. Chunking remains the evidence-supported alternative from the benchmark.
 
