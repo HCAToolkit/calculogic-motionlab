@@ -1,5 +1,5 @@
 import type { HandLandmarkObservation } from "../../../perception/observations/landmarkObservations";
-import { cross, dot, isFiniteVec3, length, normalize, rejectFrom, scale, sub, vec3, type Vec3 } from "../../math/vec3";
+import { cross, dot, isFiniteVec3, length, normalize, rejectFrom, scale, sub, vec3, type Vec3 } from "../../math/vector3.logic";
 import {
   FINGER_NAMES,
   type FingerChain,

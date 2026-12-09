@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { POSES, handObservation, poseRotations, withWorldPoints, type HandPose } from "../../../testSupport/syntheticHand";
-import { fromAxisAngle, multiply, quatLength, rotate, type Quat } from "../../math/quat";
-import { vec3 } from "../../math/vec3";
+import { fromAxisAngle, multiply, quatLength, rotate, type Quat } from "../../math/quaternion.logic";
+import { vec3 } from "../../math/vector3.logic";
 import { FINGER_NAMES, type FingerName } from "../anatomy/handAnatomy";
 import { reconstructHandAnatomy } from "../anatomy/reconstructHandAnatomy";
 import type { BodySide } from "../../../perception/observations/landmarkObservations";

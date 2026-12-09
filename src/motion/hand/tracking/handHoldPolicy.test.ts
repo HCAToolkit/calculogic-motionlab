@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { POSES, handObservation, withWorldPoints } from "../../../testSupport/syntheticHand";
-import { vec3 } from "../../math/vec3";
+import { vec3 } from "../../math/vector3.logic";
 import { HandHoldPolicy } from "./handHoldPolicy";
 import { evaluateHand } from "./handTracking";
 

@@ -1,5 +1,5 @@
 import type { BodySide } from "../../../perception/observations/landmarkObservations";
-import type { Quat } from "../../math/quat";
+import type { Quat } from "../../math/quaternion.logic";
 import type { FingerName, HandAnatomicalVec3 } from "../anatomy/handAnatomy";
 
 /**
