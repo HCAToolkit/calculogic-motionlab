@@ -42,7 +42,7 @@ The Builtin registry admits most lane roles at runtime, so a file named with one
 | | Files |
 |---|---|
 | Authored source files (`src/`, `bridge/`, `scripts/`), excluding tests and `.d.ts` | 60 |
-| — candidate `logic` | 25 |
+| — candidate `logic` (2 already migrated by the pilot) | 25 |
 | — candidate `contracts` | 11 |
 | — candidate `results` | 6 |
 | — candidate `knowledge` | 3 |
@@ -55,16 +55,16 @@ The Builtin registry admits most lane roles at runtime, so a file named with one
 | Not reportable by the validator | `index.html`, eight `.svg` diagrams |
 | Generated, not authored (outside this inventory) | `public/mediapipe-wasm/*` (written by `npm run sync-wasm`; see the generated-files finding in ARCHITECTURE.md) |
 
-Of the 25 `logic` candidates, 13 are now clear, 5 probable and 7 open. At the first snapshot only 1 of 26 was clear, because V1 (pure computation) and V2 (stateful runtime components) were unresolved. The clarified `logic`, `host` and `wiring` entries settle both (see [Reconciliation](#reconciliation-at-bee8c3a)). The 7 open candidates depend on V3 (external protocols and library boundaries) or V10 (command-line configuration), which remain open.
+Of the 25 `logic` candidates, 13 are clear (2 of them now migrated), 5 probable and 7 open. At the first snapshot only 1 of 26 was clear, because V1 (pure computation) and V2 (stateful runtime components) were unresolved. The clarified `logic`, `host` and `wiring` entries settle both (see [Reconciliation](#reconciliation-at-bee8c3a)). The 7 open candidates depend on V3 (external protocols and library boundaries) or V10 (command-line configuration), which remain open.
 
 ## Inventory
 
-### `src/motion/math/` (pilot)
+### `src/motion/math/` (pilot, migrated)
 
 | Current path | Semantic target | Primary responsibility | Ownership area | Candidate role | Candidate filename | Classification rationale | Unresolved concerns |
 |---|---|---|---|---|---|---|---|
-| `src/motion/math/vec3.ts` | 3D vector | Immutable vector type and pure vector operations | motion: shared math | `logic` (clear) | `vector3.logic.ts` | Pure computation; `logic` names calculations and transformations, and its boundary note says purity does not decide the role | The `Vec3` type lives with its operations (V4); `vector3` spells out the abbreviation (V6) |
-| `src/motion/math/quat.ts` | quaternion | Quaternion type and operations; also 3×3 matrix type and conversions | motion: shared math | `logic` (clear) | `quaternion.logic.ts` | As above | Matrix operations are a second target (decomposition D5) |
+| `src/motion/math/vector3.logic.ts` (was `vec3.ts`) | 3D vector | Immutable vector type and pure vector operations | motion: shared math | `logic` (migrated) | `vector3.logic.ts` (canonical) | Pure computation; `logic` names calculations and transformations, and its boundary note says purity does not decide the role | The `Vec3` type lives with its operations (V4); `vector3` spells out the abbreviation (V6) |
+| `src/motion/math/quaternion.logic.ts` (was `quat.ts`) | quaternion | Quaternion type and operations; also 3×3 matrix type and conversions | motion: shared math | `logic` (migrated) | `quaternion.logic.ts` (canonical) | As above | Matrix operations are a second target (decomposition D5) |
 
 ### `src/motion/hand/`
 
@@ -221,7 +221,7 @@ These are kept apart from renames. Each one is a responsibility split, done only
 | D2 | `clipRecorder.ts` (379 lines) | Write queue and step timing, commit accounting, failure model, manifest assembly | Manifest assembly from the recorded state is the clearest separable piece |
 | D3 | `testSupport/fakes.ts` | Async helpers, frame builder, three unrelated fakes | One file per fake, after V5 |
 | D4 | `docs/ARCHITECTURE.md` | Architecture and contracts, roadmap and future modules, field observations, validator adoption | Candidates: `architecture.spec.md`, `roadmap.plan.md`, `field-observations.note.md`, `validator-adoption.plan.md`. Splitting changes every link to the file, so it waits for a docs pass |
-| D5 | `motion/math/quat.ts` | Quaternion operations and 3×3 matrix operations | `mat3` as its own target. Could be done in the pilot as a separate commit, or deferred |
+| D5 | `motion/math/quaternion.logic.ts` | Quaternion operations and 3×3 matrix operations | `mat3` as its own target. Deferred: kept out of the pilot, and done only when the quaternion or matrix code is next substantially edited |
 | D6 | `anatomy/handAnatomy.ts` | Representation, anatomical axes, degeneracy display text | Minor; only if display text grows |
 | D7 | `tracking/handTracking.ts` | Status vocabulary shared across stages; evaluation | Minor |
 | D8 | `tracking/handHoldPolicy.ts` | Hold behavior; the `HandOutput` type consumed by integrations | Minor; `HandOutput` could join a hand-output representation |
@@ -263,8 +263,23 @@ The validator update between `65b0394` and `bee8c3a` changed governing documenta
 
 Still open, unchanged in substance: V3 (external protocols and library boundaries), V4 (representations), V5 (test support), V6 (semantic-name scoping), V7 (folder names), V8 (entry points) and V10 (command-line configuration). Of the seven open `logic` candidates, six wait on V3 and `bridgeConfig.ts` on V10. `normalizeHolisticOutput.ts` (`contracts`, open) waits on V3.
 
-## Pilot scope (next PR, after review)
+## Pilot result: `motion/math/`
 
-The `motion/math/` pilot renames `vec3.ts` → `vector3.logic.ts` and `quat.ts` → `quaternion.logic.ts`. It also updates their imports in a rename-only commit, with no behavior change. There are no tests to rename: math is tested through its consumers today.
+The pilot renamed `vec3.ts` → `vector3.logic.ts` and `quat.ts` → `quaternion.logic.ts` in a rename-only commit. Exported symbols, implementation, behavior and module placement are unchanged.
 
-V1 is resolved, so the pilot no longer settles a vocabulary question. It shows what a rename costs (imports, validator findings, Tree findings) on two small files, and records what it shows about V6. The matrix split (D5) is a separate decision.
+| Cost or effect | Result |
+|---|---|
+| Files renamed | 2 |
+| Import specifiers updated | 15 lines in 11 files, including `quaternion.logic.ts`'s own import of `vector3.logic` (6 production files, 4 tests, 1 test-support file) |
+| Tests renamed | none: math is tested through its consumers, whose tests follow their own subjects |
+| Configuration, scripts, `package.json` | none |
+| Naming | canonical 1 → 3, legacy exception 65 → 63, allowed special case 29 unchanged; the two renamed files are the only changed findings |
+| Tree | unchanged: `bridge/` and `dist/` only |
+| Typecheck, tests, production build | pass (156 tests) |
+
+What it shows:
+- A file whose role is clear and whose dependents import it by path renames mechanically. The cost is its import sites, which TypeScript checks wherever they are statically resolvable within its configured compilation scope (here the app and bridge configurations).
+- The `.logic` segment sits in import specifiers (`../../math/vector3.logic`). That is a visible cost of the grammar for TypeScript consumers, not a problem.
+- `vector3` is a local naming decision for this file. It does not settle V6: it does not establish that every abbreviation (`osc`, `vmc`, `jpeg`) is expanded, or how much module context a name repeats.
+
+The matrix split (D5) and the broader vocabulary questions remain outside the pilot.

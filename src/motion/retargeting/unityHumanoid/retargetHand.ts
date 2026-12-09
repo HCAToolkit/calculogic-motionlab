@@ -1,5 +1,5 @@
 import type { BodySide } from "../../../perception/observations/landmarkObservations";
-import { fromMat3, multiplyMat3, toMat3, transposeMat3, type Mat3, type Quat } from "../../math/quat";
+import { fromMat3, multiplyMat3, toMat3, transposeMat3, type Mat3, type Quat } from "../../math/quaternion.logic";
 import { FINGER_NAMES } from "../../hand/anatomy/handAnatomy";
 import type { SolvedHandPose } from "../../hand/solvers/solvedHandPose";
 import { unityFingerBoneName } from "./fingerBones";

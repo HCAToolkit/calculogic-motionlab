@@ -1,8 +1,8 @@
 import { DISTAL, FINGER_NAMES, RADIAL, type FingerName } from "../motion/hand/anatomy/handAnatomy";
 import { HAND_21 } from "../motion/hand/anatomy/handLandmarkTopology";
 import { SOLVER_ASSUMPTIONS } from "../motion/hand/solvers/solveHandPose";
-import { fromAxisAngle, fromTwoVectors, multiply, rotate, IDENTITY_QUAT, type Quat } from "../motion/math/quat";
-import { add, cross, normalize, scale, vec3, type Vec3 } from "../motion/math/vec3";
+import { fromAxisAngle, fromTwoVectors, multiply, rotate, IDENTITY_QUAT, type Quat } from "../motion/math/quaternion.logic";
+import { add, cross, normalize, scale, vec3, type Vec3 } from "../motion/math/vector3.logic";
 import type { BodySide, HandLandmarkObservation, LandmarkPoint } from "../perception/observations/landmarkObservations";
 
 /**

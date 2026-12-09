@@ -1,4 +1,4 @@
-import { cross, dot, normalize, vec3, type Vec3 } from "./vec3";
+import { cross, dot, normalize, vec3, type Vec3 } from "./vector3.logic";
 
 /**
  * Unit quaternions (x, y, z, w) and the 3x3 rotation matrix conversions that

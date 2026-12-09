@@ -1,5 +1,5 @@
 import type { BodySide, FrameOfReference } from "../../../perception/observations/landmarkObservations";
-import type { Vec3 } from "../../math/vec3";
+import type { Vec3 } from "../../math/vector3.logic";
 
 /**
  * HandAnatomy: the anatomical structure reconstructed from one hand

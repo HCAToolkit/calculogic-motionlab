@@ -1,5 +1,5 @@
-import { conjugate, fromAxisAngle, fromTwoVectors, multiply, rotate, rotationAngle, IDENTITY_QUAT, type Quat } from "../../math/quat";
-import { normalize, scale, vec3 } from "../../math/vec3";
+import { conjugate, fromAxisAngle, fromTwoVectors, multiply, rotate, rotationAngle, IDENTITY_QUAT, type Quat } from "../../math/quaternion.logic";
+import { normalize, scale, vec3 } from "../../math/vector3.logic";
 import { DISTAL, FINGER_NAMES, RADIAL, type FingerChain, type FingerName, type HandAnatomy } from "../anatomy/handAnatomy";
 import type { SolvedFinger, SolvedHandPose, SolvedJoint, SolverAssumptions } from "./solvedHandPose";
 
