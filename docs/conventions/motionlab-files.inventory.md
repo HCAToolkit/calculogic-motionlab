@@ -221,7 +221,7 @@ These are kept apart from renames. Each one is a responsibility split, done only
 | D2 | `clipRecorder.ts` (379 lines) | Write queue and step timing, commit accounting, failure model, manifest assembly | Manifest assembly from the recorded state is the clearest separable piece |
 | D3 | `testSupport/fakes.ts` | Async helpers, frame builder, three unrelated fakes | One file per fake, after V5 |
 | D4 | `docs/ARCHITECTURE.md` | Architecture and contracts, roadmap and future modules, field observations, validator adoption | Candidates: `architecture.spec.md`, `roadmap.plan.md`, `field-observations.note.md`, `validator-adoption.plan.md`. Splitting changes every link to the file, so it waits for a docs pass |
-| D5 | `motion/math/quaternion.logic.ts` | Quaternion operations and 3×3 matrix operations | `mat3` as its own target. Could be done in the pilot as a separate commit, or deferred |
+| D5 | `motion/math/quaternion.logic.ts` | Quaternion operations and 3×3 matrix operations | `mat3` as its own target. Deferred: kept out of the pilot, and done only when the quaternion or matrix code is next substantially edited |
 | D6 | `anatomy/handAnatomy.ts` | Representation, anatomical axes, degeneracy display text | Minor; only if display text grows |
 | D7 | `tracking/handTracking.ts` | Status vocabulary shared across stages; evaluation | Minor |
 | D8 | `tracking/handHoldPolicy.ts` | Hold behavior; the `HandOutput` type consumed by integrations | Minor; `HandOutput` could join a hand-output representation |
@@ -278,7 +278,7 @@ The pilot renamed `vec3.ts` → `vector3.logic.ts` and `quat.ts` → `quaternion
 | Typecheck, tests, production build | pass (156 tests) |
 
 What it shows:
-- A file whose role is clear and whose dependents import it by path renames mechanically. The cost is its import sites, which TypeScript checks completely.
+- A file whose role is clear and whose dependents import it by path renames mechanically. The cost is its import sites, which TypeScript checks wherever they are statically resolvable within its configured compilation scope (here the app and bridge configurations).
 - The `.logic` segment sits in import specifiers (`../../math/vector3.logic`). That is a visible cost of the grammar for TypeScript consumers, not a problem.
 - `vector3` is a local naming decision for this file. It does not settle V6: it does not establish that every abbreviation (`osc`, `vmc`, `jpeg`) is expanded, or how much module context a name repeats.
 
