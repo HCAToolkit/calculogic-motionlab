@@ -156,11 +156,11 @@ Limits and safeguards:
 
 MotionLab is a consumer of the standalone [`@calculogic/validator`](https://github.com/HCAToolkit/calculogic-validator), the authoritative implementation of the Calculogic naming and structure conventions. It is a dev dependency pinned to one commit (`git+https`, as Calculogic React App pins it), run through its public commands: `npm run validate:naming` and `npm run validate:tree`, scope `repo`, report mode. MotionLab is the validation target; nothing from the validator is copied here, and nothing at runtime depends on it. The scripts are not part of `npm run check`, so findings never block work. To update, change the pinned commit and reinstall.
 
-**Baseline** (validator `65b0394`, before any renames; a working checkout after `npm run dev` and `npm run build`. A fresh clone has no generated files: 63 legacy exceptions and only the `bridge/` Tree finding):
+**Baseline** (validator `bee8c3a`, before any renames; a working checkout after `npm run dev` and `npm run build`. A fresh clone has no generated files: 63 legacy exceptions and only the `bridge/` Tree finding). Every finding is identical to the earlier pin `65b0394`; the update changed registry definition text only:
 
 | Naming classification | Files | |
 |---|---|---|
-| canonical | 0 | |
+| canonical | 1 | `docs/conventions/motionlab-files.inventory.md` |
 | allowed special case | 29 | 20 tests, `package.json`, `package-lock.json`, `tsconfig*.json`, `vite.config.ts`, the two `README.md` files |
 | legacy exception (missing role) | 65 | every other source file, plus `AGENTS.md`, `CLAUDE.md`, `docs/ARCHITECTURE.md` and two generated MediaPipe files |
 
