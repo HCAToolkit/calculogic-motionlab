@@ -156,7 +156,7 @@ Limits and safeguards:
 
 MotionLab is a consumer of the standalone [`@calculogic/validator`](https://github.com/HCAToolkit/calculogic-validator), the authoritative implementation of the Calculogic naming and structure conventions. It is a dev dependency pinned to one commit (`git+https`, as Calculogic React App pins it), run through its public commands: `npm run validate:naming` and `npm run validate:tree`, scope `repo`, report mode. MotionLab is the validation target; nothing from the validator is copied here, and nothing at runtime depends on it. The scripts are not part of `npm run check`, so findings never block work. To update, change the pinned commit and reinstall.
 
-**Baseline** (validator `bee8c3a`, before any renames; a working checkout after `npm run dev` and `npm run build`. A fresh clone has no generated files: 63 legacy exceptions and only the `bridge/` Tree finding). Every finding is identical to the earlier pin `65b0394`; the update changed registry definition text only:
+**Baseline** (validator `bee8c3a`, before any renames; a working checkout after `npm run dev` and `npm run build`. A fresh clone has no generated files: 63 legacy exceptions and only the `bridge/` Tree finding). Every finding is identical to the earlier pin `65b0394`; the update changed governing documentation, registry definitions and Naming registry validation, none of which affects MotionLab's findings:
 
 | Naming classification | Files | |
 |---|---|---|

@@ -2,7 +2,7 @@
 
 **Step 2 of the validator adoption plan** (see `docs/ARCHITECTURE.md`, "Conventions and the Calculogic Validator").
 
-**Snapshot:** MotionLab `main` at `32c825e`, validator pinned at `65b0394`.
+**Snapshot:** first written at MotionLab `main` `32c825e` with the validator pinned at `65b0394`. Reconciled with the validator pinned at `bee8c3a` (MotionLab PR #8), whose role definitions clarify `logic`, `results`, `host`, `wiring` and `contracts`, and which formally governs and refines the existing agnostic core meanings. The [Reconciliation at `bee8c3a`](#reconciliation-at-bee8c3a) section lists what changed and why.
 
 **Content classification:** Informative. Every candidate role and filename below is a Draft-Assumption (validator `DocumentContentClassificationConvention-V1`) to be reviewed, not a decision. This document renames nothing and changes no runtime code. Renames happen module by module, starting with the `motion/math/` pilot, and only after this inventory is reviewed.
 
@@ -18,10 +18,10 @@ Five questions are kept apart, because a file can pass one and fail another:
 | **Semantic role correctness**: is the candidate role the file's actual primary responsibility? | *Candidate role*, *Classification rationale* | review against the role's meaning in `FileNamingMasterList-V1_1.md`, Role Semantics Definitions |
 | **Ownership and structural placement**: is the file in the right module, and does that module own it? | *Ownership area*, [Placement findings](#placement-findings) | review against `docs/ARCHITECTURE.md` |
 | **Decomposition opportunities**: does the file hold more than one primary responsibility? | [Decomposition opportunities](#decomposition-opportunities), never folded into a rename | review; acted on only when the file is next substantially edited |
-| **Unresolved convention vocabulary**: does the convention have a role that fits at all? | [Open vocabulary questions](#open-vocabulary-questions) (V1–V10), referenced from *Unresolved concerns* | the validator repository, not MotionLab |
+| **Unresolved convention vocabulary**: does the convention have a role that fits at all? | [Open vocabulary questions](#open-vocabulary-questions) (V1–V10, three now resolved), referenced from *Unresolved concerns* | the validator repository, not MotionLab |
 
 **Role status used in this document:**
-- **documented**: has an entry in Role Semantics Definitions (`build`, `build-style`, `logic`, `knowledge`, `results`, `results-style`, `host`, `wiring`, `contracts`, and the documentation roles).
+- **documented**: has an entry in Role Semantics Definitions (`build`, `build-style`, `logic`, `knowledge`, `results`, `results-style`, `host`, `wiring`, `contracts`, and the documentation roles). Classifications here follow those entries as they stand at the pinned validator revision, including their boundary notes.
 - **provisional**: documented as not finalized (`cli`, `boundary`, `ids`, `catalog`, `provider`, `anchor`).
 - **lane**: listed only under "Planned role lanes" or "Optional / Future Roles" (`types`, `schema`, `client`, `transport`, `storage`, `mapper`, `mock`, `fixture`, `config`, `adapter`, …).
 
@@ -42,12 +42,12 @@ The Builtin registry admits most lane roles at runtime, so a file named with one
 | | Files |
 |---|---|
 | Authored source files (`src/`, `bridge/`, `scripts/`), excluding tests and `.d.ts` | 60 |
-| — candidate `logic` | 26 |
+| — candidate `logic` | 25 |
 | — candidate `contracts` | 11 |
-| — candidate `results` | 4 |
+| — candidate `results` | 6 |
 | — candidate `knowledge` | 3 |
-| — candidate `build` / `build-style` | 5 / 1 |
-| — candidate `host` | 4 |
+| — candidate `build` / `build-style` | 3 / 1 |
+| — candidate `host` | 5 |
 | — candidate `wiring` | 2 |
 | — no candidate yet (test support, V5) | 4 |
 | Tests (allowed special case; follow their subject) | 20 |
@@ -55,7 +55,7 @@ The Builtin registry admits most lane roles at runtime, so a file named with one
 | Not reportable by the validator | `index.html`, eight `.svg` diagrams |
 | Generated, not authored (outside this inventory) | `public/mediapipe-wasm/*` (written by `npm run sync-wasm`; see the generated-files finding in ARCHITECTURE.md) |
 
-Of the 26 `logic` candidates, 25 are open or probable rather than clear, mostly because of V1 (pure computation) and V2 (stateful runtime components). These two questions decide most of the code, and the `motion/math/` pilot is designed to settle V1.
+Of the 25 `logic` candidates, 13 are now clear, 5 probable and 7 open. At the first snapshot only 1 of 26 was clear, because V1 (pure computation) and V2 (stateful runtime components) were unresolved. The clarified `logic`, `host` and `wiring` entries settle both (see [Reconciliation](#reconciliation-at-bee8c3a)). The 7 open candidates depend on V3 (external protocols and library boundaries) or V10 (command-line configuration), which remain open.
 
 ## Inventory
 
@@ -63,8 +63,8 @@ Of the 26 `logic` candidates, 25 are open or probable rather than clear, mostly 
 
 | Current path | Semantic target | Primary responsibility | Ownership area | Candidate role | Candidate filename | Classification rationale | Unresolved concerns |
 |---|---|---|---|---|---|---|---|
-| `src/motion/math/vec3.ts` | 3D vector | Immutable vector type and pure vector operations | motion: shared math | `logic` (open) | `vec3.logic.ts` | Pure computation; the validator's own pure transforms are `logic` | V1; `vec3` vs `vector3` (V6); the `Vec3` type lives with its operations (V4) |
-| `src/motion/math/quat.ts` | quaternion | Quaternion type and operations; also 3×3 matrix type and conversions | motion: shared math | `logic` (open) | `quaternion.logic.ts` | As above | V1; matrix operations are a second target (decomposition D5) |
+| `src/motion/math/vec3.ts` | 3D vector | Immutable vector type and pure vector operations | motion: shared math | `logic` (clear) | `vector3.logic.ts` | Pure computation; `logic` names calculations and transformations, and its boundary note says purity does not decide the role | The `Vec3` type lives with its operations (V4); `vector3` spells out the abbreviation (V6) |
+| `src/motion/math/quat.ts` | quaternion | Quaternion type and operations; also 3×3 matrix type and conversions | motion: shared math | `logic` (clear) | `quaternion.logic.ts` | As above | Matrix operations are a second target (decomposition D5) |
 
 ### `src/motion/hand/`
 
@@ -72,8 +72,8 @@ Of the 26 `logic` candidates, 25 are open or probable rather than clear, mostly 
 |---|---|---|---|---|---|---|---|
 | `anatomy/handAnatomy.ts` | hand anatomy representation | The `HandAnatomy` representation (palm frame, finger chains), anatomical axes, degeneracy vocabulary | motion: hand anatomy | `contracts` (probable) | `hand-anatomy.contracts.ts` | Agreement between reconstruction, solver and diagnostics; shared vocabulary (`FingerName`, degeneracy) | V4 (`types`); `describeDegeneracy` is display text (D6) |
 | `anatomy/handLandmarkTopology.ts` | hand-21 anatomical index layout | Static index layout of the 21-point hand schema | motion: hand anatomy | `knowledge` (clear) | `hand-landmark-topology.knowledge.ts` | Static reference data, named in `knowledge`'s definition | Second owner of `mediapipe.hand-21` knowledge (P3) |
-| `anatomy/reconstructHandAnatomy.ts` | hand anatomy reconstruction | Hand observation → `HandAnatomy`, with degeneracy thresholds | motion: hand anatomy | `logic` (probable) | `hand-anatomy-reconstruction.logic.ts` | Computation over one observation | V1; thresholds could be `settings` (lane) |
-| `solvers/solveHandPose.ts` | hand pose solver | `HandAnatomy` → joint rotations (zero-twist baseline), default assumptions | motion: hand solvers | `logic` (probable) | `hand-pose-solver.logic.ts` | Computation; alternative solvers will be siblings | V1; verb → noun naming (V6) |
+| `anatomy/reconstructHandAnatomy.ts` | hand anatomy reconstruction | Hand observation → `HandAnatomy`, with degeneracy thresholds | motion: hand anatomy | `logic` (clear) | `hand-anatomy-reconstruction.logic.ts` | Computation over one observation | Thresholds could be `settings` (lane) |
+| `solvers/solveHandPose.ts` | hand pose solver | `HandAnatomy` → joint rotations (zero-twist baseline), default assumptions | motion: hand solvers | `logic` (clear) | `hand-pose-solver.logic.ts` | Computation; alternative solvers will be siblings | Verb → noun naming (V6) |
 | `solvers/solvedHandPose.ts` | solved hand pose representation | The `SolvedHandPose` representation and joint vocabulary | motion: hand solvers | `contracts` (probable) | `solved-hand-pose.contracts.ts` | Agreement between every solver and its consumers (hold policy, retargeting, diagnostics) | V4; placement inside `solvers/` (P2) |
 | `tracking/handTracking.ts` | hand evaluation | Tracking status vocabulary; per-frame observed → solved / degenerate / missing | motion: hand tracking | `logic` (probable) | `hand-evaluation.logic.ts` | Behavior is the larger part; the status vocabulary is shared | Vocabulary vs evaluation (D7) |
 | `tracking/handHoldPolicy.ts` | hand hold policy | Stateful hold / release decision per hand; `HandOutput` type | motion: hand tracking | `logic` (clear) | `hand-hold-policy.logic.ts` | State transitions over time, named in `logic`'s definition | `HandOutput` is consumed by integrations (D8) |
@@ -83,7 +83,7 @@ Of the 26 `logic` candidates, 25 are open or probable rather than clear, mostly 
 | Current path | Semantic target | Primary responsibility | Ownership area | Candidate role | Candidate filename | Classification rationale | Unresolved concerns |
 |---|---|---|---|---|---|---|---|
 | `fingerBones.ts` | Unity finger bones | Unity humanoid finger bone names and the set of them | motion: retargeting | `knowledge` (clear) | `unity-finger-bones.knowledge.ts` | Static map of a target skeleton's names | Folder name casing (V7) |
-| `retargetHand.ts` | Unity hand retargeting | Solved pose → Unity normalized humanoid rotations; axis-change matrices; `RetargetedPose` | motion: retargeting | `logic` (probable) | `unity-hand-retargeting.logic.ts` | Coordinate transform computation | V1; `RetargetedPose` is a representation (V4) |
+| `retargetHand.ts` | Unity hand retargeting | Solved pose → Unity normalized humanoid rotations; axis-change matrices; `RetargetedPose` | motion: retargeting | `logic` (probable) | `unity-hand-retargeting.logic.ts` | Coordinate transform computation | `RetargetedPose` is a representation (V4) |
 
 ### `src/perception/`
 
@@ -92,11 +92,11 @@ Of the 26 `logic` candidates, 25 are open or probable rather than clear, mostly 
 | `observations/landmarkObservations.ts` | landmark observations | The `LandmarkObservation` representation and provenance (draft contract) | perception: contracts | `contracts` (clear) | `landmark-observations.contracts.ts` | Versioned cross-module agreement between providers and every consumer | none |
 | `observations/landmarkSchemas.ts` | landmark schemas | Point names and connections per landmark schema | perception: contracts | `knowledge` (probable) | `landmark-schemas.knowledge.ts` | Static reference data; the word "schema" here is anatomical, not a data-structure `schema` | V4 naming collision with the `schema` lane |
 | `perceptionProvider.ts` | perception provider | Provider interface and capability vocabulary | perception: contracts | `contracts` (clear) | `perception-provider.contracts.ts` | Agreement between the pipeline and every provider | `provider` stays a semantic word, as the master list advises for that provisional role |
-| `landmarkMeasurements.ts` | landmark measurements | Calculated measurements (in-frame, displacement) with per-key history | perception: measurements | `logic` (probable) | `landmark-measurements.logic.ts` | Stateful computation | V2 |
-| `providers/mediapipe/holistic/holisticProvider.ts` | holistic provider | MediaPipe Holistic landmarker lifecycle and inference behind `PerceptionProvider` | perception: MediaPipe provider | `logic` (open) | `holistic-provider.logic.ts` | Owns runtime behavior of an external library | V3 (`adapter`); V2 |
+| `landmarkMeasurements.ts` | landmark measurements | Calculated measurements (in-frame, displacement) with per-key history | perception: measurements | `logic` (clear) | `landmark-measurements.logic.ts` | Stateful computation; statefulness does not decide the role | none |
+| `providers/mediapipe/holistic/holisticProvider.ts` | holistic provider | MediaPipe Holistic landmarker lifecycle and inference behind `PerceptionProvider` | perception: MediaPipe provider | `logic` (open) | `holistic-provider.logic.ts` | Owns runtime behavior of an external library | V3 (`adapter`) |
 | `providers/mediapipe/holistic/holisticSourceOutput.ts` | holistic source output | Source format identifier and the recorded form of a raw result | perception: MediaPipe provider | `contracts` (probable) | `holistic-source-output.contracts.ts` | The format id is persisted in clips: an agreement with replay | none |
 | `providers/mediapipe/holistic/normalizeHolisticOutput.ts` | holistic output normalization | Raw MediaPipe result → `LandmarkObservation`s | perception: MediaPipe provider | `contracts` (open) | `holistic-output-normalization.contracts.ts` | `contracts` names normalization into known shapes | V3: a boundary translation, the `adapter` lane's stated purpose |
-| `providers/mediapipe/modelAsset.ts` | model asset | Model download and hash verification policy | perception: MediaPipe provider | `logic` (probable) | `model-asset.logic.ts` | Behavior with a verification outcome | V1 |
+| `providers/mediapipe/modelAsset.ts` | model asset | Model download and hash verification policy | perception: MediaPipe provider | `logic` (clear) | `model-asset.logic.ts` | Behavior and decision-making with a verification outcome | none |
 | `providers/mediapipe/visionRuntime.ts` | MediaPipe vision runtime | One shared, lazily loaded WebAssembly fileset | perception: MediaPipe provider | `wiring` (probable) | `mediapipe-vision-runtime.wiring.ts` | Shared integration setup that removes repetition | none |
 
 ### `src/capture/`
@@ -104,15 +104,15 @@ Of the 26 `logic` candidates, 25 are open or probable rather than clear, mostly 
 | Current path | Semantic target | Primary responsibility | Ownership area | Candidate role | Candidate filename | Classification rationale | Unresolved concerns |
 |---|---|---|---|---|---|---|---|
 | `capturedFrame.ts` | captured frame | Frame, timing and timestamp-basis types; the `FrameSource` interface | capture: contracts | `contracts` (clear) | `captured-frame.contracts.ts` | Lifetime and timing agreement between sources and consumers | Frame and source are two targets (D9) |
-| `cameraFrameSource.ts` | camera frame source | Camera lifecycle and per-frame delivery (`getUserMedia`, video frame callbacks) | capture: camera | `logic` (probable) | `camera-frame-source.logic.ts` | Stateful lifecycle behavior | V2; `browserCameraMedia` binds a browser API (V3) |
+| `cameraFrameSource.ts` | camera frame source | Camera lifecycle and per-frame delivery (`getUserMedia`, video frame callbacks) | capture: camera | `logic` (probable) | `camera-frame-source.logic.ts` | Stateful lifecycle behavior | `browserCameraMedia` binds a browser API (V3) |
 
 ### `src/application/`
 
 | Current path | Semantic target | Primary responsibility | Ownership area | Candidate role | Candidate filename | Classification rationale | Unresolved concerns |
 |---|---|---|---|---|---|---|---|
-| `perceptionApp.ts` | perception app | Commands and their preconditions, state transitions, coordination of source, pipeline, recorder and VMC output | application | `logic` (open) | `perception-app.logic.ts` | Command behavior and transitions dominate | V2: it also coordinates the parts of the unit (`host`'s meaning); D1 |
-| `perceptionPipeline.ts` | perception pipeline | Per-frame flow: source → provider → measurements → listeners; stats | application | `logic` (probable) | `perception-pipeline.logic.ts` | Runtime flow behavior | V2 |
-| `handMotionStage.ts` | hand motion stage | Per-frame hand evaluation, then hold policy, as an image-free snapshot | application | `logic` (probable) | `hand-motion-stage.logic.ts` | Stateful per-frame stage | V2; placement (P1) |
+| `perceptionApp.ts` | perception app | Commands and their preconditions, state transitions, coordination of source, pipeline, recorder and VMC output | application | `logic` (probable) | `perception-app.logic.ts` | Command behavior and state transitions dominate | It also constructs its parts and `browserDependencies` chooses them, which is `host` composition (D1) |
+| `perceptionPipeline.ts` | perception pipeline | Per-frame flow: source → provider → measurements → listeners; stats | application | `logic` (clear) | `perception-pipeline.logic.ts` | Sequencing behavior per frame is `logic`'s local behavior orchestration, not `host` coordination of a unit's parts | none |
+| `handMotionStage.ts` | hand motion stage | Per-frame hand evaluation, then hold policy, as an image-free snapshot | application | `logic` (clear) | `hand-motion-stage.logic.ts` | Stateful per-frame stage | Placement (P1) |
 | `appState.ts` | app state | Low-frequency state shape read by the UI (and later MCP) | application | `contracts` (probable) | `app-state.contracts.ts` | Shared vocabulary between the app, the UI and future MCP tools | V4 (`types`) |
 | `stateStore.ts` | state store | Generic subscribe/update store | application | `logic` (probable) | `state-store.logic.ts` | Small reusable behavior | Generic target (Rule 4); placement (P5) |
 
@@ -122,10 +122,10 @@ Of the 26 `logic` candidates, 25 are open or probable rather than clear, mostly 
 |---|---|---|---|---|---|---|---|
 | `clipFormat.ts` | clip format | Clip format id and version, manifest and timing shapes, file layout | recording: contracts | `contracts` (clear) | `clip-format.contracts.ts` | Versioned persisted payload, named in `contracts`' definition | none |
 | `validateClipManifest.ts` | clip manifest validation | Guards an untrusted manifest against the format | recording: contracts | `contracts` (clear) | `clip-manifest-validation.contracts.ts` | Shape guard at a persistence boundary; `logic` explicitly excludes it | none |
-| `clipRecorder.ts` | clip recorder | Write queue, per-stage timing, commit accounting, failure model, manifest assembly | recording | `logic` (probable) | `clip-recorder.logic.ts` | Stateful behavior | V2; D2 |
-| `clipReplaySource.ts` | clip replay source | Replays a recorded clip as a `FrameSource` | recording | `logic` (probable) | `clip-replay-source.logic.ts` | Stateful lifecycle behavior | V2; placement next to camera sources (P4) |
+| `clipRecorder.ts` | clip recorder | Write queue, per-stage timing, commit accounting, failure model, manifest assembly | recording | `logic` (clear) | `clip-recorder.logic.ts` | Stateful behavior | D2 |
+| `clipReplaySource.ts` | clip replay source | Replays a recorded clip as a `FrameSource` | recording | `logic` (clear) | `clip-replay-source.logic.ts` | Stateful lifecycle behavior | Placement next to camera sources (P4) |
 | `clipStorage.ts` | clip storage | File System Access helpers: pick a directory, read and write paths | recording | `logic` (open) | `clip-storage.logic.ts` | Thin binding to a browser API | V3 (`storage`, `adapter` lanes) |
-| `frameEncoder.ts` | JPEG frame encoder | Frame → JPEG encoder factory | recording | `logic` (probable) | `jpeg-frame-encoder.logic.ts` | Computation via a browser API | V1 |
+| `frameEncoder.ts` | JPEG frame encoder | Frame → JPEG encoder factory | recording | `logic` (clear) | `jpeg-frame-encoder.logic.ts` | Computation via a browser API | none |
 | `fileSystemAccess.d.ts` | — | Ambient types for the File System Access API | recording | keep | `fileSystemAccess.d.ts` | Allowed special case (ambient declaration) | none |
 
 ### `src/integrations/vmc/`
@@ -136,16 +136,16 @@ Of the 26 `logic` candidates, 25 are open or probable rather than clear, mostly 
 | `handPoseMessage.ts` | hand pose bridge message | Hand outputs → one retargeted bridge message | integrations: VMC | `logic` (open) | `hand-pose-bridge-message.logic.ts` | Mapping step between domain output and protocol | V3 (`mapper` lane) |
 | `osc.ts` | OSC encoding | OSC 1.0 message and bundle binary encoding | integrations: VMC (shared with `bridge/`) | `logic` (open) | `osc-encoding.logic.ts` | Encodes an external wire format | V3: implements an external agreement; V6 (abbreviation) |
 | `vmcMessages.ts` | VMC messages | VMC addresses, bone messages and bundling | integrations: VMC (shared with `bridge/`) | `logic` (open) | `vmc-messages.logic.ts` | Builds messages of an external protocol | V3, as `osc.ts` |
-| `vmcBridgeClient.ts` | VMC bridge client | WebSocket connection, status, backpressure | integrations: VMC | `logic` (open) | `vmc-bridge-client.logic.ts` | Stateful connection behavior | V2; V3 (`client`, `transport` lanes) |
+| `vmcBridgeClient.ts` | VMC bridge client | WebSocket connection, status, backpressure | integrations: VMC | `logic` (open) | `vmc-bridge-client.logic.ts` | Stateful connection behavior | V3 (`client`, `transport` lanes) |
 
 ### `src/diagnostics/`
 
 | Current path | Semantic target | Primary responsibility | Ownership area | Candidate role | Candidate filename | Classification rationale | Unresolved concerns |
 |---|---|---|---|---|---|---|---|
-| `handInspection.ts` | hand inspection | Hand motion snapshot → rows for the inspector | diagnostics | `results` (clear) | `hand-inspection.results.ts` | Shapes domain data into display structures, named in `results`' definition | Future MCP consumers make it more than display preparation |
-| `landmarkInspection.ts` | landmark inspection | Pipeline snapshot → observation sections and rows | diagnostics | `results` (clear) | `landmark-inspection.results.ts` | As above | As above |
+| `handInspection.ts` | hand inspection | Hand motion snapshot → rows for the inspector | diagnostics | `results` (clear) | `hand-inspection.results.ts` | Organizes derived values into consumer-ready readouts | none: `results` now names readouts consumed without being displayed, so future MCP consumers keep the role |
+| `landmarkInspection.ts` | landmark inspection | Pipeline snapshot → observation sections and rows | diagnostics | `results` (clear) | `landmark-inspection.results.ts` | As above | none |
 | `vmcOutputStatus.ts` | VMC output status | Bridge state → status text | diagnostics | `results` (clear) | `vmc-output-status.results.ts` | As above | none |
-| `drawObservations.ts` | observation overlay | Draws landmarks and connections onto a canvas | diagnostics | `results` (open) | `observation-overlay.results.ts` | Rendering-oriented output | V9: imperative canvas drawing is neither component structure nor data shaping |
+| `drawObservations.ts` | observation overlay | Draws landmarks and connections onto a canvas | diagnostics | `results` (clear) | `observation-overlay.results.ts` | Presents readouts through an output surface; `results` names overlays, and imperative drawing does not make a file `logic` | Its colors and opacity rules are `presentation` treatment (`results-style`), inline today; minor |
 
 ### `src/ui/` and the browser entry
 
@@ -153,10 +153,10 @@ Of the 26 `logic` candidates, 25 are open or probable rather than clear, mostly 
 |---|---|---|---|---|---|---|---|
 | `src/ui/App.tsx` | app shell | Places the control bar, viewers, inspector and status line | UI | `host` (clear) | `app-shell.host.tsx` | Placement of sibling sections, `host`'s first use case | `App` is generic; `app-shell` names the unit |
 | `src/ui/ControlBar.tsx` | control bar | Source, recording and output controls | UI | `build` (clear) | `control-bar.build.tsx` | One section's structure; handlers only call app commands | none |
-| `src/ui/InspectorPanel.tsx` | inspector panel | Inspector tabs and tables | UI | `build` (clear) | `inspector-panel.build.tsx` | One section's structure | none |
-| `src/ui/LandmarkViewer.tsx` | landmark viewer | Canvas viewer with sampled redraw | UI | `build` (probable) | `landmark-viewer.build.tsx` | One section; drawing is delegated to diagnostics | none |
-| `src/ui/HandMotionView.tsx` | hand motion view | Hand inspection display | UI | `build` (clear) | `hand-motion-view.build.tsx` | One section's structure; data comes from `results` | none |
-| `src/ui/StatusLine.tsx` | status line | Status and error text | UI | `build` (clear) | `status-line.build.tsx` | One section's structure | none |
+| `src/ui/InspectorPanel.tsx` | inspector panel | Inspector tabs, frozen sampling, landmark section tables and raw output | UI | `build` (open) | `inspector-panel.build.tsx` | The tabs are one section's structure | Mixed: the section tables and raw output present readouts (`results`); decomposition D11, not a whole reclassification |
+| `src/ui/LandmarkViewer.tsx` | landmark viewer | Canvas viewer: copies each delivered frame, redraws on animation frames | UI | `build` (open) | `landmark-viewer.build.tsx` | One section; drawing is delegated to `results` | Mixed: frame retention and the redraw loop are behavior (`logic`); decomposition D12 |
+| `src/ui/HandMotionView.tsx` | hand motion view | Hand inspection display: per-hand state and joint table | UI | `results` (clear) | `hand-motion-view.results.tsx` | Presents readouts prepared by `handInspection`; emitting JSX does not make a file `build` | none |
+| `src/ui/StatusLine.tsx` | status line | Source, model, frame, recording, VMC and error readouts | UI | `results` (probable) | `status-line.results.tsx` | Presents derived status readouts | Its Dismiss button calls an app command; minor |
 | `src/ui/appContext.ts` | app context | React context and hooks connecting components to `PerceptionApp` | UI | `wiring` (clear) | `app-context.wiring.ts` | Connection glue between the UI and the app | `useSampled` is a generic hook |
 | `src/ui/styles.css` | app shell styles | All UI styling in one stylesheet | UI | `build-style` (probable) | `app-shell.build-style.css` | Styling paired to built UI | One stylesheet for all sections (D10) |
 | `src/main.tsx` | browser entry | Creates `PerceptionApp`, mounts React | browser entry | `host` (probable) | `motionlab-browser.host.tsx` | Assembles and starts the executable unit | V8: Vite convention, referenced from `index.html` |
@@ -167,8 +167,8 @@ Of the 26 `logic` candidates, 25 are open or probable rather than clear, mostly 
 | Current path | Semantic target | Primary responsibility | Ownership area | Candidate role | Candidate filename | Classification rationale | Unresolved concerns |
 |---|---|---|---|---|---|---|---|
 | `bridge/vmcBridge.ts` | VMC bridge | Process entry: parse config, start, report, stop on signals | bridge | `host` (clear) | `vmc-bridge.host.ts` | Starts an executable unit; matches the validator's own `bin/*.host.mjs` | `package.json` script path |
-| `bridge/bridgeServer.ts` | bridge server | WebSocket server, origin checks, UDP socket, relay hookup | bridge | `logic` (open) | `bridge-server.logic.ts` | Connection behavior dominates | V2: it also assembles the server's parts (`host` / `wiring`) |
-| `bridge/bridgeRelay.ts` | bridge relay | Validated message → OSC bundles → UDP, with stats | bridge | `logic` (probable) | `bridge-relay.logic.ts` | Stateful behavior | V2 |
+| `bridge/bridgeServer.ts` | bridge server | Constructs and starts the UDP socket, relay and WebSocket server; origin checks; one-connection policy | bridge | `host` (open) | `bridge-server.host.ts` | Owns which parts form the running server, their construction and its start | The connection policy is behavior (`logic`), a possible decomposition (D13); which is primary is a review judgment, no longer a vocabulary gap |
+| `bridge/bridgeRelay.ts` | bridge relay | Validated message → OSC bundles → UDP, with stats | bridge | `logic` (clear) | `bridge-relay.logic.ts` | Stateful behavior | none |
 | `bridge/bridgeConfig.ts` | bridge config | Command-line and environment parsing, defaults, loopback rule | bridge | `logic` (open) | `bridge-config.logic.ts` | Parsing behavior | V10 (`cli` provisional, `config` lane, `contracts`) |
 
 ### `scripts/`
@@ -217,7 +217,7 @@ These are kept apart from renames. Each one is a responsibility split, done only
 
 | | File | Responsibilities it holds | Possible split |
 |---|---|---|---|
-| D1 | `perceptionApp.ts` (397 lines) | Source commands, recording commands, replay commands, VMC output commands, browser dependency composition | Commands by area; `browserDependencies` as a `wiring` file. Settle V2 first |
+| D1 | `perceptionApp.ts` (397 lines) | Source commands, recording commands, replay commands, VMC output commands, browser dependency composition | Commands by area; `browserDependencies` as `host` composition (it chooses and constructs the unit's parts, which `wiring` does without owning) |
 | D2 | `clipRecorder.ts` (379 lines) | Write queue and step timing, commit accounting, failure model, manifest assembly | Manifest assembly from the recorded state is the clearest separable piece |
 | D3 | `testSupport/fakes.ts` | Async helpers, frame builder, three unrelated fakes | One file per fake, after V5 |
 | D4 | `docs/ARCHITECTURE.md` | Architecture and contracts, roadmap and future modules, field observations, validator adoption | Candidates: `architecture.spec.md`, `roadmap.plan.md`, `field-observations.note.md`, `validator-adoption.plan.md`. Splitting changes every link to the file, so it waits for a docs pass |
@@ -226,25 +226,45 @@ These are kept apart from renames. Each one is a responsibility split, done only
 | D7 | `tracking/handTracking.ts` | Status vocabulary shared across stages; evaluation | Minor |
 | D8 | `tracking/handHoldPolicy.ts` | Hold behavior; the `HandOutput` type consumed by integrations | Minor; `HandOutput` could join a hand-output representation |
 | D9 | `capture/capturedFrame.ts` | Frame and timing types; the `FrameSource` interface | Minor |
-| D10 | `ui/styles.css` | Every section's styles | Per-section `build-style` partners, when sections are next restyled |
+| D10 | `ui/styles.css` | Every section's styles | Per-section `build-style` partners, and `results-style` partners for readout styling, when sections are next restyled |
+| D11 | `ui/InspectorPanel.tsx` | Tab structure, frozen sampling, tab and section selection, landmark section tables, raw output with copy | Tab structure as `build`; section tables and raw output as `results`; frozen sampling and interaction behavior as possible `logic` |
+| D12 | `ui/LandmarkViewer.tsx` | Canvas element, frame retention during delivery, animation-frame redraw | Frame retention and redraw as `logic`, if the viewer grows |
+| D13 | `bridge/bridgeServer.ts` | Composition, initialization and shutdown of the running server; connection ownership and message-handling policy | Connection policy as `logic`, if it grows. No extraction now |
 
 ## Open vocabulary questions
 
 These questions are for the validator repository. MotionLab, as the second consumer, supplies evidence and doesn't decide them. Per ChatGPT's guidance, no new role is proposed without reviewing its semantics, its overlap with existing roles and whether it applies beyond MotionLab.
 
-- **V1 Pure computation.** `logic` is defined as "interaction/state/behavior logic", but the validator's own projections and converters (pure transforms) are `logic`, 163 files of them. The definition doesn't say whether pure computation (vector math, solvers, coordinate transforms, encoders) belongs there. The candidates above follow the validator's practice. The `motion/math/` pilot exists to settle this question on two small files.
-- **V2 Stateful runtime components.** `PerceptionApp`, `PerceptionPipeline`, `ClipRecorder`, the frame sources, `HandHoldPolicy`, `LandmarkMeasurer`, the bridge client, server and relay all hold state across frames and coordinate other parts. `logic` covers the behavior, and `host` covers "coordination of the parts that form the unit". Most of these files do both. The open question is where one stops and the other starts for a real-time application rather than a UI shell or a command.
+- **V1 Pure computation. Resolved at `bee8c3a`.** `logic` is now "computational or behavioral implementation", and its boundary note says purity does not decide the role. Vector math, solvers, coordinate transforms and encoders are `logic`. The `motion/math/` pilot no longer settles V1; it tests the rename itself.
+- **V2 Stateful runtime components. Resolved at `bee8c3a`.** The `host`, `wiring` and `logic` entries now say that statefulness, size and internal step coordination do not decide among them. `host` owns a unit's composition (which parts form it, their construction and initialization, its starting point); sequencing behavior inside an implementation is `logic`. Each file is classified by its primary responsibility: most of these components are `logic`. `bridgeServer.ts` is now a `host` candidate, and `PerceptionApp`'s composition part is D1. Where a file holds both, the question is a review judgment or a decomposition, not a vocabulary gap.
 - **V3 External protocols and library boundaries.** OSC, VMC, the MediaPipe provider and its normalization, the File System Access helpers and the camera binding all translate between MotionLab and an external system. The optional-future `adapter` role ("boundary translation between systems") matches their purpose. So do the lanes `client`, `transport`, `storage` and `mapper`, but none of these has documented semantics yet. The candidates use `logic` or `contracts` until that changes.
 - **V4 Representations.** `HandAnatomy`, `SolvedHandPose`, `AppState`, `RetargetedPose` and `LandmarkObservation` are types-first files consumed across modules. Here `contracts` is chosen over the `types` and `schema` lanes. Under `contracts`' own boundary note, the distinction is "what the artifact owns". These files own agreements between modules, not standalone type declarations.
 - **V5 Test support.** `mock`, `fixture` and `test` are undocumented lanes. Fakes, fixture generators and test-only decoders have no documented role yet. Two questions are open. First, should a test file keep its subject's role segment (`x.logic.test.ts`, as most validator tests do, though some don't)? Second, where does test support live (`test/fixtures/` in the validator, `src/testSupport/` here)?
 - **V6 Semantic-name scoping.** The validator's names repeat module context (`naming-validator.host.mjs`); these candidates mostly don't (`quaternion.logic.ts` in `motion/math/`). It is also open whether abbreviations (`vec3`, `osc`, `vmc`, `jpeg`) count as explicit names under Rule 1, and whether verb-first targets become nouns, as done here.
 - **V7 Folder names.** `unityHumanoid/` and `testSupport/` are camelCase folders. The naming grammar covers filenames, and it's unclear whether folder case belongs to Naming, Tree, or neither.
 - **V8 Entry points.** `src/main.tsx` is Vite's conventional entry, but it is configurable through `index.html`, so it isn't strictly required. `scripts/sync-mediapipe-wasm.mjs` is an executable unit with its behavior inline. Neither `host` ("assemble and start") nor `entry` (an undocumented lane) clearly covers a one-file script.
-- **V9 Canvas drawing.** `drawObservations.ts` renders imperatively to a canvas. `build` is component structure, and `results` is output shaping. Drawing is the output itself, and neither definition names it.
-- **V10 Command-line configuration.** `bridgeConfig.ts` parses arguments and the environment into a config. The candidates are the provisional `cli` role ("argument and flag vocabulary"), the `config` lane and `contracts` (parsing at a boundary). Its usage text is inline in `vmcBridge.ts`.
+- **V9 Canvas drawing. Resolved at `bee8c3a`.** `results` now covers presenting readouts through an output surface, names overlays, and says imperative drawing does not make a file `logic`. `drawObservations.ts` is `results`.
+- **V10 Command-line configuration.** `bridgeConfig.ts` parses arguments and the environment into a config. The candidates are the provisional `cli` role ("argument and flag vocabulary"), the `config` lane and `contracts` (parsing at a boundary). Its usage text is inline in `vmcBridge.ts`. The clarified `logic` boundary note narrows it: parsing the terms of a cross-participant agreement is `contracts`, and other parsing may be `logic`. Whether a command line is such an agreement depends on `cli`, which is still provisional.
+
+## Reconciliation at `bee8c3a`
+
+The validator update between `65b0394` and `bee8c3a` changed governing documentation, registry definitions and Naming registry validation (the style inheritance rules). None of it changed MotionLab's findings: every Naming and Tree finding is identical at both pins (`docs/ARCHITECTURE.md`). The changes here are therefore semantic, not mechanical. No file is renamed.
+
+| Change | Files | Governing text |
+|---|---|---|
+| `build` → `results` | `HandMotionView.tsx`, `StatusLine.tsx` | `results` presents readouts through an output surface; emitting JSX does not make a file `build`, and `build` does not supply derived readouts |
+| `logic` → `host` | `bridge/bridgeServer.ts` | `host` owns which parts form a unit, their construction and initialization, and its start |
+| `results` (open) → `results` (clear) | `drawObservations.ts` | V9 resolved |
+| `logic` confidence raised | 12 files to clear (13 clear in all); `perceptionApp.ts` open → probable; V2 dropped from `holisticProvider.ts` and `vmcBridgeClient.ts`, which stay open on V3 | V1 and V2 resolved; purity and statefulness do not decide the role |
+| Concern removed | `handInspection.ts` | `results` covers readouts consumed without being displayed |
+| Kept `build`, marked mixed | `InspectorPanel.tsx`, `LandmarkViewer.tsx` | Decomposition candidates D11 and D12, not whole reclassifications |
+| D1 target role | `perceptionApp.ts` | `browserDependencies` is `host` composition, not `wiring` |
+| Candidate filename | `vec3.ts` → `vector3.logic.ts` | Spells out the abbreviation (Rule 1, V6) |
+
+Still open, unchanged in substance: V3 (external protocols and library boundaries), V4 (representations), V5 (test support), V6 (semantic-name scoping), V7 (folder names), V8 (entry points) and V10 (command-line configuration). Of the seven open `logic` candidates, six wait on V3 and `bridgeConfig.ts` on V10. `normalizeHolisticOutput.ts` (`contracts`, open) waits on V3.
 
 ## Pilot scope (next PR, after review)
 
-The `motion/math/` pilot renames `vec3.ts` → `vec3.logic.ts` and `quat.ts` → `quaternion.logic.ts`. It also updates their imports in a rename-only commit. There are no tests to rename: math is tested through its consumers today.
+The `motion/math/` pilot renames `vec3.ts` → `vector3.logic.ts` and `quat.ts` → `quaternion.logic.ts`. It also updates their imports in a rename-only commit, with no behavior change. There are no tests to rename: math is tested through its consumers today.
 
-The pilot records what it shows about V1 and V6 and feeds that back to the validator. The matrix split (D5) is a separate decision.
+V1 is resolved, so the pilot no longer settles a vocabulary question. It shows what a rename costs (imports, validator findings, Tree findings) on two small files, and records what it shows about V6. The matrix split (D5) is a separate decision.
