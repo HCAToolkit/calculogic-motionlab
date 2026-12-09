@@ -27,9 +27,10 @@ export const MAX_PENDING_FRAMES = 20;
 
 /**
  * Image files persisted at the same time. Closing (committing) an image file
- * costs about 60 ms on the measured Windows setup, independent of its size; four
- * concurrent writes overlapped that cost for about 3.3x the storage throughput
- * of one (docs/ARCHITECTURE.md). Frames still commit in capture order.
+ * cost about 55-60 ms on the measured Windows setup (59 KiB benchmark files and
+ * real JPEG frames); four concurrent writes overlapped that cost for about 3.3x
+ * the storage throughput of one (docs/ARCHITECTURE.md). Frames still commit in
+ * capture order.
  */
 export const PERSISTENCE_SLOTS = 4;
 
@@ -71,17 +72,20 @@ export class RecordingWriteError extends Error {
 
 /**
  * Where one accepted frame is in its lifecycle. Outstanding frames (queued,
- * persisting, persisted) count against MAX_PENDING_FRAMES; committed and
- * dropped are final.
+ * persisting, persisted, committing) count against MAX_PENDING_FRAMES;
+ * committed and dropped are terminal, and each frame reaches exactly one.
+ * A persisting or committing frame belongs to its running operation: only
+ * that operation moves it to a terminal state.
  */
-type FrameState = "queued" | "persisting" | "persisted" | "committed" | "dropped";
+type FrameState = "queued" | "persisting" | "persisted" | "committing" | "committed" | "dropped";
 
 /** Stage durations measured while the image was persisted, before commit. */
 type PersistenceTiming = Omit<FrameRecordingTiming, "observationWriteMs" | "commitWaitMs">;
 
 interface FrameRecord {
   readonly entry: Omit<ClipFrameEntry, "recording">;
-  readonly observation: RawObservationRecord;
+  /** The provider's original output for this frame. Released when the frame is committed or dropped; the manifest entry stays. */
+  observation: RawObservationRecord | null;
   readonly copyMs: number;
   readonly acceptedAt: number;
   /** Encodes the pixel copy. Released once persistence starts, so the copy can be freed. */
@@ -107,6 +111,11 @@ interface FrameRecord {
  * - Ordered frame commitment (`commitReady`): writes observation lines in
  *   capture order. A frame is committed once its image file is closed and its
  *   observation line is written, so committed frames are always a prefix.
+ *   A commit under way owns its frame until the write settles.
+ *
+ * Payload lifetimes: the pixel copy (encoder closure) lives until persistence
+ * starts; the raw observation until the frame is committed or dropped; the
+ * manifest entry and timings until finish().
  * - Lifecycle and failure (`fail`, `drain`, `finish`, `abort`): the failure at
  *   the lowest frame index stops the recording there. Later frames are refused
  *   or never started; earlier frames still persist and commit. finish() and
@@ -167,6 +176,14 @@ export class ClipRecorder {
       pendingWrites: this.pendingWrites,
       framesSkipped: this.framesSkipped,
     };
+  }
+
+  /**
+   * Raw observations the recorder still holds. Only frames not yet committed
+   * or dropped may hold one; for diagnostics and tests of payload lifetimes.
+   */
+  get retainedObservations(): number {
+    return this.records.reduce((count, record) => count + (record.observation ? 1 : 0), 0);
   }
 
   /** Accepts one frame. Throws the recording's failure, so the caller stops recording. */
@@ -398,9 +415,12 @@ export class ClipRecorder {
     while (this.committed < Math.min(this.records.length, this.stopIndex)) {
       const record = this.records[this.committed]!;
       if (record.state !== "persisted") return;
+      // From here the frame belongs to this commit: stopAt() leaves it alone, and it settles here exactly once.
+      record.state = "committing";
+      const line = JSON.stringify(record.observation) + "\n";
       const commitStart = this.clock();
       try {
-        await this.step("write-observation", record.entry.index, () => this.rawWriter.write(JSON.stringify(record.observation) + "\n"));
+        await this.step("write-observation", record.entry.index, () => this.rawWriter.write(line));
       } catch (error) {
         this.drop(record);
         this.fail(error as RecordingWriteError);
@@ -412,6 +432,7 @@ export class ClipRecorder {
         commitWaitMs: commitStart - record.persistedAt,
       };
       record.state = "committed";
+      record.observation = null;
       this.committed++;
       this.pendingWrites--;
     }
@@ -429,7 +450,12 @@ export class ClipRecorder {
     this.stopAt(index);
   }
 
-  /** No frame at or past `index` starts persisting or commits; frames waiting there are dropped now. */
+  /**
+   * No frame at or past `index` starts persisting or commits; frames waiting
+   * there are dropped now. Frames persisting or committing are left to their
+   * operation, which checks the stop when it settles. A commit already under
+   * way completes: its observation line may already be written.
+   */
   private stopAt(index: number): void {
     this.stopIndex = Math.min(this.stopIndex, index);
     for (let i = this.stopIndex; i < this.records.length; i++) {
@@ -438,11 +464,12 @@ export class ClipRecorder {
     }
   }
 
-  /** Moves a frame out of the outstanding set without committing it. Frames in flight are dropped when they settle. */
+  /** Moves a frame out of the outstanding set without committing it, and releases its payloads. Frames in flight are dropped when they settle. */
   private drop(record: FrameRecord): void {
     if (record.state === "dropped" || record.state === "committed") return;
     record.state = "dropped";
     record.encode = null;
+    record.observation = null;
     this.pendingWrites--;
   }
 

@@ -437,6 +437,50 @@ describe("ClipRecorder", () => {
       expect(recorder.progress.pendingWrites).toBe(0);
     });
 
+    it("releases each raw observation once its frame is committed or dropped", async () => {
+      const root = new FakeDirectoryHandle("root");
+      const gated = perFrameEncoder();
+      const recorder = await ClipRecorder.create(root.asHandle(), { encoder: gated.encoder, now: fixedNow });
+      for (let i = 0; i < 6; i++) recorder.capture(makeFrame(i), perception(i));
+      expect(recorder.retainedObservations).toBe(6);
+      gated.release(0, 1);
+      await flush();
+      // Committed frames keep their manifest entry, not their provider output.
+      expect(recorder.retainedObservations).toBe(4);
+
+      gated.reject(3); // frame 3 fails: 3, 4 and 5 are dropped; frame 2 still commits
+      await flush();
+      gated.release(2, 4, 5);
+      const result = await recorder.finish();
+      expect(result.framesCaptured).toBe(3);
+      expect(recorder.retainedObservations).toBe(0);
+      expect(recorder.progress.pendingWrites).toBe(0);
+    });
+
+    it("abort() during an active observation write lets that commit settle once, and counts each frame out once", async () => {
+      const root = new FakeDirectoryHandle("root");
+      const recorder = await ClipRecorder.create(root.asHandle(), { encoder: instantEncoder, now: fixedNow });
+      const releaseWrite = root.holdNext("raw-observations.jsonl", "write");
+      recorder.capture(makeFrame(0), perception(0));
+      recorder.capture(makeFrame(1), perception(1));
+      await flush();
+      // Frame 0's observation line is being written; frame 1 is persisted and waits behind it.
+      expect(recorder.progress.pendingWrites).toBe(2);
+
+      let aborted = false;
+      const aborting = recorder.abort().then(() => (aborted = true));
+      await flush();
+      expect(aborted).toBe(false);
+      // Frame 1 is dropped; frame 0 still belongs to its active commit.
+      expect(recorder.progress.pendingWrites).toBe(1);
+
+      releaseWrite();
+      await aborting;
+      expect(recorder.progress.pendingWrites).toBe(0);
+      expect(recorder.retainedObservations).toBe(0);
+      expect(root.entries.has(recorder.clipName)).toBe(false);
+    });
+
     it("recovers a replayable partial clip after concurrent failures: every listed frame has its image and its observation", async () => {
       const root = new FakeDirectoryHandle("root");
       const gated = perFrameEncoder((i) => i < 6); // frames 0-5 persist at once; 6-9 are held
