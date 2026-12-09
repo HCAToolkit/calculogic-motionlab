@@ -481,6 +481,28 @@ describe("ClipRecorder", () => {
       expect(root.entries.has(recorder.clipName)).toBe(false);
     });
 
+    it("an observation that can't be serialized fails its frame as write-observation, and keeps the earlier frames", async () => {
+      const root = new FakeDirectoryHandle("root");
+      const recorder = await ClipRecorder.create(root.asHandle(), { encoder: instantEncoder, now: fixedNow });
+      const circular: Record<string, unknown> = { index: 2 };
+      circular.self = circular;
+      recorder.capture(makeFrame(0), perception(0));
+      recorder.capture(makeFrame(1), perception(1));
+      recorder.capture(makeFrame(2), { ...perception(2), source: { format: "fake", output: circular } });
+      recorder.capture(makeFrame(3), perception(3));
+      await flush();
+      expect(() => recorder.capture(makeFrame(4), perception(4))).toThrow(/write-observation \(frame 2\) failed: TypeError/);
+      const result = await recorder.finish();
+
+      expect(result).toMatchObject({ status: "partial", framesCaptured: 2, pendingWrites: 0, failure: { operation: "write-observation", frameIndex: 2, name: "TypeError" } });
+      expect(recorder.retainedObservations).toBe(0);
+      const manifest = JSON.parse(await root.readText(`${recorder.clipName}/manifest.json`));
+      expect(validateClipManifest(manifest).ok).toBe(true);
+      expect(manifest.capture.framesAbandoned).toBe(2);
+      expect((await observationLines(root, recorder.clipName)).map((line) => line.frameIndex)).toEqual([0, 1]);
+      expect(imageFiles(root, recorder.clipName)).toEqual(["000000.jpg", "000001.jpg"]);
+    });
+
     it("recovers a replayable partial clip after concurrent failures: every listed frame has its image and its observation", async () => {
       const root = new FakeDirectoryHandle("root");
       const gated = perFrameEncoder((i) => i < 6); // frames 0-5 persist at once; 6-9 are held

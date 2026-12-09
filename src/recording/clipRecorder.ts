@@ -417,10 +417,10 @@ export class ClipRecorder {
       if (record.state !== "persisted") return;
       // From here the frame belongs to this commit: stopAt() leaves it alone, and it settles here exactly once.
       record.state = "committing";
-      const line = JSON.stringify(record.observation) + "\n";
       const commitStart = this.clock();
       try {
-        await this.step("write-observation", record.entry.index, () => this.rawWriter.write(line));
+        // Serializing is part of the guarded stage: a provider output that can't be serialized fails this frame like a failed write.
+        await this.step("write-observation", record.entry.index, async () => this.rawWriter.write(JSON.stringify(record.observation) + "\n"));
       } catch (error) {
         this.drop(record);
         this.fail(error as RecordingWriteError);
