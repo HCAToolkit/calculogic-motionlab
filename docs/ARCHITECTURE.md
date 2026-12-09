@@ -279,6 +279,29 @@ The gradient is consistent across hands, which suggests something systematic (pa
 
 Jitter as measured here (median second difference about 3° per joint per frame, p90 13–21°) is only indicative: skipped frames make observation intervals irregular, and it isn't normalized by time. Motion-quality diagnostics should report degrees per observation, degrees per second, the residual from an estimated smooth path, variation during stationary poses, and the observation intervals. Stationary open-hand segments and the clips that kept up are the ones suited to stability measurements; heavily skipped clips still serve for anatomical fit and difficult viewing angles.
 
+## Field observations: instrumented recording (Windows)
+
+Derived statistics only; the clip stays on the owner's machine. One 34.5 s clip, manifest v2, status `complete`, 640×360, Holistic GPU, JPEG quality 0.92, verified model hash.
+
+**Where recording time goes.** 414 frames saved, 103 skipped by the recorder (102 counted per frame plus 1 trailing), 2 missed by the source, none abandoned; the totals reconcile. The source delivered about 15 frames per second; about 12 per second were saved.
+
+| Stage (ms per frame) | Mean | Median | p95 | Max |
+|---|---|---|---|---|
+| Copy pixels | 0.1 | 0.1 | 0.2 | 0.2 |
+| Encode JPEG | 19.4 | 10.7 | 54.4 | 98.2 |
+| Open image file | 4.0 | 2.9 | 8.0 | 63.3 |
+| Write image data | 0.7 | 0.5 | 0.7 | 35.3 |
+| **Close image file** | **61.7** | **59.1** | **77.7** | **112.5** |
+| Write observation line | 1.7 | 0.9 | 5.5 | 41.5 |
+
+- The recorder's write queue is one serialized worker: 87.5 ms of work per frame gives a capacity of 11.4 frames per second. The measured throughput agrees: 414 frames over the 34.5 s span plus the 1.7 s spent draining the queue after stopping is 11.4 per second. The queue filled at frame 83 (5.6 s), then each frame waited about 1.6 s (median). A deeper queue would delay skipping, not prevent it.
+- Closing an image file takes about 60 ms from the first frame, with an empty queue, and stays flat over the clip (third-by-third medians 59, 61 and 58 ms). It doesn't correlate with queue backlog (r = 0.04). It behaves as a fixed cost per file, not as contention.
+- Writing the bytes takes under a millisecond. The cost is in committing each file, not in the amount of data.
+
+**Cause: not yet isolated.** The File System Access API writes to a temporary file and commits it on `close()`. Whatever runs at that point (the browser's checks on the committed file, antivirus scanning, a synced folder) is the leading hypothesis. In a smoke test against the browser's private file system on Linux, the same close took about 0.5 ms; that is a different operating system and storage backend, so it suggests the cost is specific to the folder being written, not to the API, without proving it.
+
+**Next: a storage benchmark before any format change.** `npm run dev`, then open `/storage-benchmark.html`. It writes synthetic random bytes, never camera frames, into a folder the user picks, and compares: one file per frame (`.jpg` and `.bin`, to test extension-dependent checks), four files in flight (to test whether the close cost is latency that overlaps), and chunk files of 30 and 150 frames with an index of offsets and lengths. Run it in the recording folder and in an ordinary local folder; "Copy report" gives derived timings only. Concurrency, if it helps, keeps today's clip format. Chunked storage changes the format and trades crash exposure: a chunk is not committed until it is closed, as `raw-observations.jsonl` already is today, since it stays open for the whole recording.
+
 ## Deferred on purpose
 
 - Generalized skeletal reconstruction, smoothing, avatar calibration and fusion: each with its first concrete consumer. Shared math lives in `motion/math/` only where it already has a consumer.
