@@ -24,7 +24,7 @@
     "ws": "^8.23.1"
   },
   "devDependencies": {
-    "@calculogic/validator": "git+https://github.com/HCAToolkit/calculogic-validator.git#65b039492f0574defac605ce9e0d6f32344c93e1",
+    "@calculogic/validator": "git+https://github.com/HCAToolkit/calculogic-validator.git#bee8c3afb894758b7f9e6d244dbfa7e65568dd6d",
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
