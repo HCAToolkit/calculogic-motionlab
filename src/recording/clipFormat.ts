@@ -69,7 +69,7 @@ export interface ClipFrameEntry {
 export interface FrameRecordingTiming {
   /** Copying the pixels during delivery (blocks the perception loop). */
   readonly copyMs: number;
-  /** Waiting in the write queue behind earlier frames. */
+  /** Waiting for a free persistence slot (accepted until its image persistence started). */
   readonly queueWaitMs: number;
   /** Encoding the copy to JPEG. */
   readonly encodeMs: number;
@@ -77,8 +77,14 @@ export interface FrameRecordingTiming {
   readonly imageOpenMs: number;
   readonly imageWriteMs: number;
   readonly imageCloseMs: number;
-  /** Serializing and appending the observation line. */
+  /** Serializing and appending the observation line, at commit. */
   readonly observationWriteMs: number;
+  /**
+   * Waiting, after the image file was closed, for earlier frames to commit:
+   * images persist concurrently but frames commit in capture order. Absent in
+   * clips recorded before concurrent persistence.
+   */
+  readonly commitWaitMs?: number;
 }
 
 /** Recording stages that can fail, named so a failure says exactly which operation broke. */
@@ -113,7 +119,12 @@ export interface ClipManifest {
   readonly rawObservations: { readonly file: string; readonly provider: ProviderRef; readonly sourceFormat: string } | null;
   /** Absent means complete (clips recorded before partial clips existed). */
   readonly status?: ClipStatus;
-  /** Present when status is "partial": the first write failure, which stopped the recording. */
+  /**
+   * Present when status is "partial": the failure that stopped the recording.
+   * With concurrent persistence this is the failure at the lowest frame index,
+   * where the committed frames end; failures of later, concurrently persisting
+   * frames are not listed, and those frames are counted in framesAbandoned.
+   */
   readonly failure?: RecordingFailure;
   /** Later failures while finishing a partial clip (e.g. the observations file could not be committed). */
   readonly finalizationFailures?: readonly RecordingFailure[];
@@ -121,8 +132,10 @@ export interface ClipManifest {
     readonly framesSkipped: number;
     readonly sourceFramesMissed: number;
     readonly maxPendingFrames: number;
-    /** Largest write backlog reached. */
+    /** Largest number of outstanding frames reached: accepted and not yet committed or dropped. */
     readonly peakPendingWrites?: number;
+    /** Image files persisted at the same time, at most. Absent in clips recorded with one serialized writer. */
+    readonly persistenceSlots?: number;
     /** Closing (committing) the observations file at the end. */
     readonly observationsCloseMs?: number;
     /**

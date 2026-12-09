@@ -9,6 +9,13 @@ export interface FakeFault {
   readonly error: Error;
 }
 
+/** A one-shot hold: the first matching operation waits until the test releases it. */
+export interface FakeGate {
+  readonly file: string;
+  readonly stage: FakeWriteStage;
+  readonly released: Promise<void>;
+}
+
 /**
  * Like the real stream: data goes to a temporary buffer and only reaches the
  * file on close. A failed write or close leaves the stream errored (every later
@@ -21,6 +28,7 @@ class FakeWritable {
   private error: Error | null = null;
   constructor(private readonly file: FakeFileHandle) {}
   async write(data: Blob | string): Promise<void> {
+    await this.file.wait("write");
     this.check("write");
     this.chunks.push(data);
   }
@@ -51,7 +59,12 @@ export class FakeFileHandle {
   contents: Blob = new Blob([]);
   /** How many writables on this file were aborted. */
   aborts = 0;
-  constructor(readonly name: string, private readonly faults: FakeFault[] = []) {}
+  constructor(readonly name: string, private readonly faults: FakeFault[] = [], private readonly gates: FakeGate[] = []) {}
+  /** Waits (once) if a hold is planned for this file and stage. */
+  async wait(stage: FakeWriteStage): Promise<void> {
+    const at = this.gates.findIndex((gate) => gate.file === this.name && gate.stage === stage);
+    if (at >= 0) await this.gates.splice(at, 1)[0]!.released;
+  }
   async createWritable(): Promise<FakeWritable> {
     this.trip("open");
     return new FakeWritable(this);
@@ -71,8 +84,18 @@ export class FakeDirectoryHandle {
   readonly entries = new Map<string, FakeDirectoryHandle | FakeFileHandle>();
   /** Shared with every handle below this one. */
   readonly faults: FakeFault[];
-  constructor(readonly name: string, faults: FakeFault[] = []) {
+  readonly gates: FakeGate[];
+  constructor(readonly name: string, faults: FakeFault[] = [], gates: FakeGate[] = []) {
     this.faults = faults;
+    this.gates = gates;
+  }
+
+  /** Makes the next matching operation on a file with this name (anywhere below) wait until the returned function is called. */
+  holdNext(file: string, stage: FakeWriteStage): () => void {
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    this.gates.push({ file, stage, released });
+    return release;
   }
 
   /** Makes the next matching operation on a file with this name (anywhere below) throw. */
@@ -84,7 +107,7 @@ export class FakeDirectoryHandle {
     const existing = this.entries.get(name);
     if (existing instanceof FakeDirectoryHandle) return existing;
     if (existing || !options.create) throw new DOMException(`${name} not found`, "NotFoundError");
-    const dir = new FakeDirectoryHandle(name, this.faults);
+    const dir = new FakeDirectoryHandle(name, this.faults, this.gates);
     this.entries.set(name, dir);
     return dir;
   }
@@ -93,7 +116,7 @@ export class FakeDirectoryHandle {
     const existing = this.entries.get(name);
     if (existing instanceof FakeFileHandle) return existing;
     if (existing || !options.create) throw new DOMException(`${name} not found`, "NotFoundError");
-    const file = new FakeFileHandle(name, this.faults);
+    const file = new FakeFileHandle(name, this.faults, this.gates);
     this.entries.set(name, file);
     return file;
   }

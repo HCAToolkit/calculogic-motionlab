@@ -130,7 +130,7 @@ bridge/          local Node VMC bridge (WebSocket in, UDP out); no camera, Media
 
 - Tracking stops while the browser page is hidden (minimized, covered by a fullscreen app, or in a background tab). Keep MotionLab visible while testing; a desktop runtime is the planned fix.
 - Moving inference to a Web Worker comes later, once there's a measured need.
-- Recording writes go through a background queue capped at 20 frames (~75 MB at 720p). If writing falls behind, extra frames are left out of the clip, and the status line and `manifest.json` show how many.
+- Recording writes up to 4 image files at once in the background, and commits frames in capture order. At most 20 frames are outstanding (~75 MB at 720p if all held pixel copies). If writing falls behind, extra frames are left out of the clip, and the status line and `manifest.json` show how many.
 - If a write fails, recording stops and the frames saved before the failure are kept as a partial clip that still replays; `manifest.json` records which operation failed. Each frame's manifest entry also records how long each recording stage took.
 - Inference runs synchronously on the main thread, so each inference briefly blocks the page (React included). React itself never re-renders per frame.
 - Holistic's hand and face landmarks have no meaningful visibility or presence values (their raw `visibility` is always 0). They're shown as "not reported". Pose landmarks report both.

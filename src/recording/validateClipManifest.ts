@@ -59,9 +59,10 @@ export function validateClipManifest(value: unknown): ManifestValidation {
   if (!isObj(capture) || !isCount(capture.framesSkipped) || !isCount(capture.sourceFramesMissed) || !isCount(capture.maxPendingFrames)) {
     fail("capture must hold non-negative integer framesSkipped, sourceFramesMissed and maxPendingFrames.");
   } else if ((capture.peakPendingWrites !== undefined && !isCount(capture.peakPendingWrites)) ||
+             (capture.persistenceSlots !== undefined && (!isCount(capture.persistenceSlots) || capture.persistenceSlots === 0)) ||
              (capture.observationsCloseMs !== undefined && !isDuration(capture.observationsCloseMs)) ||
              ACCOUNTING_FIELDS.some((field) => capture[field] !== undefined && !isCount(capture[field]))) {
-    fail(`capture.peakPendingWrites, observationsCloseMs and ${ACCOUNTING_FIELDS.join(", ")}, when present, must be non-negative numbers.`);
+    fail(`capture.peakPendingWrites, observationsCloseMs and ${ACCOUNTING_FIELDS.join(", ")}, when present, must be non-negative numbers; persistenceSlots, when present, a positive integer.`);
   }
 
   // Optional (absent in older clips): status, and the failure that made a clip partial.
@@ -97,8 +98,9 @@ export function validateClipManifest(value: unknown): ManifestValidation {
       }
       if (!isCount(entry.sourceMissedBefore) || !isCount(entry.recorderSkippedBefore)) fail(`${at} missed/skipped counts must be non-negative integers.`);
       const recording = entry.recording;
-      if (recording !== undefined && (!isObj(recording) || TIMING_FIELDS.some((field) => !isDuration(recording[field])))) {
-        fail(`${at}.recording must hold non-negative durations: ${TIMING_FIELDS.join(", ")}.`);
+      if (recording !== undefined && (!isObj(recording) || TIMING_FIELDS.some((field) => !isDuration(recording[field])) ||
+          (recording.commitWaitMs !== undefined && !isDuration(recording.commitWaitMs)))) {
+        fail(`${at}.recording must hold non-negative durations: ${TIMING_FIELDS.join(", ")}, and commitWaitMs when present.`);
       }
     });
   }

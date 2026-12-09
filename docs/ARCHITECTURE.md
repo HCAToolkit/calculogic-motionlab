@@ -190,6 +190,7 @@ Stateful runtime components (`PerceptionApp`, `ClipRecorder`, frame sources, the
 - **Frame sources** own their whole lifecycle: startup, consumer errors, stop at any point, and release of the camera. A consumer error rejects the run.
 - **Commands** in `PerceptionApp` enforce their own preconditions, use transitional states (`selecting`, `starting`, `stopping`, `preparing`, `finishing`), and re-check after every await using session counters. Stopping a source stops frames before finishing a recording.
 - **Time:** frames carry a session timestamp (fed to perception) plus its basis, and keep the original measurements separately: camera capture time, video media time (when reported) and arrival time. The timeline's clock is fixed by the first frame; a frame missing capture time continues the timeline by its arrival interval rather than switching clocks.
+- **Recording frames** are accepted in capture order, persist concurrently and commit in capture order; finishing or aborting settles every outstanding write first (see *Recorder: ownership of a recording*).
 - **Recording start** is an explicit pending operation. Only the operation that is still pending may change recording state, and it records why it was cancelled (user, or source stopped).
 - **Replay start** owns the source state until the source reaches the pipeline, including settling a stop that arrives while the clip opens.
 
@@ -296,7 +297,7 @@ Derived statistics only; the clip stays on the owner's machine. One 34.5 s clip,
 
 - The recorder's write queue is one serialized worker: 87.5 ms of work per frame gives a capacity of 11.4 frames per second. The measured throughput agrees: 414 frames over the 34.5 s span plus the 1.7 s spent draining the queue after stopping is 11.4 per second. The queue filled at frame 83 (5.6 s), then each frame waited about 1.6 s (median). A deeper queue would delay skipping, not prevent it.
 - Closing an image file takes about 60 ms from the first frame, with an empty queue, and stays flat over the clip (third-by-third medians 59, 61 and 58 ms). It doesn't correlate with queue backlog (r = 0.04). Under the conditions measured it is an approximately constant cost per file; that doesn't rule out other forms of contention.
-- Writing the bytes takes under a millisecond. The cost is in committing each file, not in the amount of data.
+- Writing the bytes takes under a millisecond; the time goes into committing each file. Whether the close cost depends on file size wasn't measured: these frames were all JPEGs of similar size.
 
 **Cause: not yet isolated.** The File System Access API writes to a temporary file and commits it on `close()`. Whatever runs at that point (the browser's checks on the committed file, antivirus scanning, a synced folder) is the leading hypothesis. In a smoke test against the browser's private file system on Linux, the same close took about 0.5 ms. That changes both the operating system and the storage backend, so it doesn't isolate the folder, Windows or the browser as the cause.
 
@@ -305,12 +306,58 @@ Derived statistics only; the clip stays on the owner's machine. One 34.5 s clip,
 Reading the results:
 - Random bytes named `.jpg` are not necessarily handled like valid JPEG content by the browser or antivirus. If the extension matters, a follow-up with valid synthetic JPEGs isolates that.
 - The strategies run in a fixed order, so caching or background scanning can favor later ones. Repeating a run shows how stable the numbers are.
-- The benchmark measures storage alone: encoding, observation writes and live perception are excluded, so its capacity is an upper bound for recording.
+- The benchmark measures storage alone: encoding, observation writes and live perception are excluded, so its capacity is an optimistic estimate for recording, not a guaranteed bound.
 
 What each outcome points to:
 - **The local folder is enough faster:** guidance on where to record, no code change.
 - **Concurrency is enough:** clip v2 stays. Image files are persisted concurrently, while frames are still committed in order, so frame order, observation association, bounded memory and failure accounting keep their current guarantees. The recorder's whole write process does not become concurrent.
 - **Only chunking is enough:** a new storage representation, designed together with its recovery guarantees. A chunk is not committed until it is closed, as `raw-observations.jsonl` already is today, since it stays open for the whole recording.
+
+**Benchmark results (Windows, Edge).** Four runs, 150 frames of 59 KiB synthetic random bytes each. Every run used that one payload size. Run 3 was in a OneDrive-synced folder. Run 4 is taken to be a local application-data folder outside any synced folder: its report's note is blank, so the folder is assumed. The folders of runs 1 and 2 weren't recorded. Throughput is storage alone, in frames per second:
+
+| Strategy | Run 1 | Run 2 | Run 3 (synced folder) | Run 4 (local folder, assumed) |
+|---|---|---|---|---|
+| One file per frame, `.jpg` | 16.9 | 14.9 | 16.4 | 17.3 |
+| One file per frame, `.bin` | 17.4 | 16.9 | 17.4 | 17.8 |
+| Four files in flight | 52.2 | 55.3 | 53.3 | 54.6 |
+| Chunks of 30 frames | 340 | 346 | 339 | 349 |
+| Chunks of 150 frames | 732 | 690 | 692 | 647 |
+
+Observations under these conditions (one machine, one browser, one payload size); environmental contributions such as antivirus or the browser's own checks are not isolated:
+- **The synced folder doesn't appear to explain it.** In run 4, whose folder is assumed to be local, the median close still took 54 ms per file, and throughput barely changed from run 3. Recording somewhere else is not expected to be a fix.
+- **The extension made little difference.** `.jpg` and `.bin` files cost about the same.
+- **The close cost overlaps.** Four files in flight gave about 3.3x the throughput of one. Each close took longer (about 67–70 ms), but the closes ran at the same time. That is enough headroom for the roughly 15 frames per second the source delivers, so concurrency is the chosen change (see below).
+- **Chunking is far faster** (21–44x), and it stays an evidence-supported alternative. It would need a new storage representation and its own recovery guarantees, so it waits until concurrency proves not to be enough.
+- These are storage-only, optimistic estimates. Encoding, observation writes and live inference are excluded, so they are not recording throughput and don't guarantee it. The measurement that decides is a real recording with the concurrent recorder, compared with the instrumented clip above.
+
+## Recorder: ownership of a recording
+
+`ClipRecorder` (`recording/clipRecorder.ts`) persists up to `PERSISTENCE_SLOTS` (4) image files at once and keeps clip format v2. It has four responsibilities, each owned by one part of the class:
+
+- **Frame acceptance** (`capture`). Copies the pixels during delivery and assigns the capture-order index. When `MAX_PENDING_FRAMES` (20) frames are outstanding, the frame is skipped and counted. A frame stays outstanding from acceptance until it is committed or dropped, so the bound counts queued frames, images being persisted, and images persisted but waiting for an earlier frame to commit. Waiting images hold no pixel copy: the encoder closure is released when persistence starts.
+- **Concurrent image persistence** (`pump`, `persist`). Encodes the image and opens, writes and closes its file, in at most four slots. Frames start in capture order and can finish in any order.
+- **Ordered frame commitment** (`commitReady`). One serialized chain writes the observation lines in capture order, starting each only once that frame's image file is closed. The observation travels in the frame's own record, so it can only be written beside its own image. A frame is committed when its image is closed and its observation line is written. Committed frames are always a prefix of the accepted frames, as before. A frame whose observation line is being written is `committing`: it belongs to that write, and nothing else can drop it.
+- **Lifecycle and failure** (`fail`, `drain`, `finish`, `abort`).
+  - The failure at the lowest frame index stops the recording, because that is where the committed prefix ends.
+  - New frames are refused after a failure. Frames at or past the failure never start persisting, and frames below it still persist and commit.
+  - If a lower-index frame fails after a higher-index one (completion order is not capture order), the lower-index failure replaces it. Clip v2 records one failure, so failures of frames past the stop are not listed; those frames are counted in `framesAbandoned`.
+  - Each accepted frame reaches exactly one terminal state, committed or dropped, and leaves the outstanding count once. A frame persisting or committing is settled by its own operation: a stop that arrives meanwhile is checked when that operation finishes, and a commit already under way completes.
+  - `finish()` and `abort()` settle every image still being persisted and every commit before closing the observations file, writing the manifest or removing the folder.
+  - At finish, image files of uncommitted frames are removed (best effort). Those are partial files from a failed write, or complete files persisted past the failure.
+
+Payload lifetimes are explicit, so memory held by the recorder stays bounded by the outstanding frames rather than growing with the recording:
+
+| Data | Held until |
+|---|---|
+| Pixel copy (the encoder's closure) | Persistence of the frame's image starts, or the frame is dropped |
+| Raw observation (the provider's original output) | The frame is committed or dropped |
+| Manifest entry and recording timings | `finish()` writes the manifest |
+
+Manifest entries still grow with the length of the recording, as they did before.
+
+Additive, optional v2 diagnostics: `capture.persistenceSlots`, and per frame `recording.commitWaitMs`, the time from the image file closing to the start of the frame's commit. `queueWaitMs` now means the wait for a persistence slot. Clips recorded before this change have neither field and still validate. Stage timings under concurrency are elapsed times that overlap between frames, so they no longer add up to recording capacity. Throughput comes from frame timestamps against wall time, and the slot wait and commit wait show which side is the limit.
+
+**Not yet established:** end-to-end recording throughput with concurrency on the measured Windows setup. Four slots is the initial configuration, not a tuned value.
 
 ## Deferred on purpose
 
