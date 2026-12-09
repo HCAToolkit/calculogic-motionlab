@@ -21,6 +21,8 @@ export interface BenchmarkFile {
 export interface BenchmarkWritable {
   write(data: Blob | string): Promise<void>;
   close(): Promise<void>;
+  /** Discards a stream after a failed write or close, so no partial file is committed. */
+  abort?(): Promise<void>;
 }
 
 /**
@@ -36,8 +38,6 @@ export type StorageStrategy =
 export interface BenchmarkOptions {
   readonly frames: number;
   readonly payloadBytes: number;
-  /** Deletes the strategy's files after measuring. */
-  readonly removeAfter: boolean;
 }
 
 /** Elapsed time of each operation, in milliseconds. */
@@ -85,6 +85,11 @@ export function strategyFolderName(strategy: StorageStrategy): string {
 export const frameFileName = (index: number, extension: string) => `${String(index).padStart(6, "0")}.${extension}`;
 export const chunkFileName = (chunk: number) => `chunk-${String(chunk).padStart(4, "0")}.bin`;
 
+/**
+ * Measures one strategy in a new folder inside `root`. It never removes
+ * anything: a folder that already exists is refused, not replaced, because
+ * this run does not own it. Cleanup belongs to `runStorageBenchmark`.
+ */
 export async function runStorageStrategy(
   root: BenchmarkDirectory,
   strategy: StorageStrategy,
@@ -94,8 +99,7 @@ export async function runStorageStrategy(
 ): Promise<StrategyRun> {
   validate(strategy, options);
   const folder = strategyFolderName(strategy);
-  // A leftover folder from an interrupted run would change what is measured.
-  await root.removeEntry(folder, { recursive: true }).catch(() => {});
+  if (await exists(root, folder)) throw new Error(`${folder} already exists; the benchmark only writes into folders it creates.`);
   const dir = await root.getDirectoryHandle(folder, { create: true });
 
   const started = clock();
@@ -104,9 +108,84 @@ export async function runStorageStrategy(
       ? { files: await writePerFile(dir, strategy, options.frames, payload, clock), appendMs: [], index: null }
       : await writeChunked(dir, strategy, options.frames, payload, clock);
   const elapsedMs = clock() - started;
-
-  if (options.removeAfter) await root.removeEntry(folder, { recursive: true });
   return { strategy, label: strategyLabel(strategy), frames: options.frames, payloadBytes: options.payloadBytes, elapsedMs, ...result };
+}
+
+async function exists(dir: BenchmarkDirectory, name: string): Promise<boolean> {
+  try {
+    await dir.getDirectoryHandle(name);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export interface BenchmarkRunOptions extends BenchmarkOptions {
+  /** Removes this run's folder when the run settles, whether it completed or failed. */
+  readonly removeAfter: boolean;
+}
+
+export interface BenchmarkRunHooks {
+  readonly clock?: () => number;
+  /** Unique part of the run folder's name; a name that already exists is never reused. */
+  readonly runId?: () => string;
+  /** Called before each strategy starts. */
+  readonly onStrategyStart?: (strategy: StorageStrategy, position: number) => void;
+  /** Called after each strategy completes. */
+  readonly onStrategyDone?: (run: StrategyRun) => void;
+}
+
+export interface BenchmarkRun {
+  /** The folder this run created inside the benchmark root. */
+  readonly runFolder: string;
+  readonly runs: readonly StrategyRun[];
+  readonly removed: boolean;
+}
+
+export const BENCHMARK_ROOT_FOLDER = "motionlab-storage-benchmark";
+
+const defaultRunId = () => `${new Date().toISOString().replace(/[:.]/g, "-")}-${Math.random().toString(36).slice(2, 8)}`;
+
+/**
+ * Runs the strategies one after another in a run folder of its own,
+ * `motionlab-storage-benchmark/run-<id>/`, inside `parent`. Earlier runs and
+ * anything else in the benchmark root are left alone; with `removeAfter`
+ * only this run's folder is removed, once every write has settled.
+ */
+export async function runStorageBenchmark(
+  parent: BenchmarkDirectory,
+  strategies: readonly StorageStrategy[],
+  options: BenchmarkRunOptions,
+  payload: (frameIndex: number) => Blob,
+  hooks: BenchmarkRunHooks = {},
+): Promise<BenchmarkRun> {
+  for (const strategy of strategies) validate(strategy, options);
+  const root = await parent.getDirectoryHandle(BENCHMARK_ROOT_FOLDER, { create: true });
+  const runFolder = await claimRunFolder(root, hooks.runId ?? defaultRunId);
+  const dir = await root.getDirectoryHandle(runFolder, { create: true });
+
+  const runs: StrategyRun[] = [];
+  try {
+    for (const [position, strategy] of strategies.entries()) {
+      hooks.onStrategyStart?.(strategy, position);
+      const run = await runStorageStrategy(dir, strategy, options, payload, hooks.clock);
+      runs.push(run);
+      hooks.onStrategyDone?.(run);
+    }
+  } catch (error) {
+    if (options.removeAfter) await root.removeEntry(runFolder, { recursive: true }).catch(() => {});
+    throw error;
+  }
+  if (options.removeAfter) await root.removeEntry(runFolder, { recursive: true });
+  return { runFolder, runs, removed: options.removeAfter };
+}
+
+async function claimRunFolder(root: BenchmarkDirectory, runId: () => string): Promise<string> {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const name = `run-${runId()}`;
+    if (!(await exists(root, name))) return name;
+  }
+  throw new Error("Could not find an unused run folder name.");
 }
 
 function validate(strategy: StorageStrategy, options: BenchmarkOptions): void {
@@ -132,10 +211,24 @@ async function timedFile(
   };
   const writable = await (await dir.getFileHandle(name, { create: true })).createWritable();
   const openMs = since();
-  await writable.write(data);
+  try {
+    await writable.write(data);
+  } catch (error) {
+    await abortQuietly(writable);
+    throw error;
+  }
   const writeMs = since();
-  await writable.close();
+  try {
+    await writable.close();
+  } catch (error) {
+    await abortQuietly(writable);
+    throw error;
+  }
   return { openMs, writeMs, closeMs: since() };
+}
+
+async function abortQuietly(writable: BenchmarkWritable): Promise<void> {
+  await writable.abort?.().catch(() => {});
 }
 
 async function writePerFile(
@@ -147,14 +240,21 @@ async function writePerFile(
 ): Promise<OperationTiming[]> {
   const timings: OperationTiming[] = new Array(frames);
   let next = 0;
+  let failure: { error: unknown } | null = null;
   // Each worker takes the next frame until none is left, so at most `concurrency` files are open at once.
+  // After the first failure no worker starts another frame; frames already started are left to settle.
   const worker = async () => {
-    while (next < frames) {
+    while (next < frames && !failure) {
       const index = next++;
-      timings[index] = await timedFile(dir, frameFileName(index, strategy.extension), payload(index), clock);
+      try {
+        timings[index] = await timedFile(dir, frameFileName(index, strategy.extension), payload(index), clock);
+      } catch (error) {
+        failure ??= { error };
+      }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(strategy.concurrency, frames) }, worker));
+  await Promise.allSettled(Array.from({ length: Math.min(strategy.concurrency, frames) }, worker));
+  if (failure) throw (failure as { error: unknown }).error;
   return timings;
 }
 
@@ -176,19 +276,26 @@ async function writeChunked(
     const openMs = clock() - openStart;
     let offset = 0;
     let writeMs = 0;
-    for (let index = first; index < Math.min(first + strategy.framesPerChunk, frames); index++) {
-      const data = payload(index);
-      const start = clock();
-      await writable.write(data);
-      const elapsed = clock() - start;
-      appendMs.push(elapsed);
-      writeMs += elapsed;
-      entries.push({ frameIndex: index, chunk: name, offset, length: data.size });
-      offset += data.size;
+    let closeMs: number;
+    try {
+      for (let index = first; index < Math.min(first + strategy.framesPerChunk, frames); index++) {
+        const data = payload(index);
+        const start = clock();
+        await writable.write(data);
+        const elapsed = clock() - start;
+        appendMs.push(elapsed);
+        writeMs += elapsed;
+        entries.push({ frameIndex: index, chunk: name, offset, length: data.size });
+        offset += data.size;
+      }
+      const closeStart = clock();
+      await writable.close();
+      closeMs = clock() - closeStart;
+    } catch (error) {
+      await abortQuietly(writable);
+      throw error;
     }
-    const closeStart = clock();
-    await writable.close();
-    files.push({ openMs, writeMs, closeMs: clock() - closeStart });
+    files.push({ openMs, writeMs, closeMs });
   }
 
   const index = await timedFile(dir, "index.json", JSON.stringify(entries), clock);

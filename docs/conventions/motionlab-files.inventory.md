@@ -203,9 +203,9 @@ All 20 tests are `allowed-special-case` today and follow their subject. If the s
 
 | Path | Primary responsibility | Role | Note |
 |---|---|---|---|
-| `src/recording/storage-benchmark.logic.ts` | Writes synthetic payloads with one storage strategy and times each file operation | `logic` | Development tool; not used by the recorder |
+| `src/recording/storage-benchmark.logic.ts` | Writes synthetic payloads with each storage strategy in a run folder it owns, times each file operation, and cleans up only that folder | `logic` | Development tool; not used by the recorder |
 | `src/recording/storage-benchmark.results.ts` | Benchmark runs → summaries and a shareable report | `results` | |
-| `src/ui/storage-benchmark-panel.build.tsx` | Benchmark page controls and run sequence | `build` | Holds the run sequence inline; small enough not to split |
+| `src/ui/storage-benchmark-panel.build.tsx` | Benchmark page controls; starts a run and shows its progress | `build` | The run sequence and cleanup belong to `storage-benchmark.logic.ts` |
 | `src/ui/storage-benchmark-table.results.tsx` | Benchmark summary table | `results` | |
 | `src/storage-benchmark.host.tsx` | Mounts the development-only benchmark page | `host` | Entry of `storage-benchmark.html`, which `npm run dev` serves; not in the production build |
 

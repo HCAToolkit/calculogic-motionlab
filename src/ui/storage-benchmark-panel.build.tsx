@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { pickDirectory } from "../recording/clipStorage";
 import {
+  BENCHMARK_ROOT_FOLDER,
   DEFAULT_STRATEGIES,
   randomPayload,
-  runStorageStrategy,
+  runStorageBenchmark,
   strategyLabel,
   type BenchmarkDirectory,
   type StrategyRun,
@@ -11,11 +12,10 @@ import {
 import { storageBenchmarkReport, summarizeRun } from "../recording/storage-benchmark.results";
 import { StorageBenchmarkTable } from "./storage-benchmark-table.results";
 
-const BENCHMARK_FOLDER = "motionlab-storage-benchmark";
-
 /**
- * Runs the storage strategies one after another in a folder the user picks,
- * writing synthetic payloads only, and shows a shareable report.
+ * Runs the storage benchmark in a folder the user picks, writing synthetic
+ * payloads only, and shows a shareable report. Another run can start only
+ * once the previous one has settled, including any writes still in flight.
  */
 export function StorageBenchmarkPanel() {
   const [frames, setFrames] = useState(150);
@@ -31,16 +31,21 @@ export function StorageBenchmarkPanel() {
     setRuns([]);
     try {
       const parent = (await pickDirectory("readwrite")) as unknown as BenchmarkDirectory;
-      const root = await parent.getDirectoryHandle(BENCHMARK_FOLDER, { create: true });
-      const payload = randomPayload(Math.round(payloadKiB * 1024));
+      const payloadBytes = Math.round(payloadKiB * 1024);
       const done: StrategyRun[] = [];
-      for (const [i, strategy] of DEFAULT_STRATEGIES.entries()) {
-        setStatus(`Running ${i + 1} of ${DEFAULT_STRATEGIES.length}: ${strategyLabel(strategy)}…`);
-        done.push(await runStorageStrategy(root, strategy, { frames, payloadBytes: Math.round(payloadKiB * 1024), removeAfter }, payload));
-        setRuns([...done]);
-      }
-      if (removeAfter) await parent.removeEntry(BENCHMARK_FOLDER, { recursive: true });
-      setStatus("Done.");
+      const result = await runStorageBenchmark(parent, DEFAULT_STRATEGIES, { frames, payloadBytes, removeAfter }, randomPayload(payloadBytes), {
+        onStrategyStart: (strategy, position) =>
+          setStatus(`Running ${position + 1} of ${DEFAULT_STRATEGIES.length}: ${strategyLabel(strategy)}…`),
+        onStrategyDone: (strategyRun) => {
+          done.push(strategyRun);
+          setRuns([...done]);
+        },
+      });
+      setStatus(
+        result.removed
+          ? `Done. The run's files were deleted.`
+          : `Done. Files kept in ${BENCHMARK_ROOT_FOLDER}/${result.runFolder}.`,
+      );
     } catch (error) {
       setStatus(`Stopped: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
@@ -55,8 +60,8 @@ export function StorageBenchmarkPanel() {
     <div style={{ padding: 16, maxWidth: 1100 }}>
       <h2>Recording storage benchmark</h2>
       <p className="note">
-        Writes synthetic random bytes, never camera frames, into a <code>{BENCHMARK_FOLDER}</code> folder inside the folder you
-        choose. Pick the folder you record into, then an ordinary local folder, and compare.
+        Writes synthetic random bytes, never camera frames, into a new run folder under <code>{BENCHMARK_ROOT_FOLDER}</code>{" "}
+        inside the folder you choose. Only that run folder is ever deleted. Pick the folder you record into, then an ordinary local folder, and compare.
       </p>
       <div className="control-bar">
         <label>
@@ -66,7 +71,7 @@ export function StorageBenchmarkPanel() {
           Payload KiB <input type="number" min={1} value={payloadKiB} disabled={running} onChange={(e) => setPayloadKiB(Number(e.target.value))} />
         </label>
         <label>
-          <input type="checkbox" checked={removeAfter} disabled={running} onChange={(e) => setRemoveAfter(e.target.checked)} /> Delete files afterwards
+          <input type="checkbox" checked={removeAfter} disabled={running} onChange={(e) => setRemoveAfter(e.target.checked)} /> Delete this run's files afterwards
         </label>
         <label>
           Note <input value={note} disabled={running} placeholder="e.g. local folder, antivirus on" onChange={(e) => setNote(e.target.value)} />
