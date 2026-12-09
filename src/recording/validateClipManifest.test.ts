@@ -94,6 +94,24 @@ describe("validateClipManifest", () => {
     expect(errorsOf({ ...manifest(), capture })[0]).toMatch(/peakPendingWrites/);
   });
 
+  it("accepts concurrent-persistence diagnostics as optional v2 fields, and checks them when present", () => {
+    const timing = { copyMs: 1, queueWaitMs: 2, encodeMs: 3, imageOpenMs: 4, imageWriteMs: 5, imageCloseMs: 60, observationWriteMs: 1 };
+    const timed = manifest(1);
+    const frame = (timed.frames as Record<string, unknown>[])[0]!;
+    const capture = { framesSkipped: 0, sourceFramesMissed: 0, maxPendingFrames: 20 };
+
+    frame.recording = timing; // recorded with one serialized writer: no commitWaitMs or persistenceSlots
+    expect(validateClipManifest(timed).ok).toBe(true);
+    frame.recording = { ...timing, commitWaitMs: 12 };
+    expect(validateClipManifest({ ...timed, capture: { ...capture, persistenceSlots: 4 } }).ok).toBe(true);
+
+    frame.recording = { ...timing, commitWaitMs: -1 };
+    expect(errorsOf(timed)[0]).toMatch(/commitWaitMs/);
+    frame.recording = timing;
+    expect(errorsOf({ ...timed, capture: { ...capture, persistenceSlots: 0 } })[0]).toMatch(/persistenceSlots/);
+    expect(errorsOf({ ...timed, capture: { ...capture, persistenceSlots: 2.5 } })[0]).toMatch(/persistenceSlots/);
+  });
+
   it("checks that per-frame and trailing counts add up to the totals when trailing counts are present", () => {
     const counted = manifest(2);
     (counted.frames as Record<string, unknown>[]).forEach((frame) => {

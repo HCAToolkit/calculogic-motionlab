@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { PerceptionFrame } from "../perception/observations/landmarkObservations";
 import { FakeDirectoryHandle, type FakeFileHandle } from "../testSupport/fakeFileSystem";
 import { deferred, flush, makeFrame } from "../testSupport/fakes";
-import { ClipRecorder, MAX_PENDING_FRAMES, RecordingWriteError } from "./clipRecorder";
+import { ClipRecorder, MAX_PENDING_FRAMES, PERSISTENCE_SLOTS, RecordingWriteError } from "./clipRecorder";
 import type { FrameEncoder } from "./frameEncoder";
 import { validateClipManifest } from "./validateClipManifest";
 
@@ -23,6 +23,36 @@ function gatedEncoder() {
     return new Blob(["jpeg"]);
   };
   return { encoder, release: gate.resolve };
+}
+
+/**
+ * Encoder controlled per source frame: each frame's encoding waits until the
+ * test releases or fails it, so images can finish in any order. Records the
+ * order encodings started and the most running at once.
+ */
+function perFrameEncoder(autoRelease: (sourceIndex: number) => boolean = () => false) {
+  const gates = new Map<number, ReturnType<typeof deferred<void>>>();
+  const gate = (i: number) => gates.get(i) ?? (gates.set(i, deferred<void>()), gates.get(i)!);
+  const started: number[] = [];
+  let running = 0;
+  let peakRunning = 0;
+  const encoder: FrameEncoder = (frame) => async () => {
+    started.push(frame.index);
+    peakRunning = Math.max(peakRunning, ++running);
+    try {
+      if (!autoRelease(frame.index)) await gate(frame.index).promise;
+      return new Blob([`jpeg ${frame.index}`]);
+    } finally {
+      running--;
+    }
+  };
+  return {
+    encoder,
+    started,
+    peakRunning: () => peakRunning,
+    release: (...indices: number[]) => indices.forEach((i) => gate(i).resolve()),
+    reject: (i: number, error: Error = new Error(`encoder lost frame ${i}`)) => gate(i).reject(error),
+  };
 }
 
 const instantEncoder: FrameEncoder = () => async () => new Blob(["jpeg"]);
@@ -207,8 +237,232 @@ describe("ClipRecorder", () => {
         expect(frame.recording[field]).toBeGreaterThan(0);
       }
     }
-    // The second frame waited behind the first.
-    expect(manifest.frames[1].recording.queueWaitMs).toBeGreaterThan(manifest.frames[0].recording.queueWaitMs);
+    expect(manifest.capture.persistenceSlots).toBe(PERSISTENCE_SLOTS);
+    for (const frame of manifest.frames) expect(frame.recording.commitWaitMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("measures a frame's wait for a persistence slot, and its wait to commit behind earlier frames", async () => {
+    const root = new FakeDirectoryHandle("root");
+    let t = 0;
+    const clock = () => (t += 1);
+    const gated = perFrameEncoder();
+    const recorder = await ClipRecorder.create(root.asHandle(), { encoder: gated.encoder, now: fixedNow, clock });
+    for (let i = 0; i <= PERSISTENCE_SLOTS; i++) recorder.capture(makeFrame(i), perception(i));
+    gated.release(...Array.from({ length: PERSISTENCE_SLOTS }, (_, i) => i + 1)); // frame 0 holds; frames 1-3 persist, frame 4 gets a slot
+    await flush();
+    gated.release(0);
+    await recorder.finish();
+
+    const { frames } = JSON.parse(await root.readText(`${recorder.clipName}/manifest.json`));
+    const slotWait = frames.map((f: { recording: { queueWaitMs: number } }) => f.recording.queueWaitMs);
+    // The frame past the slots waited for one; the first frames started at once.
+    expect(slotWait[PERSISTENCE_SLOTS]).toBeGreaterThan(Math.max(...slotWait.slice(0, PERSISTENCE_SLOTS)));
+    // Frame 1 finished long before frame 0, and waited to commit after it.
+    expect(frames[1].recording.commitWaitMs).toBeGreaterThan(frames[0].recording.commitWaitMs);
+  });
+
+  describe("concurrent persistence", () => {
+    const observationLines = async (root: FakeDirectoryHandle, clipName: string) =>
+      (await root.readText(`${clipName}/raw-observations.jsonl`)).trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+    const imageFiles = (root: FakeDirectoryHandle, clipName: string) => {
+      const frames = (root.entries.get(clipName) as FakeDirectoryHandle).entries.get("frames") as FakeDirectoryHandle | undefined;
+      return frames ? [...frames.entries.keys()].sort() : [];
+    };
+
+    it("persists at most PERSISTENCE_SLOTS images at once, started in capture order", async () => {
+      const root = new FakeDirectoryHandle("root");
+      const gated = perFrameEncoder();
+      const recorder = await ClipRecorder.create(root.asHandle(), { encoder: gated.encoder, now: fixedNow });
+      for (let i = 0; i < 10; i++) recorder.capture(makeFrame(i), perception(i));
+      await flush();
+      expect(gated.started).toEqual([0, 1, 2, 3]);
+
+      gated.release(2); // a slot frees up: the next frame in capture order starts
+      await flush();
+      expect(gated.started).toEqual([0, 1, 2, 3, 4]);
+
+      gated.release(...Array.from({ length: 10 }, (_, i) => i));
+      await recorder.finish();
+      expect(gated.started).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      expect(gated.peakRunning()).toBe(PERSISTENCE_SLOTS);
+    });
+
+    it("commits frames in capture order when their images finish out of order", async () => {
+      const root = new FakeDirectoryHandle("root");
+      const gated = perFrameEncoder();
+      const recorder = await ClipRecorder.create(root.asHandle(), { encoder: gated.encoder, now: fixedNow });
+      for (let i = 0; i < 4; i++) recorder.capture(makeFrame(i), perception(i));
+      gated.release(3, 1, 2);
+      await flush();
+      // Three images are on disk, but nothing commits before frame 0.
+      expect(imageFiles(root, recorder.clipName)).toEqual(["000001.jpg", "000002.jpg", "000003.jpg"]);
+      expect(await observationLines(root, recorder.clipName)).toEqual([]); // not closed yet: nothing written reaches the file
+      expect(recorder.progress.pendingWrites).toBe(4);
+
+      gated.release(0);
+      const result = await recorder.finish();
+      expect(result).toMatchObject({ status: "complete", framesCaptured: 4 });
+      expect((await observationLines(root, recorder.clipName)).map((line) => line.frameIndex)).toEqual([0, 1, 2, 3]);
+    });
+
+    it("keeps each observation with its own frame, whatever order the images finish in", async () => {
+      const root = new FakeDirectoryHandle("root");
+      const gated = perFrameEncoder();
+      const recorder = await ClipRecorder.create(root.asHandle(), { encoder: gated.encoder, now: fixedNow });
+      const source = [40, 41, 42, 43, 44, 45];
+      for (const i of source) recorder.capture(makeFrame(i), perception(i));
+      gated.release(45, 43, 44);
+      await flush();
+      gated.release(42, 41, 40);
+      await recorder.finish();
+
+      const manifest = JSON.parse(await root.readText(`${recorder.clipName}/manifest.json`));
+      const lines = await observationLines(root, recorder.clipName);
+      expect(lines).toHaveLength(source.length);
+      manifest.frames.forEach((frame: { index: number; timestampMs: number; file: string }, n: number) => {
+        expect(frame.index).toBe(n);
+        expect(lines[n]).toMatchObject({ frameIndex: n, timestampMs: frame.timestampMs, output: { index: source[n] } });
+      });
+      // Each image holds the pixels of the frame its manifest entry names.
+      for (const [n, frame] of manifest.frames.entries()) {
+        expect(await root.readText(`${recorder.clipName}/${frame.file}`)).toBe(`jpeg ${source[n]}`);
+      }
+    });
+
+    it("counts frames persisted but not yet committed against the backlog bound", async () => {
+      const root = new FakeDirectoryHandle("root");
+      const gated = perFrameEncoder((i) => i !== 0); // frame 0 holds; every later frame persists at once
+      const recorder = await ClipRecorder.create(root.asHandle(), { encoder: gated.encoder, now: fixedNow });
+      for (let i = 0; i < MAX_PENDING_FRAMES; i++) {
+        recorder.capture(makeFrame(i), perception(i));
+        await flush();
+      }
+      // Frames 1.. are on disk, but none can commit before frame 0, so the backlog is full.
+      expect(imageFiles(root, recorder.clipName)).toHaveLength(MAX_PENDING_FRAMES - 1);
+      expect(recorder.progress.pendingWrites).toBe(MAX_PENDING_FRAMES);
+      recorder.capture(makeFrame(100), perception(100));
+      recorder.capture(makeFrame(101), perception(101));
+      expect(recorder.progress).toMatchObject({ framesCaptured: MAX_PENDING_FRAMES, framesSkipped: 2 });
+
+      gated.release(0);
+      await flush();
+      expect(recorder.progress.pendingWrites).toBe(0);
+      recorder.capture(makeFrame(102), perception(102)); // room again
+      const result = await recorder.finish();
+      expect(result.framesCaptured).toBe(MAX_PENDING_FRAMES + 1);
+      const manifest = JSON.parse(await root.readText(`${recorder.clipName}/manifest.json`));
+      expect(manifest.capture).toMatchObject({ peakPendingWrites: MAX_PENDING_FRAMES, framesSkipped: 2, framesAbandoned: 0 });
+      expect(manifest.frames.at(-1).recorderSkippedBefore).toBe(2);
+    });
+
+    it("stops at the lowest failing frame, whichever failure completes first", async () => {
+      const root = new FakeDirectoryHandle("root");
+      const gated = perFrameEncoder();
+      const recorder = await ClipRecorder.create(root.asHandle(), { encoder: gated.encoder, now: fixedNow });
+      for (let i = 0; i < 4; i++) recorder.capture(makeFrame(i), perception(i));
+      gated.reject(2);
+      await flush();
+      expect(() => recorder.capture(makeFrame(4), perception(4))).toThrow(/encode-image \(frame 2\) failed/);
+      gated.reject(1); // an earlier frame fails later: the committed frames now end at 1
+      gated.release(0, 3);
+      const result = await recorder.finish();
+
+      expect(result).toMatchObject({ status: "partial", framesCaptured: 1, failure: { operation: "encode-image", frameIndex: 1 } });
+      const manifest = JSON.parse(await root.readText(`${recorder.clipName}/manifest.json`));
+      expect(validateClipManifest(manifest).ok).toBe(true);
+      expect(manifest.failure).toMatchObject({ operation: "encode-image", frameIndex: 1 });
+      expect(manifest.capture.framesAbandoned).toBe(3);
+      expect(manifest.frames.map((f: { file: string }) => f.file)).toEqual(["frames/000000.jpg"]);
+      // Frame 3 was persisted completely, past the failure: removed, since the clip doesn't include it.
+      expect(imageFiles(root, recorder.clipName)).toEqual(["000000.jpg"]);
+      expect((await observationLines(root, recorder.clipName)).map((line) => line.frameIndex)).toEqual([0]);
+    });
+
+    it("after a failure starts no more frames, and still commits the earlier frames in flight", async () => {
+      const root = new FakeDirectoryHandle("root");
+      const gated = perFrameEncoder();
+      const recorder = await ClipRecorder.create(root.asHandle(), { encoder: gated.encoder, now: fixedNow });
+      root.injectFault("000003.jpg", "close");
+      for (let i = 0; i < 8; i++) recorder.capture(makeFrame(i), perception(i));
+      gated.release(3);
+      await flush();
+      // Frame 3's close failed while 0-2 were still encoding, and 4-7 were queued.
+      expect(() => recorder.capture(makeFrame(8), perception(8))).toThrow(/close-image \(frame 3\) failed/);
+      gated.release(0, 1, 2, 4, 5, 6, 7);
+      const result = await recorder.finish();
+
+      expect(gated.started).toEqual([0, 1, 2, 3]);
+      expect(result).toMatchObject({ status: "partial", framesCaptured: 3, failure: { operation: "close-image", frameIndex: 3 } });
+      const manifest = JSON.parse(await root.readText(`${recorder.clipName}/manifest.json`));
+      expect(manifest.capture.framesAbandoned).toBe(5);
+      expect(imageFiles(root, recorder.clipName)).toEqual(["000000.jpg", "000001.jpg", "000002.jpg"]);
+      expect((await observationLines(root, recorder.clipName)).map((line) => line.frameIndex)).toEqual([0, 1, 2]);
+    });
+
+    it("finish() waits for images still persisting and commits them before writing the manifest", async () => {
+      const root = new FakeDirectoryHandle("root");
+      const gated = perFrameEncoder();
+      const recorder = await ClipRecorder.create(root.asHandle(), { encoder: gated.encoder, now: fixedNow });
+      for (let i = 0; i < 7; i++) recorder.capture(makeFrame(i), perception(i));
+      let finished = false;
+      const finishing = recorder.finish().then((result) => ((finished = true), result));
+      recorder.capture(makeFrame(7), perception(7)); // stopped: ignored
+      gated.release(6, 5, 4, 3, 2, 1);
+      await flush();
+      expect(finished).toBe(false);
+      expect(root.entries.get(recorder.clipName) instanceof FakeDirectoryHandle && (root.entries.get(recorder.clipName) as FakeDirectoryHandle).entries.has("manifest.json")).toBe(false);
+
+      gated.release(0);
+      const result = await finishing;
+      expect(result).toMatchObject({ status: "complete", framesCaptured: 7, pendingWrites: 0 });
+      expect((await observationLines(root, recorder.clipName)).map((line) => line.frameIndex)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    });
+
+    it("abort() starts no more frames, settles those in flight, then removes the folder", async () => {
+      const root = new FakeDirectoryHandle("root");
+      const gated = perFrameEncoder();
+      const recorder = await ClipRecorder.create(root.asHandle(), { encoder: gated.encoder, now: fixedNow });
+      for (let i = 0; i < 7; i++) recorder.capture(makeFrame(i), perception(i));
+      let aborted = false;
+      const aborting = recorder.abort().then(() => (aborted = true));
+      gated.release(1, 2);
+      await flush();
+      expect(aborted).toBe(false);
+      expect(root.entries.has(recorder.clipName)).toBe(true);
+
+      gated.release(0, 3, 4, 5, 6);
+      await aborting;
+      expect(gated.started).toEqual([0, 1, 2, 3]);
+      expect(root.entries.has(recorder.clipName)).toBe(false);
+      expect(recorder.progress.pendingWrites).toBe(0);
+    });
+
+    it("recovers a replayable partial clip after concurrent failures: every listed frame has its image and its observation", async () => {
+      const root = new FakeDirectoryHandle("root");
+      const gated = perFrameEncoder((i) => i < 6); // frames 0-5 persist at once; 6-9 are held
+      const recorder = await ClipRecorder.create(root.asHandle(), { encoder: gated.encoder, now: fixedNow });
+      root.injectFault("000007.jpg", "write");
+      for (let i = 0; i < 10; i++) {
+        recorder.capture(makeFrame(i, { missedSincePrevious: i % 2 }), perception(i));
+        await flush();
+      }
+      gated.release(7, 8, 9);
+      await flush();
+      gated.reject(6);
+      const result = await recorder.finish();
+
+      expect(result).toMatchObject({ status: "partial", framesCaptured: 6, failure: { operation: "encode-image", frameIndex: 6 } });
+      const manifest = JSON.parse(await root.readText(`${recorder.clipName}/manifest.json`));
+      expect(validateClipManifest(manifest)).toMatchObject({ ok: true });
+      const lines = await observationLines(root, recorder.clipName);
+      expect(lines.map((line) => line.frameIndex)).toEqual(manifest.frames.map((f: { index: number }) => f.index));
+      for (const frame of manifest.frames) expect(await root.readText(`${recorder.clipName}/${frame.file}`)).toBe(`jpeg ${frame.index}`);
+      expect(imageFiles(root, recorder.clipName)).toEqual(manifest.frames.map((f: { file: string }) => f.file.slice("frames/".length)));
+      expect(manifest.capture.framesAbandoned).toBe(4);
+      // Misses carried by abandoned frames move to the trailing count, so the totals still reconcile.
+      const sum = manifest.frames.reduce((total: number, f: { sourceMissedBefore: number }) => total + f.sourceMissedBefore, 0);
+      expect(sum + manifest.capture.trailingSourceFramesMissed).toBe(manifest.capture.sourceFramesMissed);
+    });
   });
 
   describe("review refinements", () => {

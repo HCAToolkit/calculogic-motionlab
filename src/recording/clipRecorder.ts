@@ -25,11 +25,19 @@ const JPEG_QUALITY = 0.92;
  */
 export const MAX_PENDING_FRAMES = 20;
 
+/**
+ * Image files persisted at the same time. Closing (committing) an image file
+ * costs about 60 ms on the measured Windows setup, independent of its size; four
+ * concurrent writes overlapped that cost for about 3.3x the storage throughput
+ * of one (docs/ARCHITECTURE.md). Frames still commit in capture order.
+ */
+export const PERSISTENCE_SLOTS = 4;
+
 export interface RecorderProgress {
   readonly clipName: string;
   /** Frames accepted into the clip so far (queued or written). */
   readonly framesCaptured: number;
-  /** Frames captured but not yet written to disk. */
+  /** Frames accepted but not yet committed: waiting, persisting, or persisted and waiting for earlier frames. */
   readonly pendingWrites: number;
   /** Frames left out of the clip because the write backlog was full. */
   readonly framesSkipped: number;
@@ -61,27 +69,60 @@ export class RecordingWriteError extends Error {
   }
 }
 
+/**
+ * Where one accepted frame is in its lifecycle. Outstanding frames (queued,
+ * persisting, persisted) count against MAX_PENDING_FRAMES; committed and
+ * dropped are final.
+ */
+type FrameState = "queued" | "persisting" | "persisted" | "committed" | "dropped";
+
+/** Stage durations measured while the image was persisted, before commit. */
+type PersistenceTiming = Omit<FrameRecordingTiming, "observationWriteMs" | "commitWaitMs">;
+
 interface FrameRecord {
   readonly entry: Omit<ClipFrameEntry, "recording">;
+  readonly observation: RawObservationRecord;
+  readonly copyMs: number;
+  readonly acceptedAt: number;
+  /** Encodes the pixel copy. Released once persistence starts, so the copy can be freed. */
+  encode: (() => Promise<Blob>) | null;
+  state: FrameState;
+  /** An image file may exist for this frame (opening it was attempted). */
+  imageTouched: boolean;
+  persistence: PersistenceTiming | null;
+  persistedAt: number;
   timing: FrameRecordingTiming | null;
 }
 
 /**
  * Records source frames and the provider's original output for one clip.
- * Pixels are copied during delivery; encoding and disk writes run on a serial
- * queue afterwards.
  *
- * A frame is committed once its image file and its observation line are both
- * written. The first write failure stops the recording: later frames are
- * refused, queued writes are skipped, and finish() saves the committed frames
- * as a partial clip.
+ * Four responsibilities, each owned by one part of this class:
+ * - Frame acceptance (`capture`): copies pixels during delivery, assigns the
+ *   capture-order index, and skips frames when MAX_PENDING_FRAMES are
+ *   outstanding.
+ * - Concurrent image persistence (`pump`, `persist`): encodes and writes image
+ *   files, at most PERSISTENCE_SLOTS at a time, started in capture order.
+ *   Completion order is not guaranteed.
+ * - Ordered frame commitment (`commitReady`): writes observation lines in
+ *   capture order. A frame is committed once its image file is closed and its
+ *   observation line is written, so committed frames are always a prefix.
+ * - Lifecycle and failure (`fail`, `drain`, `finish`, `abort`): the failure at
+ *   the lowest frame index stops the recording there. Later frames are refused
+ *   or never started; earlier frames still persist and commit. finish() and
+ *   abort() settle every outstanding operation before touching the clip.
  */
 export class ClipRecorder {
   private readonly records: FrameRecord[] = [];
   private rawMeta: ClipManifest["rawObservations"] = null;
   /** Timing and size of the first recorded frame. Never the frame itself: its image is borrowed. */
   private firstFrame: FrameInfo | null = null;
-  private writeQueue: Promise<void> = Promise.resolve();
+  /** Index of the next queued frame to start persisting. */
+  private nextToPersist = 0;
+  private readonly inFlight = new Set<Promise<void>>();
+  /** Serializes commits; never rejects. */
+  private commitChain: Promise<void> = Promise.resolve();
+  /** Accepted frames not yet committed or dropped. */
   private pendingWrites = 0;
   private peakPendingWrites = 0;
   private framesSkipped = 0;
@@ -92,7 +133,8 @@ export class ClipRecorder {
   private committed = 0;
   /** Frames whose pixel copy threw; they never entered `records`. */
   private copyFailures = 0;
-  private writeFailed = false;
+  /** No frame at or past this index starts persisting or commits. */
+  private stopIndex = Number.POSITIVE_INFINITY;
   private failure: RecordingWriteError | null = null;
   /** Failures while finishing, after the primary failure (kept separate so the primary stays first). */
   private readonly finalizationFailures: RecordingFailure[] = [];
@@ -127,7 +169,7 @@ export class ClipRecorder {
     };
   }
 
-  /** Throws the first write failure, so the caller stops recording. */
+  /** Accepts one frame. Throws the recording's failure, so the caller stops recording. */
   capture(frame: CapturedFrame, perception: PerceptionFrame): void {
     if (this.closed) return;
     if (this.failure) throw this.failure;
@@ -147,24 +189,25 @@ export class ClipRecorder {
       encode = this.encoder(frame);
     } catch (error) {
       this.copyFailures++;
-      this.failure = toWriteError("copy-image", index, error);
+      // Every frame already accepted has a lower index, so it still persists and commits.
+      this.fail(toWriteError("copy-image", index, error));
       throw this.failure;
     }
     const copyMs = this.clock() - copyStart;
 
     const first = (this.firstFrame ??= frameInfoOf(frame));
     const timestampMs = frame.timestampMs - first.timestampMs;
-    const file = frameFileName(index);
     const { timing } = frame;
     const offset = (value: number | undefined, origin: number | undefined) =>
       value !== undefined && origin !== undefined ? value - origin : undefined;
     const sourceCaptureOffsetMs = offset(timing.sourceCaptureMs, first.timing.sourceCaptureMs);
     const sourceMediaTimeOffsetMs = offset(timing.sourceMediaTimeMs, first.timing.sourceMediaTimeMs);
-    const record: FrameRecord = {
+    this.rawMeta ??= { file: CLIP_FILES.rawObservations, provider: perception.provider, sourceFormat: perception.source.format };
+    this.records.push({
       entry: {
         index,
         timestampMs,
-        file,
+        file: frameFileName(index),
         timing: {
           basis: timing.basis === "recorded" ? "callback-arrival" : timing.basis,
           ...(sourceCaptureOffsetMs !== undefined ? { sourceCaptureOffsetMs } : {}),
@@ -174,57 +217,39 @@ export class ClipRecorder {
         sourceMissedBefore: this.sourceMissedSinceLast,
         recorderSkippedBefore: this.skippedSinceLast,
       },
+      // The observation travels with its frame record, so it is written with the image it belongs to, whatever order images finish in.
+      observation: {
+        frameIndex: index,
+        timestampMs,
+        inferenceMs: perception.inferenceMs,
+        provider: perception.provider,
+        sourceFormat: perception.source.format,
+        output: perception.source.output,
+      },
+      copyMs,
+      acceptedAt: this.clock(),
+      encode,
+      state: "queued",
+      imageTouched: false,
+      persistence: null,
+      persistedAt: 0,
       timing: null,
-    };
-    this.records.push(record);
+    });
     this.skippedSinceLast = 0;
     this.sourceMissedSinceLast = 0;
-
-    this.rawMeta ??= { file: CLIP_FILES.rawObservations, provider: perception.provider, sourceFormat: perception.source.format };
-    const observation: RawObservationRecord = {
-      frameIndex: index,
-      timestampMs,
-      inferenceMs: perception.inferenceMs,
-      provider: perception.provider,
-      sourceFormat: perception.source.format,
-      output: perception.source.output,
-    };
-
-    const queuedAt = this.clock();
-    this.enqueue(async () => {
-      const queueWaitMs = this.clock() - queuedAt;
-      const step = <T>(operation: RecordingOperation, run: () => Promise<T>, cleanup?: () => Promise<void>) =>
-        this.step(operation, index, run, cleanup);
-      const blob = await step("encode-image", encode);
-      const encodeMs = this.clock() - queuedAt - queueWaitMs;
-      let mark = this.clock();
-      const since = () => {
-        const now = this.clock();
-        const elapsed = now - mark;
-        mark = now;
-        return elapsed;
-      };
-      const writable = await step("open-image", async () => (await getFileHandle(this.clipDir, file, true)).createWritable());
-      const imageOpenMs = since();
-      await step("write-image", () => writable.write(blob), () => abortQuietly(writable));
-      const imageWriteMs = since();
-      await step("close-image", () => writable.close(), () => abortQuietly(writable));
-      const imageCloseMs = since();
-      await step("write-observation", () => this.rawWriter.write(JSON.stringify(observation) + "\n"));
-      const observationWriteMs = since();
-      record.timing = { copyMs, queueWaitMs, encodeMs, imageOpenMs, imageWriteMs, imageCloseMs, observationWriteMs };
-      this.committed++;
-    });
+    this.pendingWrites++;
+    this.peakPendingWrites = Math.max(this.peakPendingWrites, this.pendingWrites);
+    this.pump();
   }
 
   /**
-   * Flushes pending writes and writes the manifest. After a write failure,
-   * saves the committed frames as a partial clip; throws only when nothing
-   * usable could be saved.
+   * Settles outstanding work and writes the manifest. After a failure, saves
+   * the committed frames as a partial clip; throws only when nothing usable
+   * could be saved.
    */
   async finish(): Promise<RecorderResult> {
     this.closed = true;
-    await this.writeQueue;
+    await this.drain();
 
     let rawObservations = this.rawMeta;
     let observationsCloseMs: number | undefined;
@@ -246,7 +271,7 @@ export class ClipRecorder {
       await this.parent.removeEntry(this.clipName, { recursive: true });
       throw new Error("No frames were recorded, so no clip was saved.");
     }
-    if (failure?.frameIndex !== undefined) await this.removeUncommittedImage(failure.frameIndex);
+    await this.removeUncommittedImages();
 
     const frames = this.records
       .slice(0, this.committed)
@@ -267,6 +292,7 @@ export class ClipRecorder {
         sourceFramesMissed: this.sourceFramesMissed,
         maxPendingFrames: MAX_PENDING_FRAMES,
         peakPendingWrites: this.peakPendingWrites,
+        persistenceSlots: PERSISTENCE_SLOTS,
         ...(observationsCloseMs !== undefined ? { observationsCloseMs } : {}),
         trailingSourceFramesMissed: this.sourceFramesMissed - sum("sourceMissedBefore"),
         trailingFramesSkipped: this.framesSkipped - sum("recorderSkippedBefore"),
@@ -302,12 +328,128 @@ export class ClipRecorder {
     }
   }
 
-  /** Discards the clip: stops writing and removes its folder. */
+  /** Discards the clip: starts no more work, settles what is in flight, and removes the folder. */
   async abort(): Promise<void> {
     this.closed = true;
-    await this.writeQueue;
+    this.stopAt(this.committed);
+    await this.drain();
     await this.rawWriter.close().catch(() => {});
     await this.parent.removeEntry(this.clipName, { recursive: true }).catch(() => {});
+  }
+
+  /** Starts queued frames, in capture order, while a persistence slot is free. */
+  private pump(): void {
+    while (this.inFlight.size < PERSISTENCE_SLOTS && this.nextToPersist < this.records.length) {
+      const record = this.records[this.nextToPersist++]!;
+      if (record.state !== "queued") continue; // dropped by a failure
+      const task: Promise<void> = this.persist(record).finally(() => {
+        this.inFlight.delete(task);
+        this.pump();
+        this.scheduleCommit();
+      });
+      this.inFlight.add(task);
+    }
+  }
+
+  /** Encodes and writes one image file. Never rejects: a failure goes to fail(). */
+  private async persist(record: FrameRecord): Promise<void> {
+    const { index, file } = record.entry;
+    const encode = record.encode!;
+    record.encode = null;
+    record.state = "persisting";
+    const startedAt = this.clock();
+    const queueWaitMs = startedAt - record.acceptedAt;
+    const step = <T>(operation: RecordingOperation, run: () => Promise<T>, cleanup?: () => Promise<void>) =>
+      this.step(operation, index, run, cleanup);
+    let mark = startedAt;
+    const since = () => {
+      const now = this.clock();
+      const elapsed = now - mark;
+      mark = now;
+      return elapsed;
+    };
+    try {
+      const blob = await step("encode-image", encode);
+      const encodeMs = since();
+      record.imageTouched = true;
+      const writable = await step("open-image", async () => (await getFileHandle(this.clipDir, file, true)).createWritable());
+      const imageOpenMs = since();
+      await step("write-image", () => writable.write(blob), () => abortQuietly(writable));
+      const imageWriteMs = since();
+      await step("close-image", () => writable.close(), () => abortQuietly(writable));
+      const imageCloseMs = since();
+      record.persistence = { copyMs: record.copyMs, queueWaitMs, encodeMs, imageOpenMs, imageWriteMs, imageCloseMs };
+      record.persistedAt = mark;
+      // A failure at a lower index may have arrived meanwhile: this frame can then never commit.
+      if (index >= this.stopIndex) this.drop(record);
+      else record.state = "persisted";
+    } catch (error) {
+      this.drop(record);
+      this.fail(error instanceof RecordingWriteError ? error : toWriteError("write-image", index, error));
+    }
+  }
+
+  private scheduleCommit(): void {
+    this.commitChain = this.commitChain.then(() => this.commitReady());
+  }
+
+  /** Commits persisted frames in capture order, stopping at the first one not yet persisted. Never rejects. */
+  private async commitReady(): Promise<void> {
+    while (this.committed < Math.min(this.records.length, this.stopIndex)) {
+      const record = this.records[this.committed]!;
+      if (record.state !== "persisted") return;
+      const commitStart = this.clock();
+      try {
+        await this.step("write-observation", record.entry.index, () => this.rawWriter.write(JSON.stringify(record.observation) + "\n"));
+      } catch (error) {
+        this.drop(record);
+        this.fail(error as RecordingWriteError);
+        return;
+      }
+      record.timing = {
+        ...record.persistence!,
+        observationWriteMs: this.clock() - commitStart,
+        commitWaitMs: commitStart - record.persistedAt,
+      };
+      record.state = "committed";
+      this.committed++;
+      this.pendingWrites--;
+    }
+  }
+
+  /**
+   * Records a failure. The failure at the lowest frame index is the one that
+   * stops the recording, since that is where the committed frames end; a
+   * failure without a frame index stops everything not yet committed.
+   */
+  private fail(error: RecordingWriteError): void {
+    const index = error.failure.frameIndex ?? this.committed;
+    if (this.failure && index >= this.stopIndex) return; // a later frame, already beyond the stop
+    this.failure = error;
+    this.stopAt(index);
+  }
+
+  /** No frame at or past `index` starts persisting or commits; frames waiting there are dropped now. */
+  private stopAt(index: number): void {
+    this.stopIndex = Math.min(this.stopIndex, index);
+    for (let i = this.stopIndex; i < this.records.length; i++) {
+      const record = this.records[i]!;
+      if (record.state === "queued" || record.state === "persisted") this.drop(record);
+    }
+  }
+
+  /** Moves a frame out of the outstanding set without committing it. Frames in flight are dropped when they settle. */
+  private drop(record: FrameRecord): void {
+    if (record.state === "dropped" || record.state === "committed") return;
+    record.state = "dropped";
+    record.encode = null;
+    this.pendingWrites--;
+  }
+
+  /** Waits until no image is persisting and every possible commit is done. */
+  private async drain(): Promise<void> {
+    while (this.inFlight.size > 0) await Promise.allSettled([...this.inFlight]);
+    await this.commitChain;
   }
 
   /** Runs one stage; on failure, runs its best-effort cleanup and throws the original error tagged with the stage. */
@@ -320,33 +462,27 @@ export class ClipRecorder {
     }
   }
 
-  /** Best effort: a failed image write can leave an empty or partial file that is not part of the clip. */
-  private async removeUncommittedImage(frameIndex: number): Promise<void> {
-    try {
-      const frames = await this.clipDir.getDirectoryHandle(CLIP_FILES.framesDir);
-      await frames.removeEntry(frameFileName(frameIndex).slice(CLIP_FILES.framesDir.length + 1));
-    } catch {
-      // Absent or locked: the manifest already excludes it.
-    }
-  }
-
   /**
-   * Queued writes run one at a time; after the first write failure the rest are
-   * skipped, so committed frames stay a prefix. A copy failure stops new frames
-   * but lets frames already copied finish writing.
+   * Best effort: a frame that was not committed can still have left an image
+   * file (empty or partial after a failed write, or complete after it was
+   * persisted concurrently past the failure). None of them is part of the clip.
    */
-  private enqueue(task: () => Promise<void>): void {
-    this.pendingWrites++;
-    this.peakPendingWrites = Math.max(this.peakPendingWrites, this.pendingWrites);
-    this.writeQueue = this.writeQueue
-      .then(() => (this.writeFailed ? undefined : task()))
-      .catch((error: unknown) => {
-        this.writeFailed = true;
-        this.failure ??= error instanceof RecordingWriteError ? error : toWriteError("write-image", undefined, error);
-      })
-      .finally(() => {
-        this.pendingWrites--;
-      });
+  private async removeUncommittedImages(): Promise<void> {
+    const touched = this.records.slice(this.committed).filter((record) => record.imageTouched);
+    if (!touched.length) return;
+    let frames: FileSystemDirectoryHandle;
+    try {
+      frames = await this.clipDir.getDirectoryHandle(CLIP_FILES.framesDir);
+    } catch {
+      return; // never created: nothing to remove
+    }
+    for (const record of touched) {
+      try {
+        await frames.removeEntry(record.entry.file.slice(CLIP_FILES.framesDir.length + 1));
+      } catch {
+        // Absent or locked: the manifest already excludes it.
+      }
+    }
   }
 }
 
