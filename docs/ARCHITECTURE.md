@@ -256,8 +256,8 @@ Revised after the first hardware test (Holistic GPU about 125 ms per frame, abou
 2. ✅ Landmark viewer
 3. ✅ Recording (frames, timestamps, raw observations) and frame replay
 4. ✅ Finger solver + VMC output to Warudo (Warudo takes SlimeVR body separately)
-5. **Now:** recording reliability and per-stage timing (partial clips, failure diagnostics), validated on the owner's hardware. Done before: Warudo integration testing (see field observations) and a first set of representative recordings (open hands, fists, spread, thumb opposition, hand to cheek, and the problem cases: pinky, thumb at difficult angles, curled fingers with the palm turned)
-6. Perception benchmarking on those recordings: Holistic GPU and CPU, with and without face blendshapes, Hand Landmarker alone, Pose Landmarker Lite alone, Hand + Pose
+5. ✅ Recording reliability and per-stage timing (partial clips, failure diagnostics, concurrent image persistence), validated on the owner's hardware: no recorder skips at about 15 delivered frames per second (see "Recorder: ownership of a recording"). Done before: Warudo integration testing (see field observations) and a first set of representative recordings (open hands, fists, spread, thumb opposition, hand to cheek, and the problem cases: pinky, thumb at difficult angles, curled fingers with the palm turned)
+6. **Now:** perception and frame delivery, the current limit on recording rate. Benchmarking on those recordings: Holistic GPU and CPU, with and without face blendshapes, Hand Landmarker alone, Pose Landmarker Lite alone, Hand + Pose
 7. Small read-only MCP diagnostics: configuration, timing, frame counts, hand states and joint diagnostics, recording metadata, VMC status. No camera frames
 8. Selectable perception configurations (Holistic stays a first-class option)
 9. Spatial diagnostics: the first, diagnostic-only slice of anatomical spatial reasoning
@@ -315,6 +315,8 @@ Jitter as measured here (median second difference about 3° per joint per frame,
 
 ## Field observations: instrumented recording (Windows)
 
+**Historical baseline: the serial recorder, before concurrent persistence.** The current recorder and its measured result follow in "Recorder: ownership of a recording".
+
 Derived statistics only; the clip stays on the owner's machine. One 34.5 s clip, manifest v2, status `complete`, 640×360, Holistic GPU, JPEG quality 0.92, verified model hash.
 
 **Where recording time goes.** 414 frames saved, 103 skipped by the recorder (102 counted per frame plus 1 trailing), 2 missed by the source, none abandoned; the totals reconcile. The source delivered about 15 frames per second; about 12 per second were saved.
@@ -361,7 +363,7 @@ Observations under these conditions (one machine, one browser, one payload size)
 - **The extension made little difference.** `.jpg` and `.bin` files cost about the same.
 - **The close cost overlaps.** Four files in flight gave about 3.3x the throughput of one. Each close took longer (about 67–70 ms), but the closes ran at the same time. That is enough headroom for the roughly 15 frames per second the source delivers, so concurrency is the chosen change (see below).
 - **Chunking is far faster** (21–44x), and it stays an evidence-supported alternative. It would need a new storage representation and its own recovery guarantees, so it waits until concurrency proves not to be enough.
-- These are storage-only, optimistic estimates. Encoding, observation writes and live inference are excluded, so they are not recording throughput and don't guarantee it. The measurement that decides is a real recording with the concurrent recorder, compared with the instrumented clip above.
+- These are storage-only, optimistic estimates. Encoding, observation writes and live inference are excluded, so they are not recording throughput and don't guarantee it. The measurement that decides is a real recording with the concurrent recorder, compared with the instrumented clip above. That measurement is recorded under "Recorder: ownership of a recording".
 
 ## Recorder: ownership of a recording
 
@@ -390,7 +392,43 @@ Manifest entries still grow with the length of the recording, as they did before
 
 Additive, optional v2 diagnostics: `capture.persistenceSlots`, and per frame `recording.commitWaitMs`, the time from the image file closing to the start of the frame's commit. `queueWaitMs` now means the wait for a persistence slot. Clips recorded before this change have neither field and still validate. Stage timings under concurrency are elapsed times that overlap between frames, so they no longer add up to recording capacity. Throughput comes from frame timestamps against wall time, and the slot wait and commit wait show which side is the limit.
 
-**Not yet established:** end-to-end recording throughput with concurrency on the measured Windows setup. Four slots is the initial configuration, not a tuned value.
+**Measured result (Windows, Edge).** One recording with the concurrent recorder, under the same conditions as the serial baseline above: 640×360, Holistic GPU (`@mediapipe/tasks-vision` 1.3.0, verified model, face blendshapes on, segmentation off), JPEG quality 0.92, clip v2, four slots, 20 outstanding frames. Derived statistics only; the clip stays on the owner's machine.
+
+| | Serial baseline | Concurrent recorder |
+|---|---|---|
+| Recording span | 34.5 s | 55.4 s |
+| Frames saved | 414 | 818 |
+| Skipped by the recorder | 103 (19.9%) | 0 |
+| Missed by the source | 2 (0.4%) | 17 (2.0%) |
+| Abandoned | 0 | 0 |
+| Peak outstanding frames | 20 of 20 | 4 of 20 |
+| Slot (queue) wait, median / max | 1586 / 1928 ms | 0 / 0.1 ms |
+| Source frames accounted for per second (delivered plus missed) | about 15.04 | about 15.08 |
+| Frames delivered to the recorder per second | about 14.98 | about 14.77 |
+| Frames saved per second | about 12.00 | about 14.77 |
+| Recorder retention (saved of delivered) | 80.1% | 100% |
+
+| Stage (ms per frame) | Mean | Median | p95 | Max |
+|---|---|---|---|---|
+| Copy pixels | 0.1 | 0.1 | 0.2 | 0.2 |
+| Wait for a slot | 0.0 | 0 | 0 | 0.1 |
+| Encode JPEG | 8.5 | 6.9 | 17.8 | 75.1 |
+| Open image file | 7.0 | 3.2 | 41.5 | 62.6 |
+| Write image data | 0.7 | 0.5 | 1.4 | 47.6 |
+| Close image file | 68.4 | 64.6 | 94.4 | 125.2 |
+| Wait for an earlier frame's commit | 0.2 | 0 | 0.8 | 10.9 |
+| Write observation line | 3.5 | 1.4 | 8.9 | 54.5 |
+
+Under concurrency these stage times overlap between frames, so they don't add up to a capacity.
+
+- **The recorder is no longer the limit for this workload.** Every frame the source delivered was saved, in order: indices and file names are sequential, timestamps strictly increase, and per-frame missed and skipped counts reconcile with the totals. The saved rate rose because the recorder stopped skipping. Upstream throughput didn't improve: the accounted source rate stayed at about 15 per second, and the rate delivered to the recorder fell slightly (14.98 to 14.77 per second) because more source frames were missed.
+- **Both new boundaries had headroom.** Slots were almost never waited for, peak occupancy was 4 of 20, and commits rarely waited behind an earlier frame.
+- **Each close took a little longer** (median 64.6 ms, against 59.1 ms serially), as the storage benchmark predicted for files in flight. The closes overlap, so this no longer limits throughput.
+- **Source misses rose from 2 to 17.** All are single frames, spread across the clip. This recording doesn't establish the cause: possible contributors are the recorder's own work on the page (encoding, file operations), perception, or the camera. The recorder no longer has a storage backlog, but its work could still contend with perception and frame delivery; that is worth measuring. Source misses are separate from recorder skips. The perception and frame-delivery investigation (roadmap item 6) should look at them.
+
+**Decisions this supports:** keep the concurrent recorder, four slots, 20 outstanding frames and clip format v2. Further recorder tuning, a deeper queue and chunked storage are deferred until a concrete need appears, such as higher resolution or a faster perception provider. Chunking remains the evidence-supported alternative from the benchmark.
+
+**Limitations:** one comparable recording, not a controlled, repeated benchmark or a maximum-capacity test. Only the manifest was inspected: image contents, the integrity of the observations file and replay of this clip were not checked independently. Four slots is the initial configuration and has not been tuned; this workload gives no reason to tune it.
 
 ## Deferred on purpose
 
