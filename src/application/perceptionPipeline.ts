@@ -29,6 +29,17 @@ export interface PipelineStats {
 }
 
 export type PipelineListener = (delivery: PipelineDelivery) => void;
+
+/**
+ * Notified when a run begins and ends, so consumers that retain per-source
+ * state (the viewer's copied image) can drop it at source boundaries instead
+ * of inferring them from timestamps. `runStarted` comes before the run's first
+ * frame; `runEnded` after its last frame, however the run ends.
+ */
+export interface RunObserver {
+  runStarted(): void;
+  runEnded(): void;
+}
 export type ListenerErrorHandler = (error: unknown) => void;
 
 const EMPTY_STATS: PipelineStats = {
@@ -48,6 +59,7 @@ const EMPTY_STATS: PipelineStats = {
 export class PerceptionPipeline {
   private readonly measurer = new LandmarkMeasurer();
   private readonly listeners = new Set<PipelineListener>();
+  private readonly runObservers = new Set<RunObserver>();
   private source: FrameSource | null = null;
   private latestSnapshot: PipelineSnapshot | null = null;
   private currentStats: PipelineStats = EMPTY_STATS;
@@ -78,6 +90,11 @@ export class PerceptionPipeline {
     return () => this.listeners.delete(listener);
   }
 
+  observeRuns(observer: RunObserver): () => void {
+    this.runObservers.add(observer);
+    return () => this.runObservers.delete(observer);
+  }
+
   /** Swaps providers while stopped. Returns the previous provider; the caller closes it. */
   replaceProvider(provider: PerceptionProvider): PerceptionProvider {
     if (this.source) throw new Error("Stop the current source before changing providers.");
@@ -90,6 +107,7 @@ export class PerceptionPipeline {
   async run(source: FrameSource): Promise<void> {
     if (this.source) throw new Error("A source is already running.");
     this.source = source;
+    this.notifyRuns((observer) => observer.runStarted());
     try {
       await this.provider.resetSession();
       this.measurer.reset();
@@ -98,11 +116,22 @@ export class PerceptionPipeline {
       await source.run((frame) => this.handle(frame));
     } finally {
       this.source = null;
+      this.notifyRuns((observer) => observer.runEnded());
     }
   }
 
   stop(): void {
     this.source?.stop();
+  }
+
+  private notifyRuns(notify: (observer: RunObserver) => void): void {
+    for (const observer of this.runObservers) {
+      try {
+        notify(observer);
+      } catch (error) {
+        this.onListenerError(error);
+      }
+    }
   }
 
   private handle(frame: CapturedFrame): void {

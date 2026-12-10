@@ -1,65 +1,88 @@
-import { useEffect, useRef } from "react";
-import type { PipelineSnapshot } from "../application/perceptionPipeline";
-import { frameInfoOf } from "../capture/capturedFrame";
-import { drawSnapshot } from "../diagnostics/drawObservations";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import type { ViewerPrivacyMode } from "../diagnostics/privacy-screen.logic";
 import { usePerceptionApp } from "./appContext";
+import { paintViewer, ViewerDisplay } from "./viewer-display.logic";
 
 interface Props {
   readonly showFace: boolean;
   readonly selectedKey: string | null;
+  /** How camera pixels are shown (docs/ARCHITECTURE.md, "Viewer privacy screen"). */
+  readonly privacyMode: ViewerPrivacyMode;
 }
 
 /**
  * Shows each frame together with the observations made on that exact frame.
  * During delivery (the only time the frame image is valid) it copies the
  * pixels into its own preview canvas; its animation loop then draws that copy
- * and the matching snapshot, outside React rendering.
+ * and the matching snapshot, outside React rendering. ViewerDisplay owns what
+ * is retained and when it is discarded; paintViewer replaces the whole visible
+ * canvas on every paint. Besides the animation loop, the viewer paints at once
+ * at each run boundary and each privacy mode change, so removing camera pixels
+ * never waits for a later frame or callback.
  */
-export function LandmarkViewer({ showFace, selectedKey }: Props) {
+export function LandmarkViewer({ showFace, selectedKey, privacyMode }: Props) {
   const app = usePerceptionApp();
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const options = useRef({ showFace, selectedKey });
-  options.current = { showFace, selectedKey };
+  const options = useRef({ showFace, selectedKey, privacyMode });
+  options.current = { showFace, selectedKey, privacyMode };
+  const paintNow = useRef<() => void>(() => {});
 
   useEffect(() => {
     const preview = document.createElement("canvas");
     const previewCtx = preview.getContext("2d");
-    let shown: PipelineSnapshot | null = null;
-    let pending: PipelineSnapshot | null = null;
+    const display = new ViewerDisplay({
+      copy: (frame) => {
+        if (!previewCtx) return;
+        if (preview.width !== frame.width || preview.height !== frame.height) {
+          preview.width = frame.width;
+          preview.height = frame.height;
+        }
+        previewCtx.drawImage(frame.image, 0, 0, frame.width, frame.height);
+      },
+      // Resizing a canvas discards its pixels.
+      clear: () => {
+        preview.width = 0;
+        preview.height = 0;
+      },
+    });
 
-    const unsubscribe = app.pipeline.subscribe(({ frame, perception, measurements }) => {
-      if (!previewCtx) return;
-      if (preview.width !== frame.width || preview.height !== frame.height) {
-        preview.width = frame.width;
-        preview.height = frame.height;
-      }
-      previewCtx.drawImage(frame.image, 0, 0, frame.width, frame.height);
-      pending = { frame: frameInfoOf(frame), perception, measurements };
+    const paint = () => {
+      const ctx = canvasRef.current?.getContext("2d");
+      if (!ctx) return;
+      const { showFace, selectedKey, privacyMode } = options.current;
+      paintViewer(ctx, display, preview, privacyMode, { showFace, selectedKey });
+    };
+    paintNow.current = paint;
+
+    const unsubscribe = app.pipeline.subscribe((delivery) => display.delivered(delivery));
+    const unobserveRuns = app.pipeline.observeRuns({
+      runStarted: () => {
+        display.runStarted();
+        paint();
+      },
+      runEnded: () => {
+        display.runEnded();
+        paint();
+      },
     });
 
     let frameId = 0;
     const draw = () => {
-      const canvas = canvasRef.current;
-      const ctx = canvas?.getContext("2d");
-      if (pending) {
-        shown = pending;
-        pending = null;
-      }
-      if (canvas && ctx && shown) {
-        if (canvas.width !== shown.frame.width || canvas.height !== shown.frame.height) {
-          canvas.width = shown.frame.width;
-          canvas.height = shown.frame.height;
-        }
-        drawSnapshot(ctx, preview, shown, options.current);
-      }
+      paint();
       frameId = requestAnimationFrame(draw);
     };
+    paint();
     frameId = requestAnimationFrame(draw);
     return () => {
+      paintNow.current = () => {};
       unsubscribe();
+      unobserveRuns();
       cancelAnimationFrame(frameId);
     };
   }, [app]);
+
+  // A mode change repaints before the browser shows the next frame.
+  useLayoutEffect(() => paintNow.current(), [privacyMode]);
 
   return <canvas ref={canvasRef} className="viewer" width={1280} height={720} />;
 }

@@ -184,6 +184,39 @@ Tree: two advisory `TREE_UNEXPECTED_TOP_LEVEL_FOLDER` findings, `bridge/` and `d
 
 Stateful runtime components (`PerceptionApp`, `ClipRecorder`, frame sources, the bridge server) and integrations with other software (VMC/OSC, the bridge client) are the cases most likely to test whether the existing roles describe a real-time application.
 
+## Viewer privacy screen
+
+For streaming or screen sharing while working, the landmark viewer can hide camera pixels. It is a display feature of the viewer only: frames, recordings, replays and observations are unchanged, and nothing about the face leaves the machine because of it.
+
+**Modes** (a "Camera image" selector under the viewer):
+
+| Mode | What the viewer draws | Strength |
+|---|---|---|
+| Hidden (landmarks only), **the default** | landmarks on an opaque background; never camera pixels | does not depend on detection |
+| Face covered | the camera image with an opaque rectangle over the detected face; the whole image covered when the face can't be placed reliably | **best effort**: only as good as the detection in that frame |
+| Shown | the uncovered image | none |
+
+The face mesh is not drawn in either covering mode, since it outlines facial features.
+
+**Ownership:**
+- `diagnostics/privacy-screen.logic.ts` decides the cover for one displayed frame. It is stateless: a cover is placed only from that frame's own observations. There is no hold of a last-known position, since the face can move outside it while detection is lost.
+- `ui/viewer-display.logic.ts` owns what the viewer retains (the copied pixels and the snapshot they belong to) and when it is discarded, and `paintViewer`, which replaces the whole visible canvas on every paint: with the current snapshot, or, when there is none to draw, with a blank (`drawBlank`: the screen colour in the covering modes, cleared when the image is shown). Old camera pixels therefore never stay on the visible canvas because nothing new arrived. `LandmarkViewer.tsx` wires it to the pipeline and the canvas.
+- `drawObservations.ts` paints the cover in the same call as the image: the image is not drawn at all for a full cover, and a region is filled immediately after it. A frame is therefore never painted before its cover is decided. Whether a region actually hides the face depends on detection.
+
+**Face-cover geometry** (conservative; anything else covers the whole image):
+- frame dimensions finite and positive;
+- the face mesh: complete (every point of its schema), every coordinate finite, a span of at least 3% of the image height in both axes, a width-to-height ratio within 1:4 to 4:1, and a centre inside the image. Padded to a square 1.5 × the larger span, shifted up for hair and forehead;
+- otherwise the body model's head points: the nose, at least one point on each side (eye or ear) and a mouth point, each with a model-reported visibility of at least 0.5 (unreported visibility does not count), passing the same span, ratio and centre checks. Padded 2.4 ×.
+
+**Source boundaries.** The pipeline tells run observers when a run starts and ends (`PerceptionPipeline.observeRuns`), rather than the viewer inferring a new source from timestamps. At either boundary the viewer discards its copied pixels, so a stopped or previous source's image is never drawn again in any mode. After a source stops, its last landmarks stay on screen without the image. At a run's start the previous snapshot is dropped too. The viewer repaints immediately at each boundary, without waiting for an animation frame or the new source's first frame, which may be late or never arrive.
+
+**Mode changes** repaint immediately, before the browser shows its next frame, including for a frame already on screen and when no snapshot exists: the cover is computed at draw time for the selected mode.
+
+**Limits:**
+- Face cover can expose the face when the model places it wrongly in a frame: a confident but wrong detection passes the checks. Landmarks only is the mode to rely on when camera pixels aren't needed.
+- The status line, inspector and benchmark reports show numbers, not images. Anything else on the captured screen (another window, the camera's own preview) is outside the app.
+- Verified by unit and rendering-level tests with synthetic landmarks. On a real face it needs the owner's check with a private local recording (README), not a live stream.
+
 ## Lifetimes and lifecycles
 
 - **Frame images** live only for the duration of their delivery. The pipeline retains image-free snapshots; consumers that need pixels copy them during delivery. This keeps the viewer's image and its landmarks from the same frame.

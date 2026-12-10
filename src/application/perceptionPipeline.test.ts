@@ -51,6 +51,32 @@ describe("PerceptionPipeline", () => {
     expect(pipeline.isRunning).toBe(false);
   });
 
+  it("tells run observers when a run starts and ends, around its frames, even when the run fails", async () => {
+    const provider = new FakeProvider();
+    const pipeline = new PerceptionPipeline(provider);
+    const events: string[] = [];
+    pipeline.observeRuns({ runStarted: () => events.push("started"), runEnded: () => events.push("ended") });
+    pipeline.subscribe(() => events.push("frame"));
+
+    const source = new ManualSource();
+    const run = pipeline.run(source);
+    expect(events).toEqual(["started"]);
+    await Promise.resolve();
+    await source.push(makeFrame(0));
+    source.stop();
+    await run;
+    expect(events).toEqual(["started", "frame", "ended"]);
+
+    provider.processError = new Error("model crashed");
+    const failing = new ManualSource();
+    const second = pipeline.run(failing);
+    await Promise.resolve();
+    await expect(failing.push(makeFrame(0))).rejects.toThrow("model crashed");
+    failing.stop();
+    await second;
+    expect(events.slice(3)).toEqual(["started", "ended"]);
+  });
+
   it("refuses to swap providers or start a second run while running", async () => {
     const pipeline = new PerceptionPipeline(new FakeProvider());
     const source = new ManualSource();
