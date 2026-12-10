@@ -227,33 +227,33 @@ describe("recorder accounting", () => {
     expect(recorderWindow(recorded(null, [null, null]).record)).toEqual({ coverage: "not-recording" });
   });
 
-  it("keeps the clip's finalization apart from the window, and only for the window's clip", () => {
-    const session = recorded(counts(10), [counts(11), counts(12)]);
-    expect(perceptionBenchmarkReport(session.record, context("B")).status).toBe("final");
-
-    session.noteRecordingFinalization({ state: "pending", clipName: "clip" });
-    expect(perceptionBenchmarkReport(session.record, context("B"))).toMatchObject({
-      status: "preliminary",
-      recordingFinalization: { state: "pending", clipName: "clip" },
-    });
-
-    // Another clip never stands in for the window's clip.
-    session.noteRecordingFinalization({ state: "failed", clipName: "later-clip", error: "x", durationMs: 1 });
-    expect(session.record.finalization).toEqual({ state: "pending", clipName: "clip" });
-
-    const finished = {
+  const finished = (clipName = "clip") =>
+    ({
       state: "finished",
-      clipName: "clip",
+      clipName,
       status: "complete",
       framesCommitted: 800,
       framesSkipped: 0,
       framesAbandoned: 0,
       durationMs: 1200,
-    } as const;
-    session.noteRecordingFinalization(finished);
+    }) as const;
+
+  it("keeps the clip's finalization apart from the window, and only for clips recorded in the session", () => {
+    const session = recorded(counts(10), [counts(11), counts(12)]);
+    session.settleFinalizations(() => true);
+    expect(perceptionBenchmarkReport(session.record, context("B"))).toMatchObject({
+      status: "preliminary",
+      recordingFinalizations: [{ state: "pending", clipName: "clip" }],
+    });
+
+    // Another clip never stands in for the window's clip.
+    session.noteRecordingFinalization({ state: "failed", clipName: "later-clip", error: "x", durationMs: 1 });
+    expect(session.record.finalizations).toEqual([{ state: "pending", clipName: "clip" }]);
+
+    session.noteRecordingFinalization(finished());
     const report = perceptionBenchmarkReport(session.record, context("B"));
     expect(report.status).toBe("final");
-    expect(report.recordingFinalization).toEqual(finished);
+    expect(report.recordingFinalizations).toEqual([finished()]);
   });
 
   it("keeps a failed finalization distinct from a pending one", () => {
@@ -261,7 +261,40 @@ describe("recorder accounting", () => {
     session.noteRecordingFinalization({ state: "failed", clipName: "clip", error: "disk full", durationMs: 30 });
     const report = perceptionBenchmarkReport(session.record, context("B"));
     expect(report.status).toBe("final");
-    expect(report.recordingFinalization).toMatchObject({ state: "failed", error: "disk full" });
+    expect(report.recordingFinalizations).toEqual([expect.objectContaining({ state: "failed", error: "disk full" })]);
+  });
+
+  it("keeps a result that arrives before the session completes", () => {
+    const session = new BenchmarkSession(plan({ kind: "frames", count: 1 }, null), () => 0);
+    session.addFrame({ frame: frame(0, 0), processing: processing(), recorder: counts(10), submittedToRecorder: true });
+    session.addFrame({ frame: frame(1, 64), processing: processing(), recorder: counts(11), submittedToRecorder: true });
+    // The recording is stopped and finished mid-window; the window goes on without it.
+    session.noteRecordingFinalization(finished());
+    session.addFrame({ frame: frame(2, 128), processing: processing(), recorder: null });
+    expect(perceptionBenchmarkReport(session.record, context("B")).status).toBe("preliminary");
+    session.end("source-ended");
+    session.settleFinalizations(() => false);
+    const report = perceptionBenchmarkReport(session.record, context("B"));
+    expect(report.status).toBe("final");
+    expect(report.recordingFinalizations).toEqual([finished()]);
+    // A late "pending" never replaces a result.
+    session.noteRecordingFinalization({ state: "pending", clipName: "clip" });
+    expect(session.record.finalizations).toEqual([finished()]);
+  });
+
+  it("reports a window clip with no attributable result as unavailable, never as finished", () => {
+    const session = recorded(counts(10), [counts(11)]);
+    session.settleFinalizations(() => false);
+    const report = perceptionBenchmarkReport(session.record, context("B"));
+    expect(report.status).toBe("final");
+    expect(report.recordingFinalizations).toEqual([{ state: "unavailable", clipName: "clip" }]);
+  });
+
+  it("lists every clip recorded during the window", () => {
+    const session = recorded(counts(5, 0, 0, "a"), [counts(6, 0, 0, "a"), counts(1, 0, 0, "b")]);
+    session.noteRecordingFinalization(finished("a"));
+    session.settleFinalizations((clip) => clip === "b");
+    expect(session.record.finalizations).toEqual([finished("a"), { state: "pending", clipName: "b" }]);
   });
 });
 
@@ -270,6 +303,7 @@ describe("timing semantics", () => {
     const session = new BenchmarkSession(plan({ kind: "frames", count: 0 }, null, "replay"), () => 0);
     // Recorded 64 ms apart, delivered 20 ms apart (replay as fast as possible).
     for (let i = 0; i < 4; i++) session.addFrame({ frame: frame(i, i * 20, 0, i * 64), processing: processing() });
+    session.noteExpectedSourceFrames(4);
     session.end("source-ended");
     const report = perceptionBenchmarkReport(session.record, context("D"));
     expect(report.timings.sourceIntervalMs).toMatchObject({ p50: 64, count: 3 });
@@ -289,11 +323,54 @@ describe("session outcome and configuration", () => {
       return perceptionBenchmarkReport(session.record, context("A")).window.outcome;
     };
     expect(outcome((s) => s.end("source-ended"))).toBe("ended-early");
-    expect(outcome((s) => s.end("source-ended"), null)).toBe("completed");
     expect(outcome((s) => s.end("source-failed"))).toBe("source-failed");
     expect(outcome((s) => s.end("source-mismatch"))).toBe("source-mismatch");
     expect(outcome((s) => s.end("cancelled"))).toBe("cancelled");
     expect(outcome(() => {})).toBe("in-progress");
+  });
+
+  describe("replay exhaustion", () => {
+    /** A replay session over `delivered` frames of a clip of `frameCount`, with a 2-frame warm-up. */
+    const replay = (delivered: number, frameCount: number | null, firstIndex = 0, end: "source-ended" | "source-failed" = "source-ended") => {
+      const session = new BenchmarkSession(plan({ kind: "frames", count: 2 }, null, "replay"), () => 0);
+      for (let i = 0; i < delivered; i++) {
+        session.addFrame({ frame: frame(firstIndex + i, i * 64), processing: processing() });
+        if (i === 0 && frameCount !== null) session.noteExpectedSourceFrames(frameCount);
+      }
+      session.end(end);
+      return perceptionBenchmarkReport(session.record, context("D")).window;
+    };
+
+    it("completes only when every frame of the clip was seen, from its first", () => {
+      expect(replay(10, 10)).toMatchObject({ outcome: "completed", sourceFramesSeen: 10, expectedSourceFrames: 10 });
+    });
+
+    it("reports a replay stopped before its last frame as ended early", () => {
+      expect(replay(6, 10).outcome).toBe("ended-early");
+    });
+
+    it("does not call a replay complete when its length is unknown or it didn't start at the first frame", () => {
+      expect(replay(10, null).outcome).toBe("ended-early");
+      expect(replay(10, 10, 3).outcome).toBe("ended-early");
+    });
+
+    it("reports no frame after warm-up as an insufficient measurement, even for a whole clip", () => {
+      expect(replay(2, 2).outcome).toBe("insufficient-measurement");
+      expect(replay(0, null).outcome).toBe("insufficient-measurement");
+    });
+
+    it("keeps a failed replay as source-failed", () => {
+      expect(replay(6, 10, 0, "source-failed").outcome).toBe("source-failed");
+    });
+  });
+
+  it("reports a live session that reached its duration with no frame after warm-up as an insufficient measurement", () => {
+    let clock = 0;
+    const session = new BenchmarkSession(plan({ kind: "duration", ms: 5_000 }, 10_000), () => clock);
+    session.addFrame({ frame: frame(0, 0) });
+    clock = 10_000;
+    expect(session.expire()).toBe(true);
+    expect(perceptionBenchmarkReport(session.record, context("A")).window.outcome).toBe("insufficient-measurement");
   });
 
   it("records configuration changes after the first frame, with the phase they happened in", () => {

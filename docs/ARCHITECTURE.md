@@ -460,11 +460,17 @@ Roadmap item 6. Method and cases: issue #15. This section describes the measurem
 
 **Measurement window.**
 - A session starts at the first frame after it is started. That frame must come from the plan's kind of source (live: the camera; replay: a replay); otherwise the session ends as a source mismatch and measures nothing.
-- Live plan: 60 s from the first frame, the first 5 s excluded as warm-up. A deadline timer (`SessionDeadline`) ends the session at 60 s even if no further frame arrives, and its owner (`PerceptionApp`, or the A0 page) releases it when the session settles. Frames are still classified by their own arrival times. Before its first frame a session only waits, collecting nothing, until it is cancelled.
+- Live plan: 60 s from the first frame, the first 5 s excluded as warm-up. A deadline timer (`SessionDeadline`) ends the session at 60 s even if no further frame arrives, and its owner (`PerceptionApp`, or the A0 page) releases it when the session settles. Frames are still classified by their own arrival times. Before its first frame a session only waits, collecting nothing, until it is cancelled; the panels say that the 60 s starts at the first frame, not when the session is armed.
 - Replay plan: the first 30 frames excluded, the rest of the clip measured; bounded by the clip. A replay warm-up is a frame count, never a wall-clock interval, so every replay case measures the same frames.
 - Counts and timing samples come from the same frames: those whose arrival falls in the window. Rates divide those counts by the window's duration.
 - **Two interval distributions:** source intervals (between `timestampMs`: the camera's timeline, or a replay's recorded timeline whatever its pacing) and arrival intervals (between `timing.arrivalMs`: actual camera callbacks or replay deliveries). Cadence uses source intervals with no missed frame between. Perception keeps the recorded timestamps; only the report adds arrival.
-- **Outcome:** completed (live: duration elapsed; replay: clip ended), ended early (a live source stopped before 60 s), cancelled, source failed, or source mismatch.
+- **Outcome**, decided from what the session saw, not from how the source stopped (a stopped replay and an exhausted one both end normally):
+  - *completed*: live, the duration elapsed; replay, the session saw every frame of the clip from its first (frames seen, warm-up included, equal the replay's reported frame count, read with the run configuration at the first frame). Either way with at least one frame after warm-up;
+  - *ended early*: the source stopped normally before that: the camera before 60 s, or a replay before its last frame. A replay whose length the session doesn't know is never reported as completed;
+  - *insufficient measurement*: the session ended by its duration or its source with no frame after warm-up, so nothing was measured;
+  - *source failed* (a read or processing error ended the run), *cancelled*, or *source mismatch*.
+
+  The report states frames seen and expected beside the outcome.
 - **Run configuration** is read at the first frame: source and its conditions, delegate, face blendshapes, recording, VMC output, viewer privacy mode and face mesh, subscribed responsibilities, provider provenance. A change to any of these settings after the first frame is recorded with the phase it happened in; the report lists them as comparison limitations rather than preventing them. The owner's case label and note are kept apart, as an annotation.
 - A live session stops its source when its duration ends, so case B's recording finishes outside the window.
 
@@ -475,11 +481,16 @@ Roadmap item 6. Method and cases: issue #15. This section describes the measurem
 | submitted | window | frames offered to the recorder (its `recorder-submission` listener ran) |
 | accepted, skipped | window | differences of the recorder's counters between the last warm-up frame and the window's last frame: admission to the persistence queue, not final retention. `reconciled` says whether accepted + skipped equals submitted |
 | recorder pending after window | recorder-wide | pending writes after the window's last frame; may include frames accepted before the window |
-| committed, skipped, abandoned, status, finish time | whole clip | how the clip recorded during the window was finished; not attributed to the window |
+| committed, skipped, abandoned, status, finish time | whole clip | how each clip recorded during the window was finished; not attributed to the window |
 
 Whole-window coverage requires the same clip before and after the window, every window frame handled with that clip's recorder, and every window frame submitted; anything else is "partial". The recorder decides to accept or skip when a frame is submitted, so a frame accepted in the window and committed later is pending, never skipped.
 
-**Report status.** A report is "preliminary" while the session runs or while the clip recorded during its window is still finishing, and "final" afterwards. The clip's finish is "pending", "finished" (with its status) or "failed", and is associated with the session only when it is the window's clip. The panel labels a preliminary copy as such; copy again once final.
+**Report status.** A report is "preliminary" while the session runs or while a clip recorded during its window is still finishing, and "final" afterwards. The report lists one finish per clip with window frames:
+- "finished" (with its status) or "failed": the clip's result, kept whenever it arrives, before the session completes (a recording stopped mid-window, or ended by a write failure) or after it (case B: the live session stops the camera, and the clip then finishes);
+- "pending": the clip was still recording or finishing when the session ended; its result follows;
+- "unavailable": no result was received and the clip was no longer recording or finishing when the session ended, so none can be attributed. A missing result is never presented as finished.
+
+A result is associated with a session only for a clip that one of its frames was recorded into, so another recording never stands in for it. The panel labels a preliminary copy as such (copy again once final) and says when a result could not be attributed.
 
 **Delivered and processed.** The pipeline handles each delivered frame synchronously, and a provider error ends the run, so in a perception session every delivered frame is processed. The report counts both anyway, because the camera-delivery page (case A0) delivers frames without processing them.
 

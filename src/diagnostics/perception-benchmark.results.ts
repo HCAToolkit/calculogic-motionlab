@@ -74,12 +74,23 @@ export type RecorderWindow =
     };
 
 /**
- * - "completed": the planned measurement finished (live: the duration elapsed; replay: the clip ended);
- * - "ended-early": a live session's source stopped before the duration elapsed;
+ * - "completed": the planned measurement finished, with window frames (live:
+ *   the duration elapsed; replay: every frame of the clip was seen, from its first);
+ * - "ended-early": the source stopped normally before that (the camera stopped
+ *   before the duration; a replay stopped before its last frame);
+ * - "insufficient-measurement": the session ended by its duration or its
+ *   source with no frame after warm-up, so nothing was measured;
  * - "cancelled", "source-failed", "source-mismatch": as the session ended;
  * - "in-progress": the session hasn't ended.
  */
-export type SessionOutcome = "completed" | "ended-early" | "cancelled" | "source-failed" | "source-mismatch" | "in-progress";
+export type SessionOutcome =
+  | "completed"
+  | "ended-early"
+  | "insufficient-measurement"
+  | "cancelled"
+  | "source-failed"
+  | "source-mismatch"
+  | "in-progress";
 
 export interface PerceptionBenchmarkReport {
   readonly kind: "motionlab-perception-benchmark";
@@ -97,6 +108,8 @@ export interface PerceptionBenchmarkReport {
     readonly outcome: SessionOutcome;
     readonly endedBy: SessionRecord["endedBy"];
     readonly firstFrameIndex: number | null;
+    readonly sourceFramesSeen: number;
+    readonly expectedSourceFrames: number | null;
     readonly warmUpFrames: number;
     readonly measuredDurationMs: number;
     readonly pageHiddenDuringWindow: boolean;
@@ -130,10 +143,12 @@ export interface PerceptionBenchmarkReport {
   };
   readonly recorder: RecorderWindow;
   /**
-   * How the clip recorded during the window was finished. Whole-clip scope,
-   * not the window. Null when nothing was recording at the window's end.
+   * How each clip recorded during the window was finished, one entry per
+   * clip. Whole-clip scope, not the window. Empty when nothing was recording
+   * during the window. "pending" makes the report preliminary; "unavailable"
+   * means no result could be attributed.
    */
-  readonly recordingFinalization: SessionRecord["finalization"];
+  readonly recordingFinalizations: SessionRecord["finalizations"];
 }
 
 const round = (value: number) => Math.round(value * 100) / 100;
@@ -179,14 +194,25 @@ export function recorderWindow(record: SessionRecord): RecorderWindow {
   };
 }
 
+/** Whether the session saw its source's whole expected frame sequence, from the first frame. */
+function exhaustedSource(record: SessionRecord): boolean {
+  return (
+    record.expectedSourceFrames !== null &&
+    record.firstFrameIndex === 0 &&
+    record.sourceFramesSeen === record.expectedSourceFrames
+  );
+}
+
 export function sessionOutcome(record: SessionRecord): SessionOutcome {
   switch (record.endedBy) {
     case null:
       return "in-progress";
     case "duration":
-      return "completed";
+      return record.delivered === 0 ? "insufficient-measurement" : "completed";
     case "source-ended":
-      return record.plan.durationMs === null ? "completed" : "ended-early";
+      if (record.delivered === 0) return "insufficient-measurement";
+      // A replay ends normally both when it runs out and when it is stopped; only the first completes it.
+      return record.plan.durationMs === null && exhaustedSource(record) ? "completed" : "ended-early";
     default:
       return record.endedBy;
   }
@@ -198,7 +224,7 @@ export function perceptionBenchmarkReport(record: SessionRecord, context: Report
   const accountedSource = record.delivered + record.missed;
   const responsibilitiesMs: Record<string, Distribution | null> = {};
   for (const [name, samples] of Object.entries(record.samples.responsibilitiesMs)) responsibilitiesMs[name] = distribution(samples);
-  const preliminary = record.phase !== "complete" || record.finalization?.state === "pending";
+  const preliminary = record.phase !== "complete" || record.finalizations.some((f) => f.state === "pending");
 
   return {
     kind: "motionlab-perception-benchmark",
@@ -214,6 +240,8 @@ export function perceptionBenchmarkReport(record: SessionRecord, context: Report
       outcome: sessionOutcome(record),
       endedBy: record.endedBy,
       firstFrameIndex: record.firstFrameIndex,
+      sourceFramesSeen: record.sourceFramesSeen,
+      expectedSourceFrames: record.expectedSourceFrames,
       warmUpFrames: record.warmUpFrames,
       measuredDurationMs: round(durationMs),
       pageHiddenDuringWindow: record.pageHiddenDuringWindow,
@@ -241,6 +269,6 @@ export function perceptionBenchmarkReport(record: SessionRecord, context: Report
       handlingMs: distribution(record.samples.handlingMs),
     },
     recorder: recorderWindow(record),
-    recordingFinalization: record.finalization,
+    recordingFinalizations: record.finalizations,
   };
 }

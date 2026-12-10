@@ -1,5 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
+import { sessionOutcome, type SessionOutcome } from "../diagnostics/perception-benchmark.results";
 import { useAppState, usePerceptionApp, useSampled } from "./appContext";
+
+const OUTCOME_TEXT: Record<SessionOutcome, string> = {
+  completed: "completed",
+  "ended-early": "ended early: the source stopped before the planned end",
+  "insufficient-measurement": "insufficient measurement: no frames after warm-up",
+  cancelled: "cancelled",
+  "source-failed": "source failed",
+  "source-mismatch": "wrong source for the plan",
+  "in-progress": "in progress",
+};
 
 /**
  * Controls for one perception benchmark session (issue #15): start, cancel,
@@ -16,7 +27,11 @@ export function PerceptionBenchmarkPanel() {
   const progress = useSampled(
     useCallback(() => {
       const session = app.benchmark;
-      return session ? { phase: session.phase, elapsedS: Math.floor(session.elapsedMs / 1000), frames: session.framesInWindow } : null;
+      if (!session) return null;
+      const progress = { phase: session.phase, elapsedS: Math.floor(session.elapsedMs / 1000), frames: session.framesInWindow };
+      if (session.phase !== "complete") return { ...progress, outcome: null, unattributed: false };
+      const record = session.record;
+      return { ...progress, outcome: sessionOutcome(record), unattributed: record.finalizations.some((f) => f.state === "unavailable") };
     }, [app]),
     2,
   );
@@ -47,15 +62,24 @@ export function PerceptionBenchmarkPanel() {
     if (!progress) return "No session yet.";
     switch (progress.phase) {
       case "waiting":
-        return "Waiting for the first frame…";
+        // The live session's clock starts at its first frame, not when it is armed.
+        return benchmark.status === "active" && benchmark.plan === "live"
+          ? "Armed. Waiting for the first camera frame: the 60 s session, warm-up included, starts then."
+          : "Armed. Waiting for the replay's first frame.";
       case "warm-up":
         return `Warm-up (${progress.elapsedS} s)…`;
       case "measuring":
         return `Measuring: ${progress.elapsedS} s, ${progress.frames} frames in the window`;
       case "complete": {
-        const ended = benchmark.status === "complete" ? benchmark.endedBy : "ended";
         const waiting = benchmark.status === "complete" && benchmark.awaitingFinalization;
-        return `Ended (${ended}): ${progress.frames} frames in the window.${waiting ? " Waiting for the recording to finish: the report is preliminary until then." : ""}`;
+        const outcome = progress.outcome ? OUTCOME_TEXT[progress.outcome] : "ended";
+        return [
+          `Ended (${outcome}): ${progress.frames} frames in the window.`,
+          waiting ? "Waiting for the recording to finish: the report is preliminary until then." : "",
+          progress.unattributed ? "A recording's result could not be attributed to this session (see the report)." : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
       }
     }
   })();
@@ -66,7 +90,7 @@ export function PerceptionBenchmarkPanel() {
       <label>
         Plan
         <select value={plan} disabled={active} onChange={(e) => setPlan(e.target.value as "live" | "replay")}>
-          <option value="live">Live: 60 s, first 5 s excluded</option>
+          <option value="live">Live: 60 s from the first frame, first 5 s excluded</option>
           <option value="replay">Replay: whole clip, first 30 frames excluded</option>
         </select>
       </label>

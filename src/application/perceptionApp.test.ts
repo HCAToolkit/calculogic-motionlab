@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { FrameSource } from "../capture/capturedFrame";
 import { FakeDirectoryHandle } from "../testSupport/fakeFileSystem";
-import { FakeProvider, FakeVmcBridge, ManualSessionTimer, ManualSource, deferred, flush, makeFrame } from "../testSupport/fakes";
+import { FakeProvider, FakeVmcBridge, ManualSessionTimer, ManualReplaySource, ManualSource, deferred, flush, makeFrame } from "../testSupport/fakes";
 import { POSES, handObservation } from "../testSupport/syntheticHand";
 import type { RecorderResult } from "../recording/clipRecorder";
 import { DEFAULT_VMC_BRIDGE_URL, PerceptionApp, type ClipRecorderLike, type PerceptionAppDependencies } from "./perceptionApp";
@@ -431,14 +431,16 @@ describe("PerceptionApp run options and benchmark sessions", () => {
       reconciled: true,
       recorderPendingAfterWindow: 0,
     });
-    expect(report.recordingFinalization).toMatchObject({
-      state: "finished",
-      clipName: "clip-test",
-      status: "complete",
-      framesCommitted: 5,
-      framesSkipped: 0,
-      framesAbandoned: 0,
-    });
+    expect(report.recordingFinalizations).toEqual([
+      expect.objectContaining({
+        state: "finished",
+        clipName: "clip-test",
+        status: "complete",
+        framesCommitted: 5,
+        framesSkipped: 0,
+        framesAbandoned: 0,
+      }),
+    ]);
   });
 
   it("ends a live session at its deadline when the camera stops delivering, and stops the camera", async () => {
@@ -482,7 +484,7 @@ describe("PerceptionApp run options and benchmark sessions", () => {
     expect(app.state.getState().benchmark).toMatchObject({ status: "complete", awaitingFinalization: true });
     const preliminary = app.benchmarkReport(context("B"))!;
     expect(preliminary.status).toBe("preliminary");
-    expect(preliminary.recordingFinalization).toEqual({ state: "pending", clipName: "clip-test" });
+    expect(preliminary.recordingFinalizations).toEqual([{ state: "pending", clipName: "clip-test" }]);
 
     finishing.reject(new Error("disk full"));
     await flush();
@@ -490,7 +492,27 @@ describe("PerceptionApp run options and benchmark sessions", () => {
     expect(app.state.getState().benchmark).toMatchObject({ awaitingFinalization: false });
     const report = app.benchmarkReport(context("B"))!;
     expect(report.status).toBe("final");
-    expect(report.recordingFinalization).toMatchObject({ state: "failed", clipName: "clip-test", error: "disk full" });
+    expect(report.recordingFinalizations).toEqual([expect.objectContaining({ state: "failed", clipName: "clip-test", error: "disk full" })]);
+  });
+
+  it("keeps a recording's result that arrives before the session completes", async () => {
+    const { app, cameras } = setup();
+    const camera = await startCamera(app, cameras);
+    await app.startRecording();
+    await flush();
+    app.startBenchmark("live");
+    await camera.push(at(1, 1000));
+    await camera.push(at(2, 7000));
+    await app.stopRecording(); // finished mid-window
+    expect(app.state.getState().recording.status).toBe("saved");
+    await camera.push(at(3, 8000));
+    await camera.push(at(4, 70_000));
+    await flush();
+    expect(app.state.getState().benchmark).toMatchObject({ status: "complete", endedBy: "duration", awaitingFinalization: false });
+    const report = app.benchmarkReport(context("B"))!;
+    expect(report.status).toBe("final");
+    expect(report.recorder).toEqual({ coverage: "partial" });
+    expect(report.recordingFinalizations).toEqual([expect.objectContaining({ state: "finished", clipName: "clip-test" })]);
   });
 
   it("ends a session when its source ends, without claiming the planned duration", async () => {
@@ -506,7 +528,7 @@ describe("PerceptionApp run options and benchmark sessions", () => {
     expect(report.window.outcome).toBe("ended-early");
     expect(report.frames.delivered).toBe(1);
     expect(report.recorder).toEqual({ coverage: "not-recording" });
-    expect(report.recordingFinalization).toBeNull();
+    expect(report.recordingFinalizations).toEqual([]);
   });
 
   it("records a source failure apart from a normal end", async () => {
@@ -566,6 +588,58 @@ describe("PerceptionApp run options and benchmark sessions", () => {
     const report = app.benchmarkReport(context(""))!;
     expect(report.frames.delivered).toBe(0);
     expect(report.window.outcome).toBe("cancelled");
+  });
+
+  describe("replay sessions", () => {
+    async function replaySession(frameCount: number) {
+      const source = new ManualReplaySource(frameCount);
+      const { app } = setup({ openReplay: async () => ({ source, clipName: "clip", frameCount }) });
+      await app.initialize();
+      app.startBenchmark("replay");
+      await app.replayClip();
+      await flush();
+      return { app, source };
+    }
+
+    it("completes when the replay delivers its whole clip", async () => {
+      const { app, source } = await replaySession(40);
+      for (let i = 0; i < 40; i++) await source.push(at(i, i * 64));
+      source.stop(); // the replay ran out
+      await flush();
+      await flush();
+      const report = app.benchmarkReport(context("D"))!;
+      expect(report.window).toMatchObject({ outcome: "completed", sourceFramesSeen: 40, expectedSourceFrames: 40, warmUpFrames: 30 });
+      expect(report.frames.delivered).toBe(10);
+    });
+
+    it("reports a replay stopped by the user before its end as ended early", async () => {
+      const { app, source } = await replaySession(40);
+      for (let i = 0; i < 35; i++) await source.push(at(i, i * 64));
+      await app.stopSource();
+      await flush();
+      expect(app.state.getState().benchmark).toMatchObject({ status: "complete", endedBy: "source-ended" });
+      expect(app.benchmarkReport(context("D"))!.window).toMatchObject({ outcome: "ended-early", sourceFramesSeen: 35, expectedSourceFrames: 40 });
+    });
+
+    it("reports a clip with no frame after warm-up as an insufficient measurement", async () => {
+      const { app, source } = await replaySession(20);
+      for (let i = 0; i < 20; i++) await source.push(at(i, i * 64));
+      source.stop();
+      await flush();
+      await flush();
+      const report = app.benchmarkReport(context("D"))!;
+      expect(report.window.outcome).toBe("insufficient-measurement");
+      expect(report.frames.delivered).toBe(0);
+    });
+
+    it("reports a replay that fails as source-failed", async () => {
+      const { app, source } = await replaySession(40);
+      for (let i = 0; i < 35; i++) await source.push(at(i, i * 64));
+      source.fail(new Error("read failed"));
+      await flush();
+      await flush();
+      expect(app.benchmarkReport(context("D"))!.window.outcome).toBe("source-failed");
+    });
   });
 
   it("starts a replay session only before the replay, so every case excludes the same first frames", async () => {

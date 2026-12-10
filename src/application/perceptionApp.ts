@@ -472,6 +472,8 @@ export class PerceptionApp {
           return;
         }
         this.benchmarkRun = this.runConfiguration();
+        const conditions = this.benchmarkRun.sourceConditions;
+        if (conditions?.kind === "replay") session.noteExpectedSourceFrames(conditions.frameCount);
       }
       session.addFrame({
         frame: handling.frame,
@@ -535,10 +537,9 @@ export class PerceptionApp {
     const { benchmark, source } = this.state.getState();
     const plan = benchmark.status === "idle" ? "live" : benchmark.plan;
     const endedBy = session.record.endedBy ?? "cancelled";
-    // The window's clip is still recording or finishing: its finalization is pending.
-    const clipName = session.windowClipName;
-    const awaitingFinalization = clipName !== null && this.recorderClipName === clipName;
-    if (awaitingFinalization) session.noteRecordingFinalization({ state: "pending", clipName });
+    // A window clip still recording or finishing has a result to come; one without a result otherwise is unavailable.
+    session.settleFinalizations((clipName) => this.recorderClipName === clipName);
+    const awaitingFinalization = session.record.finalizations.some((f) => f.state === "pending");
     this.state.update({ benchmark: { status: "complete", plan, endedBy, awaitingFinalization } });
     // A live session that reached its duration stops the camera, so a recording finishes outside the window.
     if (endedBy === "duration" && source.status === "running" && source.kind === "camera") void this.stopSource();
@@ -552,10 +553,14 @@ export class PerceptionApp {
 
   private noteBenchmarkFinalization(finalization: RecordingFinalization): void {
     const session = this.benchmarkSession;
-    if (!session || session.phase !== "complete" || session.windowClipName !== finalization.clipName) return;
+    if (!session) return;
+    // Kept in any phase: a clip can finish before the session ends as well as after.
     session.noteRecordingFinalization(finalization);
     const { benchmark } = this.state.getState();
-    if (benchmark.status === "complete") this.state.update({ benchmark: { ...benchmark, awaitingFinalization: false } });
+    if (benchmark.status === "complete" && benchmark.awaitingFinalization) {
+      const awaitingFinalization = session.record.finalizations.some((f) => f.state === "pending");
+      if (!awaitingFinalization) this.state.update({ benchmark: { ...benchmark, awaitingFinalization } });
+    }
   }
 
   /** The settings a benchmark comparison depends on, compared on every state change during a session. */

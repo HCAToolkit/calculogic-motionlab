@@ -1,4 +1,4 @@
-import type { CapturedFrame, FrameConsumer, FrameSource } from "../capture/capturedFrame";
+import type { CapturedFrame, FrameConsumer, FrameSource, FrameSourceKind, ReplayConditions } from "../capture/capturedFrame";
 import type { SessionTimer } from "../diagnostics/perception-benchmark.logic";
 import type { BridgePoseMessage } from "../integrations/vmc/bridgeProtocol";
 import type { SendResult, VmcBridgeStatus } from "../integrations/vmc/vmcBridgeClient";
@@ -93,7 +93,7 @@ export class FakeProvider implements PerceptionProvider {
 
 /** A frame source the test drives by hand. */
 export class ManualSource implements FrameSource {
-  readonly kind = "camera" as const;
+  readonly kind: FrameSourceKind = "camera";
   stopped = false;
   private consumer: FrameConsumer | null = null;
   private ended = deferred();
@@ -113,6 +113,19 @@ export class ManualSource implements FrameSource {
   stop(): void {
     this.stopped = true;
     this.ended.resolve();
+  }
+}
+
+/** A replay the test drives frame by frame; it reports a clip of `frameCount` frames. */
+export class ManualReplaySource extends ManualSource {
+  override readonly kind: FrameSourceKind = "replay";
+
+  constructor(readonly frameCount: number) {
+    super();
+  }
+
+  conditions(): ReplayConditions {
+    return { kind: "replay", clipName: "clip", frameCount: this.frameCount, pacing: "as-fast-as-possible" };
   }
 }
 

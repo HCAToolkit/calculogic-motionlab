@@ -65,9 +65,15 @@ export type SessionPhase = "waiting" | "warm-up" | "measuring" | "complete";
  */
 export type SessionEnd = "duration" | "source-ended" | "source-failed" | "source-mismatch" | "cancelled";
 
-/** How the clip recorded during the window was finished. Describes the whole clip, not the window. */
+/**
+ * How a clip recorded during the window was finished. Describes the whole
+ * clip, not the window. "unavailable": the session holds no result for the
+ * clip and it was no longer recording or finishing when the session ended, so
+ * its result can't be attributed; never presented as finished.
+ */
 export type RecordingFinalization =
   | { readonly state: "pending"; readonly clipName: string }
+  | { readonly state: "unavailable"; readonly clipName: string }
   | {
       readonly state: "finished";
       readonly clipName: string;
@@ -95,6 +101,10 @@ export interface SessionRecord {
   readonly phase: SessionPhase;
   readonly endedBy: SessionEnd | null;
   readonly firstFrameIndex: number | null;
+  /** Frames the session saw from its source, warm-up and window (not frames after it completed). */
+  readonly sourceFramesSeen: number;
+  /** How many frames the source should deliver in full (a replay's clip length); null when the source has no fixed length or didn't say. */
+  readonly expectedSourceFrames: number | null;
   readonly warmUpFrames: number;
   readonly windowStartMs: number | null;
   readonly windowEndMs: number | null;
@@ -125,7 +135,13 @@ export interface SessionRecord {
     /** Window frames handled while a recorder was active, by clip name. */
     readonly framesByClip: Readonly<Record<string, number>>;
   };
-  readonly finalization: RecordingFinalization | null;
+  /**
+   * One entry per clip with window frames, in the order they were first
+   * recorded. Before the session completes, a clip with no result yet is
+   * "pending"; after, it stays "pending" only if its owner said the clip was
+   * still recording or finishing (settleFinalizations), otherwise "unavailable".
+   */
+  readonly finalizations: readonly RecordingFinalization[];
   readonly configurationChanges: readonly ConfigurationChange[];
   readonly pageHiddenDuringWindow: boolean;
   readonly visibilityChanges: number;
@@ -157,7 +173,10 @@ export class BenchmarkSession {
   private recorderAfter: RecorderCounts | null | undefined = undefined;
   private submitted = 0;
   private readonly framesByClip: Record<string, number> = {};
-  private finalization: RecordingFinalization | null = null;
+  private expectedFrames: number | null = null;
+  /** Results for every clip a frame of this session was recorded into, whenever they arrived. */
+  private readonly clipResults = new Map<string, RecordingFinalization>();
+  private readonly clipsSeen = new Set<string>();
   private readonly changes: ConfigurationChange[] = [];
   private hidden = false;
   private hiddenDuringWindow = false;
@@ -188,9 +207,9 @@ export class BenchmarkSession {
     return this.startMs === null || this.plan.durationMs === null ? null : this.startMs + this.plan.durationMs;
   }
 
-  /** The clip recorded during the window: the clip of the window's last frame, if a recorder was active then. */
-  get windowClipName(): string | null {
-    return this.recorderAfter?.clipName ?? null;
+  /** The clips with window frames, in the order they were first recorded. */
+  get windowClips(): readonly string[] {
+    return Object.keys(this.framesByClip);
   }
 
   /** Adds one delivered frame. Frames after the session completed are ignored. */
@@ -213,6 +232,7 @@ export class BenchmarkSession {
     const inWarmUp =
       this.plan.warmUp.kind === "duration" ? arrival < (this.windowStart as number) : this.seen < this.plan.warmUp.count;
     this.seen++;
+    if (recorder) this.clipsSeen.add(recorder.clipName);
     const previous = this.previous;
     this.previous = { timestampMs: frame.timestampMs, arrivalMs: arrival };
 
@@ -285,12 +305,40 @@ export class BenchmarkSession {
   }
 
   /**
-   * Records the finalization of the clip recorded during the window. Ignored
-   * for any other clip, so a later recording never stands in for this one.
+   * Records how many frames the source should deliver in full (a replay's
+   * frame count), read with the run configuration at the first frame. Only a
+   * session that saw exactly these frames from the first one exhausted its
+   * source.
+   */
+  noteExpectedSourceFrames(count: number): void {
+    this.expectedFrames = count;
+  }
+
+  /**
+   * Records a clip's finalization, in any phase: a recording can be finished
+   * before the session ends (stopped mid-window, a write failure) as well as
+   * after. Ignored for a clip none of this session's frames were recorded
+   * into, so another recording never stands in for this one. A result
+   * replaces an earlier "pending" or "unavailable".
    */
   noteRecordingFinalization(finalization: RecordingFinalization): void {
-    if (finalization.clipName !== this.windowClipName) return;
-    this.finalization = finalization;
+    if (!this.clipsSeen.has(finalization.clipName)) return;
+    const current = this.clipResults.get(finalization.clipName);
+    const isResult = finalization.state === "finished" || finalization.state === "failed";
+    if (!isResult && (current?.state === "finished" || current?.state === "failed")) return;
+    this.clipResults.set(finalization.clipName, finalization);
+  }
+
+  /**
+   * At completion, marks each window clip that has no result: "pending" when
+   * `stillFinishing` says it is still recording or finishing (its result will
+   * follow), otherwise "unavailable".
+   */
+  settleFinalizations(stillFinishing: (clipName: string) => boolean): void {
+    for (const clipName of this.windowClips) {
+      if (this.clipResults.has(clipName)) continue;
+      this.clipResults.set(clipName, { state: stillFinishing(clipName) ? "pending" : "unavailable", clipName });
+    }
   }
 
   get record(): SessionRecord {
@@ -301,6 +349,8 @@ export class BenchmarkSession {
       phase: this.currentPhase,
       endedBy: this.ended,
       firstFrameIndex: this.firstIndex,
+      sourceFramesSeen: this.seen,
+      expectedSourceFrames: this.expectedFrames,
       warmUpFrames: this.warmUpCount,
       windowStartMs: this.windowStart,
       windowEndMs: this.windowEnd,
@@ -324,7 +374,9 @@ export class BenchmarkSession {
         submitted: this.submitted,
         framesByClip: { ...this.framesByClip },
       },
-      finalization: this.finalization,
+      finalizations: this.windowClips.map(
+        (clipName) => this.clipResults.get(clipName) ?? { state: this.currentPhase === "complete" ? "unavailable" : "pending", clipName },
+      ),
       configurationChanges: [...this.changes],
       pageHiddenDuringWindow: this.hiddenDuringWindow,
       visibilityChanges: this.visibilityChanges,

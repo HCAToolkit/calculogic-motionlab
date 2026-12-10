@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { CameraFrameSource } from "../capture/cameraFrameSource";
 import { frameInfoOf } from "../capture/capturedFrame";
 import { BenchmarkSession, browserSessionTimer, LIVE_SESSION_PLAN, SessionDeadline } from "../diagnostics/perception-benchmark.logic";
-import { perceptionBenchmarkReport, type RunConfiguration } from "../diagnostics/perception-benchmark.results";
+import { perceptionBenchmarkReport, sessionOutcome, type RunConfiguration } from "../diagnostics/perception-benchmark.results";
 
 /**
  * Benchmark case A0 (issue #15): the camera source on its own, with a consumer
@@ -28,7 +28,9 @@ export function CameraDeliveryPanel() {
     if (!running) return;
     const id = setInterval(() => {
       const session = last.current?.session;
-      if (session) setStatus(`${session.phase}: ${Math.floor(session.elapsedMs / 1000)} s, ${session.framesInWindow} frames in the window`);
+      if (!session) return;
+      if (session.phase === "waiting") setStatus("Waiting for the first camera frame: the 60 s, warm-up included, starts then.");
+      else setStatus(`${session.phase}: ${Math.floor(session.elapsedMs / 1000)} s, ${session.framesInWindow} frames in the window`);
     }, 500);
     return () => clearInterval(id);
   }, [running]);
@@ -50,7 +52,7 @@ export function CameraDeliveryPanel() {
         else deadline.update();
       });
       session.end("source-ended");
-      setStatus(`Ended (${session.record.endedBy}): ${session.framesInWindow} frames in the window.`);
+      setStatus(`Ended (${sessionOutcome(session.record)}): ${session.framesInWindow} frames in the window.`);
     } catch (error) {
       session.end("source-failed");
       setStatus(`Camera failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -88,7 +90,7 @@ export function CameraDeliveryPanel() {
     <div style={{ padding: 16, maxWidth: 1100 }}>
       <h2>Camera delivery (benchmark case A0)</h2>
       <p className="note">
-        Runs the camera for 60 s and counts delivered frames, excluding the first 5 s. No model runs and no frame is kept, shown or
+        Runs the camera for 60 s from its first frame and counts delivered frames, excluding the first 5 s. No model runs and no frame is kept, shown or
         saved. Close the main app's tab first, so only this page uses the camera.
       </p>
       <div className="control-bar">
