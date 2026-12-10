@@ -52,13 +52,22 @@ export type VmcOutputState =
   | { readonly status: "connected"; readonly url: string }
   | { readonly status: "error"; readonly url: string; readonly error: string };
 
+/** A perception benchmark session (issue #15). Its per-frame progress is read from PerceptionApp.benchmark, not kept here. */
+export type BenchmarkState =
+  | { readonly status: "idle" }
+  | { readonly status: "active"; readonly plan: "live" | "replay" }
+  | { readonly status: "complete"; readonly plan: "live" | "replay"; readonly endedBy: "duration" | "source-ended" | "cancelled" };
+
 export interface AppState {
   readonly source: SourceState;
   readonly provider: ProviderState;
   readonly delegate: InferenceDelegate;
+  /** Whether the provider computes face blendshapes. A run option: changing it reloads the model. */
+  readonly faceBlendshapes: boolean;
   readonly recording: RecordingState;
   readonly replayPacing: ReplayPacing;
   readonly clipStorageSupported: boolean;
   readonly vmcOutput: VmcOutputState;
+  readonly benchmark: BenchmarkState;
   readonly lastError: string | null;
 }

@@ -42,6 +42,25 @@ export interface RunObserver {
 }
 export type ListenerErrorHandler = (error: unknown) => void;
 
+/**
+ * How long one frame's synchronous handling took, step by step, in
+ * milliseconds on the pipeline's clock. Image-free. `inferenceMs` is the
+ * provider's own measurement; `perceptionMs` is the whole provider call
+ * around it (inference plus the provider's conversion of its output).
+ */
+export interface FrameHandling {
+  readonly frame: FrameInfo;
+  readonly inferenceMs: number;
+  readonly perceptionMs: number;
+  readonly measurementMs: number;
+  /** Time spent in each subscribed responsibility, by the name it subscribed under. */
+  readonly responsibilitiesMs: Readonly<Record<string, number>>;
+  /** The whole synchronous call, from receiving the frame to the last listener returning. */
+  readonly handlingMs: number;
+}
+
+export type FrameHandlingObserver = (handling: FrameHandling) => void;
+
 const EMPTY_STATS: PipelineStats = {
   framesProcessed: 0,
   framesMissed: 0,
@@ -58,8 +77,9 @@ const EMPTY_STATS: PipelineStats = {
  */
 export class PerceptionPipeline {
   private readonly measurer = new LandmarkMeasurer();
-  private readonly listeners = new Set<PipelineListener>();
+  private readonly listeners = new Map<string, PipelineListener>();
   private readonly runObservers = new Set<RunObserver>();
+  private readonly handlingObservers = new Set<FrameHandlingObserver>();
   private source: FrameSource | null = null;
   private latestSnapshot: PipelineSnapshot | null = null;
   private currentStats: PipelineStats = EMPTY_STATS;
@@ -67,6 +87,7 @@ export class PerceptionPipeline {
   constructor(
     private provider: PerceptionProvider,
     private readonly onListenerError: ListenerErrorHandler = (error) => console.error(error),
+    private readonly now: () => number = () => performance.now(),
   ) {}
 
   get latest(): PipelineSnapshot | null {
@@ -85,9 +106,28 @@ export class PerceptionPipeline {
     return this.source !== null;
   }
 
-  subscribe(listener: PipelineListener): () => void {
-    this.listeners.add(listener);
-    return () => this.listeners.delete(listener);
+  /**
+   * Adds a listener under a name that says what it does (for example
+   * "preview"). Its time per frame is reported under that name. A name is
+   * unique while subscribed.
+   */
+  subscribe(responsibility: string, listener: PipelineListener): () => void {
+    if (this.listeners.has(responsibility)) throw new Error(`A listener named "${responsibility}" is already subscribed.`);
+    this.listeners.set(responsibility, listener);
+    return () => {
+      if (this.listeners.get(responsibility) === listener) this.listeners.delete(responsibility);
+    };
+  }
+
+  /** The names of the listeners currently subscribed, in delivery order. */
+  get responsibilities(): readonly string[] {
+    return [...this.listeners.keys()];
+  }
+
+  /** Receives the handling timings of every processed frame, after its listeners have run. */
+  observeHandling(observer: FrameHandlingObserver): () => void {
+    this.handlingObservers.add(observer);
+    return () => this.handlingObservers.delete(observer);
   }
 
   observeRuns(observer: RunObserver): () => void {
@@ -135,8 +175,11 @@ export class PerceptionPipeline {
   }
 
   private handle(frame: CapturedFrame): void {
+    const started = this.now();
     const perception = this.provider.process(frame);
+    const perceived = this.now();
     const measurements = this.measurer.measure(perception);
+    const measured = this.now();
 
     const s = this.currentStats;
     this.currentStats = {
@@ -146,12 +189,35 @@ export class PerceptionPipeline {
       meanInferenceMs:
         s.meanInferenceMs === null ? perception.inferenceMs : s.meanInferenceMs * 0.9 + perception.inferenceMs * 0.1,
     };
-    this.latestSnapshot = { frame: frameInfoOf(frame), perception, measurements };
+    const snapshot: PipelineSnapshot = { frame: frameInfoOf(frame), perception, measurements };
+    this.latestSnapshot = snapshot;
 
     const delivery: PipelineDelivery = { frame, perception, measurements };
-    for (const listener of this.listeners) {
+    const responsibilitiesMs: Record<string, number> = {};
+    let previous = measured;
+    for (const [responsibility, listener] of this.listeners) {
       try {
         listener(delivery);
+      } catch (error) {
+        this.onListenerError(error);
+      }
+      const done = this.now();
+      responsibilitiesMs[responsibility] = done - previous;
+      previous = done;
+    }
+
+    if (this.handlingObservers.size === 0) return;
+    const handling: FrameHandling = {
+      frame: snapshot.frame,
+      inferenceMs: perception.inferenceMs,
+      perceptionMs: perceived - started,
+      measurementMs: measured - perceived,
+      responsibilitiesMs,
+      handlingMs: previous - started,
+    };
+    for (const observer of this.handlingObservers) {
+      try {
+        observer(handling);
       } catch (error) {
         this.onListenerError(error);
       }

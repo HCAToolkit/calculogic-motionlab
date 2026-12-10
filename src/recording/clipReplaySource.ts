@@ -1,4 +1,4 @@
-import type { CapturedFrame, FrameConsumer, FrameSource } from "../capture/capturedFrame";
+import type { CapturedFrame, FrameConsumer, FrameSource, ReplayConditions } from "../capture/capturedFrame";
 import { CLIP_FILES, type ClipManifest } from "./clipFormat";
 import { readFile } from "./clipStorage";
 import { validateClipManifest } from "./validateClipManifest";
@@ -34,6 +34,10 @@ export class ClipReplaySource implements FrameSource {
 
   get name(): string {
     return this.clipDir.name;
+  }
+
+  conditions(): ReplayConditions {
+    return { kind: "replay", clipName: this.name, frameCount: this.manifest.frames.length, pacing: this.pacing };
   }
 
   async run(consumer: FrameConsumer): Promise<void> {

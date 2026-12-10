@@ -3,6 +3,7 @@ import { DEFAULT_PRIVACY_MODE, type ViewerPrivacyMode } from "../diagnostics/pri
 import { ControlBar } from "./ControlBar";
 import { InspectorPanel } from "./InspectorPanel";
 import { LandmarkViewer } from "./LandmarkViewer";
+import { PerceptionBenchmarkPanel } from "./perception-benchmark-panel.build";
 import { StatusLine } from "./StatusLine";
 
 export function App() {
@@ -15,6 +16,7 @@ export function App() {
     <div className="app">
       <ControlBar />
       <StatusLine />
+      <PerceptionBenchmarkPanel />
       <main>
         <section className="viewer-column">
           <LandmarkViewer showFace={showFace} selectedKey={selectedKey} privacyMode={privacyMode} />

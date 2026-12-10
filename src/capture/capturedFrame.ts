@@ -58,8 +58,39 @@ export type FrameConsumer = (frame: CapturedFrame) => void | Promise<void>;
 
 export type FrameSourceKind = "camera" | "replay";
 
+/** Track settings as the browser negotiated them. Device and group identifiers are left out. */
+export interface NegotiatedVideoSettings {
+  readonly width?: number;
+  readonly height?: number;
+  readonly frameRate?: number;
+  readonly aspectRatio?: number;
+  readonly resizeMode?: string;
+}
+
+/** The conditions a camera session runs under, kept apart: what was asked for, what the track agreed to, and what the video element shows. */
+export interface CameraConditions {
+  readonly kind: "camera";
+  /** The `ideal` values requested from getUserMedia. */
+  readonly requested: { readonly width: number; readonly height: number; readonly frameRate: number };
+  /** Null until the stream has started. */
+  readonly negotiated: NegotiatedVideoSettings | null;
+  /** The video element's intrinsic size once playing; null until then. */
+  readonly intrinsic: { readonly width: number; readonly height: number } | null;
+}
+
+export interface ReplayConditions {
+  readonly kind: "replay";
+  readonly clipName: string;
+  readonly frameCount: number;
+  readonly pacing: "realtime" | "as-fast-as-possible";
+}
+
+export type SourceConditions = CameraConditions | ReplayConditions;
+
 export interface FrameSource {
   readonly kind: FrameSourceKind;
+  /** The conditions this source runs under, for diagnostics. Image-free and safe to keep. */
+  conditions?(): SourceConditions;
   /**
    * Delivers frames to the consumer, waiting for each delivery to finish.
    * Resolves when the source ends or is stopped. Rejects if the source fails

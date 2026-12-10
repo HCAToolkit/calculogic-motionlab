@@ -212,4 +212,33 @@ describe("CameraFrameSource", () => {
     const frames = await timeline([{ arriveAfterMs: 0, captureTime: 10, mediaTime: 1.5 }]);
     expect(frames[0]?.timing.sourceMediaTimeMs).toBe(1500);
   });
+
+  it("reports requested, negotiated and intrinsic conditions apart, without device identifiers", async () => {
+    const track = {
+      stop: vi.fn(),
+      getSettings: () => ({ width: 640, height: 360, frameRate: 15, aspectRatio: 16 / 9, deviceId: "secret-device", groupId: "secret-group" }),
+    };
+    const stream = { getTracks: () => [track], getVideoTracks: () => [track] } as unknown as MediaStream;
+    const video = Object.assign(new FakeVideo(), { videoWidth: 640, videoHeight: 360 });
+    const media: CameraMedia = {
+      getUserMedia: async () => stream,
+      createVideo: () => video as unknown as HTMLVideoElement,
+      now: () => 0,
+    };
+    const camera = new CameraFrameSource({}, media);
+    expect(camera.conditions()).toEqual({ kind: "camera", requested: { width: 1280, height: 720, frameRate: 30 }, negotiated: null, intrinsic: null });
+
+    const run = camera.run(() => {});
+    await flush();
+    const conditions = camera.conditions();
+    expect(conditions).toEqual({
+      kind: "camera",
+      requested: { width: 1280, height: 720, frameRate: 30 },
+      negotiated: { width: 640, height: 360, frameRate: 15, aspectRatio: 16 / 9 },
+      intrinsic: { width: 640, height: 360 },
+    });
+    expect(JSON.stringify(conditions)).not.toMatch(/secret/);
+    camera.stop();
+    await run;
+  });
 });
