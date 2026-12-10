@@ -184,6 +184,17 @@ Tree: two advisory `TREE_UNEXPECTED_TOP_LEVEL_FOLDER` findings, `bridge/` and `d
 
 Stateful runtime components (`PerceptionApp`, `ClipRecorder`, frame sources, the bridge server) and integrations with other software (VMC/OSC, the bridge client) are the cases most likely to test whether the existing roles describe a real-time application.
 
+## Viewer privacy screen
+
+For streaming or screen sharing while working, the landmark viewer can cover the face. It is a display feature of the viewer only: frames, recordings, replays and observations are unchanged, and nothing about the face leaves the machine because of it.
+
+- **Where:** `diagnostics/privacy-screen.logic.ts` decides what to cover for each displayed snapshot; `drawObservations.ts` paints it over the preview, in the same draw call, so no displayed frame is ever uncovered. The preview and its observations come from the same frame, so the cover matches the image it covers.
+- **What it covers:** an opaque rectangle (not a blur) around the face, from the face landmarks when present, otherwise from the body model's head points (nose, eyes, ears, mouth). The rectangle is padded generously, and taller above the eyes, to include hair and forehead.
+- **Fails closed:** when no face position is known (before the first detection, after a new source starts, or when the face has not been seen for more than 1 s of frame time), the whole preview image is covered and only the landmarks are drawn. Within that second, the last position is held, enlarged.
+- **Face mesh:** not drawn while the screen is on, since the mesh outlines facial features.
+- **Default:** on. A checkbox under the viewer turns it off.
+- **Limits:** a cover drawn from a model's detection is only as good as the detection; the full-image fallback is what makes misses safe. The status line, inspector and benchmark reports show numbers, not images. Anything else on the captured screen (another window, the camera's own preview) is outside the app.
+
 ## Lifetimes and lifecycles
 
 - **Frame images** live only for the duration of their delivery. The pipeline retains image-free snapshots; consumers that need pixels copy them during delivery. This keeps the viewer's image and its landmarks from the same frame.

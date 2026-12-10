@@ -1,11 +1,16 @@
 import type { PipelineSnapshot } from "../application/perceptionPipeline";
 import { observationKey, type LandmarkObservation } from "../perception/observations/landmarkObservations";
 import { LANDMARK_SCHEMAS } from "../perception/observations/landmarkSchemas";
+import type { PrivacyCover } from "./privacy-screen.logic";
 
 export interface OverlayOptions {
   readonly showFace: boolean;
   readonly selectedKey: string | null;
+  /** What to cover for streaming; null when the privacy screen is off. While on, the face mesh is not drawn. */
+  readonly privacy: PrivacyCover | null;
 }
+
+const SCREEN_COLOR = "#202020";
 
 const COLORS: Record<string, string> = {
   body: "#4fc3f7",
@@ -26,11 +31,23 @@ export function drawSnapshot(
   options: OverlayOptions,
 ): void {
   const { width, height } = ctx.canvas;
-  if (preview) ctx.drawImage(preview, 0, 0, width, height);
-  else ctx.clearRect(0, 0, width, height);
+  const privacy = options.privacy;
+  if (privacy?.kind === "full") {
+    // No face position known: the image is not drawn at all.
+    ctx.fillStyle = SCREEN_COLOR;
+    ctx.fillRect(0, 0, width, height);
+  } else {
+    if (preview) ctx.drawImage(preview, 0, 0, width, height);
+    else ctx.clearRect(0, 0, width, height);
+    if (privacy) {
+      const { rect } = privacy;
+      ctx.fillStyle = SCREEN_COLOR;
+      ctx.fillRect(rect.x * width, rect.y * height, rect.width * width, rect.height * height);
+    }
+  }
 
   for (const observation of result.perception.observations) {
-    if (observation.kind === "face" && !options.showFace) continue;
+    if (observation.kind === "face" && (!options.showFace || privacy)) continue;
     const key = observationKey(observation);
     const dimmed = options.selectedKey !== null && options.selectedKey !== key;
     drawObservation(ctx, observation, COLORS[key] ?? "#fff", dimmed, result.measurements.get(key)?.points);
