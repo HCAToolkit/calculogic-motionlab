@@ -4,7 +4,7 @@ import { useAppState, usePerceptionApp } from "./appContext";
 
 export function ControlBar() {
   const app = usePerceptionApp();
-  const { source, provider, delegate, recording, replayPacing, clipStorageSupported, vmcOutput } = useAppState();
+  const { source, provider, delegate, faceBlendshapes, recording, replayPacing, clipStorageSupported, vmcOutput } = useAppState();
   const vmcActive = vmcOutput.status === "connecting" || vmcOutput.status === "connected";
   const idle = source.status === "idle";
   const ready = provider.status === "ready";
@@ -56,6 +56,15 @@ export function ControlBar() {
             <option value="GPU">GPU</option>
             <option value="CPU">CPU (more repeatable)</option>
           </select>
+        </label>
+        <label title="Changing it reloads the model.">
+          <input
+            type="checkbox"
+            checked={faceBlendshapes}
+            disabled={!idle}
+            onChange={(e) => void app.setFaceBlendshapes(e.target.checked)}
+          />
+          Face blendshapes
         </label>
         <label>
           Replay pacing

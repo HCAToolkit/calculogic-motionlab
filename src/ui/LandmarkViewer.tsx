@@ -54,7 +54,7 @@ export function LandmarkViewer({ showFace, selectedKey, privacyMode }: Props) {
     };
     paintNow.current = paint;
 
-    const unsubscribe = app.pipeline.subscribe((delivery) => display.delivered(delivery));
+    const unsubscribe = app.pipeline.subscribe("preview", (delivery) => display.delivered(delivery));
     const unobserveRuns = app.pipeline.observeRuns({
       runStarted: () => {
         display.runStarted();

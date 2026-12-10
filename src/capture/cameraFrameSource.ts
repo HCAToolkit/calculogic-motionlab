@@ -1,4 +1,4 @@
-import type { CapturedFrame, FrameConsumer, FrameSource } from "./capturedFrame";
+import type { CameraConditions, CapturedFrame, FrameConsumer, FrameSource, NegotiatedVideoSettings } from "./capturedFrame";
 
 export interface CameraOptions {
   readonly deviceId?: string;
@@ -39,6 +39,8 @@ export class CameraFrameSource implements FrameSource {
   private stopRequested = false;
   private started = false;
   private finish: (() => void) | null = null;
+  private negotiated: NegotiatedVideoSettings | null = null;
+  private intrinsic: { width: number; height: number } | null = null;
 
   constructor(
     private readonly options: CameraOptions = {},
@@ -58,12 +60,19 @@ export class CameraFrameSource implements FrameSource {
       this.video = video;
       video.srcObject = stream;
       await video.play();
+      this.negotiated = negotiatedSettings(stream);
+      this.intrinsic = video.videoWidth > 0 ? { width: video.videoWidth, height: video.videoHeight } : null;
       if (this.stopRequested) return;
 
       await this.deliverFrames(video, consumer);
     } finally {
       this.release();
     }
+  }
+
+  conditions(): CameraConditions {
+    const { width, height, frameRate } = this.requestedSize();
+    return { kind: "camera", requested: { width, height, frameRate }, negotiated: this.negotiated, intrinsic: this.intrinsic };
   }
 
   stop(): void {
@@ -146,8 +155,14 @@ export class CameraFrameSource implements FrameSource {
     });
   }
 
+  private requestedSize() {
+    const { width = 1280, height = 720, frameRate = 30 } = this.options;
+    return { width, height, frameRate };
+  }
+
   private constraints(): MediaStreamConstraints {
-    const { deviceId, width = 1280, height = 720, frameRate = 30 } = this.options;
+    const { deviceId } = this.options;
+    const { width, height, frameRate } = this.requestedSize();
     return {
       audio: false,
       video: {
@@ -172,4 +187,18 @@ export class CameraFrameSource implements FrameSource {
     this.video = null;
     this.finish = null;
   }
+}
+
+/** The negotiated settings of the stream's video track, without device or group identifiers. */
+function negotiatedSettings(stream: MediaStream): NegotiatedVideoSettings | null {
+  const track = stream.getVideoTracks?.()[0];
+  if (!track?.getSettings) return null;
+  const { width, height, frameRate, aspectRatio, resizeMode } = track.getSettings() as MediaTrackSettings & { resizeMode?: string };
+  return {
+    ...(width !== undefined ? { width } : {}),
+    ...(height !== undefined ? { height } : {}),
+    ...(frameRate !== undefined ? { frameRate } : {}),
+    ...(aspectRatio !== undefined ? { aspectRatio } : {}),
+    ...(resizeMode !== undefined ? { resizeMode } : {}),
+  };
 }

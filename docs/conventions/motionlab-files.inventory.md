@@ -210,6 +210,11 @@ All 20 tests are `allowed-special-case` today and follow their subject. If the s
 | `src/storage-benchmark.host.tsx` | Mounts the development-only benchmark page | `host` | Entry of `storage-benchmark.html`, which `npm run dev` serves; not in the production build |
 | `src/diagnostics/privacy-screen.logic.ts` | Decides the viewer's privacy cover for one displayed frame from that frame's observations | `logic` | Stateless; display only |
 | `src/ui/viewer-display.logic.ts` | The landmark viewer's retained display state: copied pixels, the snapshot they belong to, and discarding them at source boundaries | `logic` | Kept apart from canvas and React so its lifecycle can be tested; whether a stateful UI helper is `logic` is open, as for other stateful components |
+| `src/diagnostics/perception-benchmark.logic.ts` | One benchmark session's measurement window, counters and samples (issue #15) | `logic` | Owns no measurement; aggregates those of the source, pipeline and recorder |
+| `src/diagnostics/perception-benchmark.results.ts` | Session → distributions and a self-contained report | `results` | |
+| `src/ui/perception-benchmark-panel.build.tsx` | Benchmark session controls in the main app; copies the report | `build` | Session lifecycle belongs to `PerceptionApp` |
+| `src/ui/camera-delivery-panel.build.tsx` | Benchmark case A0: runs the camera with a counting consumer, no perception | `build` | Development page |
+| `src/camera-delivery.host.tsx` | Mounts the development-only camera-delivery page | `host` | Entry of `camera-delivery.html`, which `npm run dev` serves; not in the production build |
 
 ## Placement findings
 

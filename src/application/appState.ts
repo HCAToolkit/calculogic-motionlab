@@ -1,3 +1,5 @@
+import type { SessionEnd } from "../diagnostics/perception-benchmark.logic";
+import type { ViewerPrivacyMode } from "../diagnostics/privacy-screen.logic";
 import type { InferenceDelegate } from "../perception/providers/mediapipe/visionRuntime";
 import type { ReplayPacing } from "../recording/clipReplaySource";
 
@@ -52,13 +54,35 @@ export type VmcOutputState =
   | { readonly status: "connected"; readonly url: string }
   | { readonly status: "error"; readonly url: string; readonly error: string };
 
+/** A perception benchmark session (issue #15). Its per-frame progress is read from PerceptionApp.benchmark, not kept here. */
+export type BenchmarkState =
+  | { readonly status: "idle" }
+  | { readonly status: "active"; readonly plan: "live" | "replay" }
+  | {
+      readonly status: "complete";
+      readonly plan: "live" | "replay";
+      readonly endedBy: SessionEnd;
+      /** The clip recorded during the window is still being finished: the report is preliminary until it is. */
+      readonly awaitingFinalization: boolean;
+    };
+
+/** What the landmark viewer shows (docs/ARCHITECTURE.md, "Viewer privacy screen"). Part of a benchmark's run configuration. */
+export interface ViewerOptions {
+  readonly privacyMode: ViewerPrivacyMode;
+  readonly faceMesh: boolean;
+}
+
 export interface AppState {
   readonly source: SourceState;
   readonly provider: ProviderState;
   readonly delegate: InferenceDelegate;
+  /** Whether the provider computes face blendshapes. A run option: changing it reloads the model. */
+  readonly faceBlendshapes: boolean;
   readonly recording: RecordingState;
   readonly replayPacing: ReplayPacing;
   readonly clipStorageSupported: boolean;
   readonly vmcOutput: VmcOutputState;
+  readonly viewer: ViewerOptions;
+  readonly benchmark: BenchmarkState;
   readonly lastError: string | null;
 }
