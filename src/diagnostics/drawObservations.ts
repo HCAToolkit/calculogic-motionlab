@@ -6,7 +6,7 @@ import type { PrivacyCover } from "./privacy-screen.logic";
 export interface OverlayOptions {
   readonly showFace: boolean;
   readonly selectedKey: string | null;
-  /** What to cover for streaming; null when the privacy screen is off. While on, the face mesh is not drawn. */
+  /** What to cover (see privacy-screen.logic.ts); null when nothing is covered. While anything is covered, the face mesh is not drawn. */
   readonly privacy: PrivacyCover | null;
 }
 
@@ -20,7 +20,9 @@ const COLORS: Record<string, string> = {
 };
 
 /**
- * Draws a frame preview and the observations made on that same frame. Point
+ * Draws a frame preview and the observations made on that same frame. The
+ * preview is drawn only when `preview` is given and the cover isn't full; a
+ * region cover is filled after the image, in the same call. Point
  * opacity follows the model's visibility where the model reports one; points
  * the app measured as off-image are drawn hollow.
  */
@@ -33,7 +35,7 @@ export function drawSnapshot(
   const { width, height } = ctx.canvas;
   const privacy = options.privacy;
   if (privacy?.kind === "full") {
-    // No face position known: the image is not drawn at all.
+    // The image is not drawn at all.
     ctx.fillStyle = SCREEN_COLOR;
     ctx.fillRect(0, 0, width, height);
   } else {

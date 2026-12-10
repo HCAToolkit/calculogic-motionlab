@@ -186,14 +186,36 @@ Stateful runtime components (`PerceptionApp`, `ClipRecorder`, frame sources, the
 
 ## Viewer privacy screen
 
-For streaming or screen sharing while working, the landmark viewer can cover the face. It is a display feature of the viewer only: frames, recordings, replays and observations are unchanged, and nothing about the face leaves the machine because of it.
+For streaming or screen sharing while working, the landmark viewer can hide camera pixels. It is a display feature of the viewer only: frames, recordings, replays and observations are unchanged, and nothing about the face leaves the machine because of it.
 
-- **Where:** `diagnostics/privacy-screen.logic.ts` decides what to cover for each displayed snapshot; `drawObservations.ts` paints it over the preview, in the same draw call, so no displayed frame is ever uncovered. The preview and its observations come from the same frame, so the cover matches the image it covers.
-- **What it covers:** an opaque rectangle (not a blur) around the face, from the face landmarks when present, otherwise from the body model's head points (nose, eyes, ears, mouth). The rectangle is padded generously, and taller above the eyes, to include hair and forehead.
-- **Fails closed:** when no face position is known (before the first detection, after a new source starts, or when the face has not been seen for more than 1 s of frame time), the whole preview image is covered and only the landmarks are drawn. Within that second, the last position is held, enlarged.
-- **Face mesh:** not drawn while the screen is on, since the mesh outlines facial features.
-- **Default:** on. A checkbox under the viewer turns it off.
-- **Limits:** a cover drawn from a model's detection is only as good as the detection; the full-image fallback is what makes misses safe. The status line, inspector and benchmark reports show numbers, not images. Anything else on the captured screen (another window, the camera's own preview) is outside the app.
+**Modes** (a "Camera image" selector under the viewer):
+
+| Mode | What the viewer draws | Strength |
+|---|---|---|
+| Hidden (landmarks only), **the default** | landmarks on an opaque background; never camera pixels | does not depend on detection |
+| Face covered | the camera image with an opaque rectangle over the detected face; the whole image covered when the face can't be placed reliably | **best effort**: only as good as the detection in that frame |
+| Shown | the uncovered image | none |
+
+The face mesh is not drawn in either covering mode, since it outlines facial features.
+
+**Ownership:**
+- `diagnostics/privacy-screen.logic.ts` decides the cover for one displayed frame. It is stateless: a cover is placed only from that frame's own observations. There is no hold of a last-known position, since the face can move outside it while detection is lost.
+- `ui/viewer-display.logic.ts` owns what the viewer retains (the copied pixels and the snapshot they belong to) and when it is discarded. `LandmarkViewer.tsx` wires it to the pipeline and the canvas.
+- `drawObservations.ts` paints the cover in the same call as the image: the image is not drawn at all for a full cover, and a region is filled immediately after it. A frame is therefore never painted before its cover is decided. Whether a region actually hides the face depends on detection.
+
+**Face-cover geometry** (conservative; anything else covers the whole image):
+- frame dimensions finite and positive;
+- the face mesh: complete (every point of its schema), every coordinate finite, a span of at least 3% of the image height in both axes, a width-to-height ratio within 1:4 to 4:1, and a centre inside the image. Padded to a square 1.5 × the larger span, shifted up for hair and forehead;
+- otherwise the body model's head points: the nose, at least one point on each side (eye or ear) and a mouth point, each with a model-reported visibility of at least 0.5 (unreported visibility does not count), passing the same span, ratio and centre checks. Padded 2.4 ×.
+
+**Source boundaries.** The pipeline tells run observers when a run starts and ends (`PerceptionPipeline.observeRuns`), rather than the viewer inferring a new source from timestamps. At either boundary the viewer discards its copied pixels, so a stopped or previous source's image is never drawn again in any mode. After a source stops, its last landmarks stay on screen without the image. At a run's start the previous snapshot is dropped too.
+
+**Mode changes** take effect on the next animation frame, including for a frame already on screen: the cover is computed at draw time for the selected mode.
+
+**Limits:**
+- Face cover can expose the face when the model places it wrongly in a frame: a confident but wrong detection passes the checks. Landmarks only is the mode to rely on when camera pixels aren't needed.
+- The status line, inspector and benchmark reports show numbers, not images. Anything else on the captured screen (another window, the camera's own preview) is outside the app.
+- Verified by unit and rendering-level tests with synthetic landmarks. On a real face it needs the owner's check with a private local recording (README), not a live stream.
 
 ## Lifetimes and lifecycles
 

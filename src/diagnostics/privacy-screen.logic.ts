@@ -2,12 +2,27 @@ import type { LandmarkObservation, LandmarkPoint } from "../perception/observati
 import { LANDMARK_SCHEMAS } from "../perception/observations/landmarkSchemas";
 
 /**
- * Decides what the landmark viewer covers so the face stays hidden on a
- * streamed or shared screen (docs/ARCHITECTURE.md, "Viewer privacy screen").
- * Display only: it never changes frames, recordings or observations.
+ * Decides how much of the camera image the landmark viewer may show, so the
+ * face can stay hidden on a streamed or shared screen (docs/ARCHITECTURE.md,
+ * "Viewer privacy screen"). Display only: it never changes frames,
+ * recordings or observations.
  *
- * Fails closed: when no face position is known, the whole image is covered.
+ * Stateless and per frame: a cover is placed only from the displayed frame's
+ * own observations, and only when their geometry passes conservative checks.
+ * Otherwise the whole image is covered. A placed cover is best effort: it is
+ * only as accurate as the detection it is placed from.
  */
+
+/** How the viewer treats camera pixels. */
+export type ViewerPrivacyMode =
+  /** No camera pixels are drawn, only landmarks. The default. */
+  | "landmarks-only"
+  /** The camera image with an opaque cover over the detected face: best effort. */
+  | "face-cover"
+  /** The uncovered camera image. */
+  | "off";
+
+export const DEFAULT_PRIVACY_MODE: ViewerPrivacyMode = "landmarks-only";
 
 /** A rectangle in image-normalized coordinates (0..1 across the source image). */
 export interface NormalizedRect {
@@ -17,22 +32,23 @@ export interface NormalizedRect {
   readonly height: number;
 }
 
+/** Why the whole image is covered. */
+export type FullCoverReason = "landmarks-only" | "no-reliable-face" | "invalid-frame";
+
 export type PrivacyCover =
-  | { readonly kind: "region"; readonly rect: NormalizedRect; readonly basis: "face" | "body-head" | "held" }
-  | { readonly kind: "full" };
+  | { readonly kind: "region"; readonly rect: NormalizedRect; readonly basis: "face" | "body-head" }
+  | { readonly kind: "full"; readonly reason: FullCoverReason };
 
-/** How long a last-known face position is held when the face is not detected, in frame time. */
-export const HOLD_MS = 1000;
-/** Body points count only when the model reports at least this visibility (or reports none). */
+/** Body points count only when the model reports a visibility of at least this. Unreported visibility does not count. */
 const MIN_VISIBILITY = 0.5;
+/** The smallest span, in each axis, that a face's points may have, as a fraction of the image height. */
+const MIN_SPAN = 0.03;
+/** The largest ratio between a face's width and height spans (in pixels) before its geometry is rejected. */
+const MAX_SPAN_RATIO = 4;
 
-const BODY_HEAD_POINTS = [
-  "nose",
-  "left_eye_inner", "left_eye", "left_eye_outer",
-  "right_eye_inner", "right_eye", "right_eye_outer",
-  "left_ear", "right_ear",
-  "mouth_left", "mouth_right",
-] as const;
+const LEFT_HEAD_POINTS = ["left_eye_inner", "left_eye", "left_eye_outer", "left_ear"] as const;
+const RIGHT_HEAD_POINTS = ["right_eye_inner", "right_eye", "right_eye_outer", "right_ear"] as const;
+const MOUTH_POINTS = ["mouth_left", "mouth_right"] as const;
 
 interface Bounds {
   readonly minX: number;
@@ -41,8 +57,9 @@ interface Bounds {
   readonly maxY: number;
 }
 
-function bounds(points: readonly LandmarkPoint[]): Bounds | null {
-  if (points.length === 0) return null;
+const finitePoint = (p: LandmarkPoint) => Number.isFinite(p.x) && Number.isFinite(p.y);
+
+function bounds(points: readonly LandmarkPoint[]): Bounds {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const p of points) {
     minX = Math.min(minX, p.x);
@@ -51,6 +68,21 @@ function bounds(points: readonly LandmarkPoint[]): Bounds | null {
     maxY = Math.max(maxY, p.y);
   }
   return { minX, minY, maxX, maxY };
+}
+
+/**
+ * Whether bounds look like a face in the image: a span of at least MIN_SPAN
+ * in both axes, a plausible width-to-height ratio, and a centre inside the
+ * image. `aspect` is width / height.
+ */
+function plausibleFace(b: Bounds, aspect: number): boolean {
+  const spanX = (b.maxX - b.minX) * aspect; // in units of image height
+  const spanY = b.maxY - b.minY;
+  if (spanX < MIN_SPAN || spanY < MIN_SPAN) return false;
+  if (spanX / spanY > MAX_SPAN_RATIO || spanY / spanX > MAX_SPAN_RATIO) return false;
+  const cx = (b.minX + b.maxX) / 2;
+  const cy = (b.minY + b.maxY) / 2;
+  return cx >= 0 && cx <= 1 && cy >= 0 && cy <= 1;
 }
 
 /**
@@ -68,59 +100,77 @@ function cover(b: Bounds, side: number, above: number, aspect: number): Normaliz
   return { x: cx - sizeX / 2, y: cy - sizeY / 2, width: sizeX, height: sizeY };
 }
 
-/** The face's cover for one frame's observations, or null when no face position is known in them. */
-export function faceCover(observations: readonly LandmarkObservation[], aspect: number): PrivacyCover | null {
-  const face = observations.find((o) => o.kind === "face");
-  const faceBounds = face ? bounds(face.image.points) : null;
-  if (faceBounds) return { kind: "region", rect: cover(faceBounds, 1.5, 0.08, aspect), basis: "face" };
-
-  const body = observations.find((o) => o.kind === "body");
-  if (body) {
-    const names = LANDMARK_SCHEMAS[body.image.schema].pointNames;
-    const head = BODY_HEAD_POINTS.map((name) => body.image.points[names.indexOf(name)]).filter(
-      (p): p is LandmarkPoint => p !== undefined && (p.model.visibility ?? 1) >= MIN_VISIBILITY,
-    );
-    // Fewer than three head points can't place a face reliably.
-    const headBounds = head.length >= 3 ? bounds(head) : null;
-    // Head points span roughly the eyes to the mouth and ear to ear: pad more than the mesh.
-    if (headBounds) return { kind: "region", rect: cover(headBounds, 2.4, 0.12, aspect), basis: "body-head" };
-  }
-  return null;
-}
-
-function enlarge(rect: NormalizedRect, factor: number): NormalizedRect {
-  const width = rect.width * factor;
-  const height = rect.height * factor;
-  return { x: rect.x - (width - rect.width) / 2, y: rect.y - (height - rect.height) / 2, width, height };
+/** The face mesh's bounds, when the mesh is complete, finite and face-shaped. */
+function faceMeshBounds(face: LandmarkObservation, aspect: number): Bounds | null {
+  const points = face.image.points;
+  if (points.length !== LANDMARK_SCHEMAS[face.image.schema].pointCount) return null;
+  if (!points.every(finitePoint)) return null;
+  const b = bounds(points);
+  return plausibleFace(b, aspect) ? b : null;
 }
 
 /**
- * Tracks the cover across displayed frames: holds the last position briefly
- * when detection drops, and covers everything when no position is known.
+ * The body model's head-point bounds, when they are distributed across the
+ * face: the nose, a point on each side and a mouth point, each with a
+ * reported visibility of at least MIN_VISIBILITY.
  */
-export class PrivacyScreen {
-  private last: { rect: NormalizedRect; timestampMs: number } | null = null;
-  private lastTimestampMs: number | null = null;
+function bodyHeadBounds(body: LandmarkObservation, aspect: number): Bounds | null {
+  const names = LANDMARK_SCHEMAS[body.image.schema].pointNames;
+  const reliable = (name: string): LandmarkPoint | null => {
+    const p = body.image.points[names.indexOf(name)];
+    if (!p || !finitePoint(p)) return null;
+    const visibility = p.model.visibility;
+    return visibility !== undefined && visibility >= MIN_VISIBILITY ? p : null;
+  };
+  const pick = (group: readonly string[]) => group.map(reliable).filter((p): p is LandmarkPoint => p !== null);
+  const nose = reliable("nose");
+  const left = pick(LEFT_HEAD_POINTS);
+  const right = pick(RIGHT_HEAD_POINTS);
+  const mouth = pick(MOUTH_POINTS);
+  if (!nose || left.length === 0 || right.length === 0 || mouth.length === 0) return null;
+  const b = bounds([nose, ...left, ...right, ...mouth]);
+  return plausibleFace(b, aspect) ? b : null;
+}
 
-  /** The cover for one displayed frame. Frame time going backwards means a new source: positions are forgotten. */
-  coverFor(observations: readonly LandmarkObservation[], timestampMs: number, aspect: number): PrivacyCover {
-    if (this.lastTimestampMs !== null && timestampMs < this.lastTimestampMs) this.last = null;
-    this.lastTimestampMs = timestampMs;
-
-    const found = faceCover(observations, aspect);
-    if (found && found.kind === "region") {
-      this.last = { rect: found.rect, timestampMs };
-      return found;
-    }
-    if (this.last && timestampMs - this.last.timestampMs <= HOLD_MS) {
-      return { kind: "region", rect: enlarge(this.last.rect, 1.3), basis: "held" };
-    }
-    this.last = null;
-    return { kind: "full" };
+/**
+ * The face cover for one frame in "face-cover" mode: a region when the
+ * frame's own observations place the face reliably, otherwise the whole image.
+ */
+export function faceCover(
+  observations: readonly LandmarkObservation[],
+  frameWidth: number,
+  frameHeight: number,
+): PrivacyCover {
+  if (!(Number.isFinite(frameWidth) && Number.isFinite(frameHeight) && frameWidth > 0 && frameHeight > 0)) {
+    return { kind: "full", reason: "invalid-frame" };
   }
+  const aspect = frameWidth / frameHeight;
 
-  reset(): void {
-    this.last = null;
-    this.lastTimestampMs = null;
+  const face = observations.find((o) => o.kind === "face");
+  const meshBounds = face ? faceMeshBounds(face, aspect) : null;
+  if (meshBounds) return { kind: "region", rect: cover(meshBounds, 1.5, 0.08, aspect), basis: "face" };
+
+  const body = observations.find((o) => o.kind === "body");
+  const headBounds = body ? bodyHeadBounds(body, aspect) : null;
+  // Head points span roughly the eyes to the mouth and ear to ear: pad more than the mesh.
+  if (headBounds) return { kind: "region", rect: cover(headBounds, 2.4, 0.12, aspect), basis: "body-head" };
+
+  return { kind: "full", reason: "no-reliable-face" };
+}
+
+/** What the viewer covers for one displayed frame in a mode; null when nothing is covered ("off"). */
+export function privacyCoverFor(
+  mode: ViewerPrivacyMode,
+  observations: readonly LandmarkObservation[],
+  frameWidth: number,
+  frameHeight: number,
+): PrivacyCover | null {
+  switch (mode) {
+    case "off":
+      return null;
+    case "landmarks-only":
+      return { kind: "full", reason: "landmarks-only" };
+    case "face-cover":
+      return faceCover(observations, frameWidth, frameHeight);
   }
 }

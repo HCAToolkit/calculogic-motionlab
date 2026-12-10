@@ -208,6 +208,8 @@ All 20 tests are `allowed-special-case` today and follow their subject. If the s
 | `src/ui/storage-benchmark-panel.build.tsx` | Benchmark page controls; starts a run and shows its progress | `build` | The run sequence and cleanup belong to `storage-benchmark.logic.ts` |
 | `src/ui/storage-benchmark-table.results.tsx` | Benchmark summary table | `results` | |
 | `src/storage-benchmark.host.tsx` | Mounts the development-only benchmark page | `host` | Entry of `storage-benchmark.html`, which `npm run dev` serves; not in the production build |
+| `src/diagnostics/privacy-screen.logic.ts` | Decides the viewer's privacy cover for one displayed frame from that frame's observations | `logic` | Stateless; display only |
+| `src/ui/viewer-display.logic.ts` | The landmark viewer's retained display state: copied pixels, the snapshot they belong to, and discarding them at source boundaries | `logic` | Kept apart from canvas and React so its lifecycle can be tested; whether a stateful UI helper is `logic` is open, as for other stateful components |
 
 ## Placement findings
 
