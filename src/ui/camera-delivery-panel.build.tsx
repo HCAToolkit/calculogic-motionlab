@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { CameraFrameSource } from "../capture/cameraFrameSource";
 import { frameInfoOf } from "../capture/capturedFrame";
-import { BenchmarkSession, LIVE_SESSION_PLAN } from "../diagnostics/perception-benchmark.logic";
+import { BenchmarkSession, browserSessionTimer, LIVE_SESSION_PLAN, SessionDeadline } from "../diagnostics/perception-benchmark.logic";
 import { perceptionBenchmarkReport, type RunConfiguration } from "../diagnostics/perception-benchmark.results";
 
 /**
@@ -36,6 +36,8 @@ export function CameraDeliveryPanel() {
   const run = async () => {
     const camera = new CameraFrameSource();
     const session = new BenchmarkSession(LIVE_SESSION_PLAN);
+    // The planned duration ends the session even if the camera stops delivering.
+    const deadline = new SessionDeadline(session, browserSessionTimer, () => camera.stop());
     session.noteVisibility(document.hidden);
     last.current = { session, camera };
     setCopied(false);
@@ -45,13 +47,15 @@ export function CameraDeliveryPanel() {
       await camera.run((frame) => {
         session.addFrame({ frame: frameInfoOf(frame), recorder: null });
         if (session.phase === "complete") camera.stop();
+        else deadline.update();
       });
       session.end("source-ended");
-      setStatus(`Complete (${session.record.endedBy}): ${session.framesInWindow} frames in the window.`);
+      setStatus(`Ended (${session.record.endedBy}): ${session.framesInWindow} frames in the window.`);
     } catch (error) {
-      session.end("source-ended");
-      setStatus(`Stopped: ${error instanceof Error ? error.message : String(error)}`);
+      session.end("source-failed");
+      setStatus(`Camera failed: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
+      deadline.cancel();
       setRunning(false);
     }
   };
@@ -66,14 +70,14 @@ export function CameraDeliveryPanel() {
       faceBlendshapes: null,
       recording: false,
       vmcOutput: "off",
+      viewer: null,
       responsibilities: [],
       provider: null,
     };
     const report = perceptionBenchmarkReport(current.session.record, {
       createdAt: new Date().toISOString(),
       userAgent: navigator.userAgent,
-      label,
-      note,
+      annotation: { label, note },
       run,
     });
     await navigator.clipboard.writeText(JSON.stringify(report, null, 2));

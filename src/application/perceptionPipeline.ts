@@ -194,17 +194,17 @@ export class PerceptionPipeline {
 
     const delivery: PipelineDelivery = { frame, perception, measurements };
     const responsibilitiesMs: Record<string, number> = {};
-    let previous = measured;
     for (const [responsibility, listener] of this.listeners) {
+      // Timed around the call alone, so the pipeline's own bookkeeping isn't attributed to a listener.
+      const invoked = this.now();
       try {
         listener(delivery);
       } catch (error) {
         this.onListenerError(error);
       }
-      const done = this.now();
-      responsibilitiesMs[responsibility] = done - previous;
-      previous = done;
+      responsibilitiesMs[responsibility] = this.now() - invoked;
     }
+    const handled = this.now();
 
     if (this.handlingObservers.size === 0) return;
     const handling: FrameHandling = {
@@ -213,7 +213,7 @@ export class PerceptionPipeline {
       perceptionMs: perceived - started,
       measurementMs: measured - perceived,
       responsibilitiesMs,
-      handlingMs: previous - started,
+      handlingMs: handled - started,
     };
     for (const observer of this.handlingObservers) {
       try {

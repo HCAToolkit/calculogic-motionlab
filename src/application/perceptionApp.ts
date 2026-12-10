@@ -1,6 +1,16 @@
 import { CameraFrameSource } from "../capture/cameraFrameSource";
 import type { FrameSource } from "../capture/capturedFrame";
-import { BenchmarkSession, LIVE_SESSION_PLAN, REPLAY_SESSION_PLAN } from "../diagnostics/perception-benchmark.logic";
+import {
+  BenchmarkSession,
+  browserSessionTimer,
+  LIVE_SESSION_PLAN,
+  REPLAY_SESSION_PLAN,
+  SessionDeadline,
+  type RecordingFinalization,
+  type SessionEnd,
+  type SessionTimer,
+} from "../diagnostics/perception-benchmark.logic";
+import { DEFAULT_PRIVACY_MODE } from "../diagnostics/privacy-screen.logic";
 import {
   perceptionBenchmarkReport,
   type PerceptionBenchmarkReport,
@@ -15,7 +25,7 @@ import { ClipReplaySource, type ReplayPacing } from "../recording/clipReplaySour
 import { isClipStorageSupported, pickDirectory } from "../recording/clipStorage";
 import { handPoseMessage } from "../integrations/vmc/handPoseMessage";
 import { VmcBridgeClient, type VmcBridgeStatus } from "../integrations/vmc/vmcBridgeClient";
-import type { AppState } from "./appState";
+import type { AppState, ViewerOptions } from "./appState";
 import { HandMotionStage } from "./handMotionStage";
 import { PerceptionPipeline } from "./perceptionPipeline";
 import { StateStore } from "./stateStore";
@@ -43,8 +53,8 @@ export interface ProviderOptions {
 export interface BenchmarkReportContext {
   readonly createdAt: string;
   readonly userAgent: string;
-  readonly label: string;
-  readonly note: string;
+  /** The owner's free text, kept apart from the measured run configuration. */
+  readonly annotation: { readonly label: string; readonly note: string };
 }
 
 /** Everything PerceptionApp creates or touches outside itself. Injected in tests. */
@@ -56,6 +66,8 @@ export interface PerceptionAppDependencies {
   createRecorder(parent: FileSystemDirectoryHandle): Promise<ClipRecorderLike>;
   createVmcBridge(url: string, onStatus: (status: VmcBridgeStatus) => void): VmcBridgeLike;
   readonly clipStorageSupported: boolean;
+  /** Clock and timers for benchmark sessions; the browser's when absent. */
+  readonly sessionTimer?: SessionTimer;
 }
 
 export const browserDependencies = (): PerceptionAppDependencies => ({
@@ -72,6 +84,9 @@ export const browserDependencies = (): PerceptionAppDependencies => ({
 });
 
 type RecordingCancelReason = "user" | "source-stopped";
+
+/** The recorder's pipeline responsibility: a frame was offered to the recorder when this listener ran for it. */
+const RECORDER_SUBMISSION = "recorder-submission";
 
 /** One startRecording call. Only the operation that is still pending may change recording state. */
 interface PendingRecordingStart {
@@ -106,9 +121,12 @@ export class PerceptionApp {
   private benchmarkSession: BenchmarkSession | null = null;
   /** The run configuration, as it was at the benchmark session's first frame. */
   private benchmarkRun: RunConfiguration | null = null;
-  private unobserveBenchmark: (() => void) | null = null;
+  /** Releases the current session's observers and deadline. */
+  private releaseBenchmark: (() => void) | null = null;
+  private readonly sessionTimer: SessionTimer;
 
   constructor(private readonly deps: PerceptionAppDependencies = browserDependencies()) {
+    this.sessionTimer = deps.sessionTimer ?? browserSessionTimer;
     const delegate: InferenceDelegate = "GPU";
     const faceBlendshapes = true;
     const provider = deps.createProvider({ delegate, faceBlendshapes });
@@ -122,6 +140,7 @@ export class PerceptionApp {
       replayPacing: "realtime",
       clipStorageSupported: deps.clipStorageSupported,
       vmcOutput: { status: "off" },
+      viewer: { privacyMode: DEFAULT_PRIVACY_MODE, faceMesh: true },
       benchmark: { status: "idle" },
       lastError: null,
     });
@@ -273,13 +292,17 @@ export class PerceptionApp {
       started = true;
       onFirstFrame();
     });
+    let failed = false;
     this.pipeline
       .run(source)
-      .catch((error: unknown) => this.fail(`${kind === "camera" ? "Camera" : "Replay"} stopped: ${message(error)}`))
+      .catch((error: unknown) => {
+        failed = true;
+        this.fail(`${kind === "camera" ? "Camera" : "Replay"} stopped: ${message(error)}`);
+      })
       .finally(async () => {
         unsubscribe();
         this.activeSource = null;
-        this.endBenchmark("source-ended");
+        this.endBenchmark(failed ? "source-failed" : "source-ended");
         // No frames, no fresh hand state: don't leave the last solve looking current.
         this.handMotion.reset();
         await this.stopRecording("source-stopped");
@@ -332,7 +355,7 @@ export class PerceptionApp {
 
     this.pendingRecordingStart = null;
     this.recorder = recorder;
-    this.unsubscribeRecorder = this.pipeline.subscribe("recorder-submission", ({ frame, perception }) => {
+    this.unsubscribeRecorder = this.pipeline.subscribe(RECORDER_SUBMISSION, ({ frame, perception }) => {
       try {
         recorder.capture(frame, perception);
       } catch (error) {
@@ -356,18 +379,20 @@ export class PerceptionApp {
     this.unsubscribeRecorder?.();
     this.unsubscribeRecorder = null;
     this.state.update({ recording: { status: "finishing", clipName: recorder.clipName } });
-    const benchmark = this.benchmarkSession;
-    const finishStarted = performance.now();
+    // No more frames reach the recorder: its admitted count is final.
+    const accepted = recorder.progress.framesCaptured;
+    const finishStarted = this.sessionTimer.now();
     try {
       const result = await recorder.finish();
-      if (benchmark && benchmark === this.benchmarkSession && benchmark.phase === "complete") {
-        benchmark.noteRecordingFinished({
-          status: result.status,
-          framesCommitted: result.framesCaptured,
-          framesSkipped: result.framesSkipped,
-          durationMs: performance.now() - finishStarted,
-        });
-      }
+      this.noteBenchmarkFinalization({
+        state: "finished",
+        clipName: recorder.clipName,
+        status: result.status,
+        framesCommitted: result.framesCaptured,
+        framesSkipped: result.framesSkipped,
+        framesAbandoned: Math.max(0, accepted - result.framesCaptured),
+        durationMs: this.sessionTimer.now() - finishStarted,
+      });
       const describe = (f: RecordingFailure) =>
         `${f.operation}${f.frameIndex !== undefined ? ` (frame ${f.frameIndex})` : ""}: ${f.name}: ${f.message}`;
       const failure = result.failure
@@ -383,6 +408,12 @@ export class PerceptionApp {
         },
       });
     } catch (error) {
+      this.noteBenchmarkFinalization({
+        state: "failed",
+        clipName: recorder.clipName,
+        error: message(error),
+        durationMs: this.sessionTimer.now() - finishStarted,
+      });
       this.state.update({ recording: { status: "idle" } });
       this.fail(`Saving the clip failed: ${message(error)}`);
     }
@@ -400,13 +431,22 @@ export class PerceptionApp {
     return this.recorder?.progress ?? null;
   }
 
+  // ---- viewer ---------------------------------------------------------------
+
+  /** Changes what the landmark viewer shows. A benchmark session records the change. */
+  setViewerOptions(change: Partial<ViewerOptions>): void {
+    this.state.update({ viewer: { ...this.state.getState().viewer, ...change } });
+  }
+
   // ---- benchmark ------------------------------------------------------------
 
   /**
    * Starts a benchmark session (issue #15). It begins at the next processed
-   * frame. "live": 60 s with a 5 s warm-up, then the source is stopped; start
-   * the camera (and recording, for case B) first or after. "replay": arm it
-   * before starting the replay, so every case excludes the same first frames.
+   * frame, which must come from the plan's kind of source. "live": the camera,
+   * 60 s with a 5 s warm-up, enforced by a deadline; then the camera is
+   * stopped. Start the camera (and recording, for case B) before or after.
+   * "replay": a replay, armed before it starts, so every case excludes the
+   * same first frames.
    */
   startBenchmark(plan: "live" | "replay"): void {
     if (this.state.getState().benchmark.status === "active") return this.fail("A benchmark session is already running.");
@@ -417,16 +457,45 @@ export class PerceptionApp {
     if (plan === "live" && source.status !== "idle" && !(source.status === "running" && source.kind === "camera")) {
       return this.fail("The live benchmark measures the camera: stop the replay first.");
     }
-    this.unobserveBenchmark?.();
-    const session = new BenchmarkSession(plan === "live" ? LIVE_SESSION_PLAN : REPLAY_SESSION_PLAN);
+    this.releaseBenchmark?.();
+    const session = new BenchmarkSession(plan === "live" ? LIVE_SESSION_PLAN : REPLAY_SESSION_PLAN, () => this.sessionTimer.now());
     this.benchmarkSession = session;
     this.benchmarkRun = null;
-    this.unobserveBenchmark = this.pipeline.observeHandling((handling) => {
-      if (this.benchmarkSession !== session) return;
-      if (session.phase === "waiting") this.benchmarkRun = this.runConfiguration();
-      session.addFrame({ frame: handling.frame, processing: handling, recorder: this.recorder?.progress ?? null });
-      if (session.phase === "complete") this.settleBenchmark(session);
+
+    const deadline = new SessionDeadline(session, this.sessionTimer, () => this.settleBenchmark(session));
+    const unobserveHandling = this.pipeline.observeHandling((handling) => {
+      if (this.benchmarkSession !== session || session.phase === "complete") return;
+      if (session.phase === "waiting") {
+        if (this.activeSource?.kind !== session.plan.source) {
+          session.end("source-mismatch");
+          this.settleBenchmark(session);
+          return;
+        }
+        this.benchmarkRun = this.runConfiguration();
+      }
+      session.addFrame({
+        frame: handling.frame,
+        processing: handling,
+        recorder: this.recorder?.progress ?? null,
+        submittedToRecorder: RECORDER_SUBMISSION in handling.responsibilitiesMs,
+      });
+      // Complete by this frame, or by the clock if the frame arrived late.
+      if (session.expire()) this.settleBenchmark(session);
+      else deadline.update();
     });
+    let settings = this.runSettings();
+    const unsubscribeState = this.state.subscribe(() => {
+      const next = this.runSettings();
+      for (const key of Object.keys(next) as (keyof typeof next)[]) {
+        if (next[key] !== settings[key]) session.noteConfigurationChange(key);
+      }
+      settings = next;
+    });
+    this.releaseBenchmark = () => {
+      unobserveHandling();
+      unsubscribeState();
+      deadline.cancel();
+    };
     this.state.update({ benchmark: { status: "active", plan }, lastError: null });
   }
 
@@ -445,14 +514,14 @@ export class PerceptionApp {
     return this.benchmarkSession;
   }
 
-  /** The current or last session's report, or null when no session has started. */
+  /** The current or last session's report, or null when no session has started. Preliminary until the session and its clip are settled. */
   benchmarkReport(context: BenchmarkReportContext): PerceptionBenchmarkReport | null {
     const session = this.benchmarkSession;
     if (!session) return null;
     return perceptionBenchmarkReport(session.record, { ...context, run: this.benchmarkRun ?? this.runConfiguration() });
   }
 
-  private endBenchmark(reason: "source-ended" | "cancelled"): void {
+  private endBenchmark(reason: Exclude<SessionEnd, "duration">): void {
     const session = this.benchmarkSession;
     if (!session || session.phase === "complete") return;
     session.end(reason);
@@ -460,18 +529,50 @@ export class PerceptionApp {
   }
 
   private settleBenchmark(session: BenchmarkSession): void {
-    this.unobserveBenchmark?.();
-    this.unobserveBenchmark = null;
+    if (this.benchmarkSession !== session) return;
+    this.releaseBenchmark?.();
+    this.releaseBenchmark = null;
     const { benchmark, source } = this.state.getState();
     const plan = benchmark.status === "idle" ? "live" : benchmark.plan;
     const endedBy = session.record.endedBy ?? "cancelled";
-    this.state.update({ benchmark: { status: "complete", plan, endedBy } });
+    // The window's clip is still recording or finishing: its finalization is pending.
+    const clipName = session.windowClipName;
+    const awaitingFinalization = clipName !== null && this.recorderClipName === clipName;
+    if (awaitingFinalization) session.noteRecordingFinalization({ state: "pending", clipName });
+    this.state.update({ benchmark: { status: "complete", plan, endedBy, awaitingFinalization } });
     // A live session that reached its duration stops the camera, so a recording finishes outside the window.
     if (endedBy === "duration" && source.status === "running" && source.kind === "camera") void this.stopSource();
   }
 
+  /** The clip being recorded or finished, if any. */
+  private get recorderClipName(): string | null {
+    const { recording } = this.state.getState();
+    return recording.status === "recording" || recording.status === "finishing" ? recording.clipName : null;
+  }
+
+  private noteBenchmarkFinalization(finalization: RecordingFinalization): void {
+    const session = this.benchmarkSession;
+    if (!session || session.phase !== "complete" || session.windowClipName !== finalization.clipName) return;
+    session.noteRecordingFinalization(finalization);
+    const { benchmark } = this.state.getState();
+    if (benchmark.status === "complete") this.state.update({ benchmark: { ...benchmark, awaitingFinalization: false } });
+  }
+
+  /** The settings a benchmark comparison depends on, compared on every state change during a session. */
+  private runSettings() {
+    const { delegate, faceBlendshapes, recording, vmcOutput, viewer } = this.state.getState();
+    return {
+      delegate,
+      faceBlendshapes,
+      recording: recording.status === "recording" ? recording.clipName : "off",
+      vmcOutput: vmcOutput.status,
+      viewerPrivacyMode: viewer.privacyMode,
+      viewerFaceMesh: viewer.faceMesh,
+    };
+  }
+
   private runConfiguration(): RunConfiguration {
-    const { delegate, faceBlendshapes, recording, vmcOutput } = this.state.getState();
+    const { delegate, faceBlendshapes, recording, vmcOutput, viewer } = this.state.getState();
     const ref = this.pipeline.activeProvider.ref;
     const source = this.activeSource;
     return {
@@ -481,6 +582,7 @@ export class PerceptionApp {
       faceBlendshapes,
       recording: recording.status === "recording",
       vmcOutput: vmcOutput.status,
+      viewer: { privacyMode: viewer.privacyMode, faceMesh: viewer.faceMesh },
       responsibilities: this.pipeline.responsibilities,
       provider: {
         model: ref.model,

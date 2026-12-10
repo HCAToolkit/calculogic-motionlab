@@ -1,5 +1,5 @@
 import type { SourceConditions } from "../capture/capturedFrame";
-import type { RecorderCounts, RecordingFinalization, SessionRecord } from "./perception-benchmark.logic";
+import type { SessionRecord } from "./perception-benchmark.logic";
 
 /** Summary of a set of samples in milliseconds. Percentiles use the nearest rank. */
 export interface Distribution {
@@ -11,16 +11,18 @@ export interface Distribution {
   readonly mean: number;
 }
 
-/** What the session ran on and with, as the app saw it when the session started. */
+/** What the session ran on and with, as the app saw it at the session's first frame. */
 export interface RunConfiguration {
-  /** "camera-delivery-only" is case A0: frames delivered, nothing processed. */
+  /** "camera-delivery-only" is case A0: frames delivered, nothing processed or previewed. */
   readonly source: "camera" | "replay" | "camera-delivery-only";
   readonly sourceConditions: SourceConditions | null;
   readonly delegate: string | null;
   readonly faceBlendshapes: boolean | null;
   readonly recording: boolean;
   readonly vmcOutput: string;
-  /** The pipeline listeners subscribed when the session started, by responsibility. */
+  /** The viewer's display options; null where there is no viewer (case A0). */
+  readonly viewer: { readonly privacyMode: string; readonly faceMesh: boolean } | null;
+  /** The pipeline listeners subscribed at the first frame, by responsibility. */
   readonly responsibilities: readonly string[];
   readonly provider: {
     readonly model: string;
@@ -30,40 +32,69 @@ export interface RunConfiguration {
   } | null;
 }
 
+/** Free text the owner enters; kept apart from the measured run conditions. */
+export interface ReportAnnotation {
+  readonly label: string;
+  readonly note: string;
+}
+
 export interface ReportContext {
   readonly createdAt: string;
   readonly userAgent: string;
-  readonly label: string;
-  readonly note: string;
+  readonly annotation: ReportAnnotation;
   readonly run: RunConfiguration;
 }
 
+/**
+ * The recorder's activity during the window. Counts are differences of the
+ * recorder's counters between the window's edges: admission to the
+ * persistence queue, not final retention (see the report's finalization).
+ */
 export type RecorderWindow =
   | { readonly coverage: "not-recording" }
-  /** Recording started, stopped or changed clips during the window: its counts don't describe the window. */
+  /** Recording started, stopped or changed clips during the window, or wasn't offered every window frame: its counts don't describe the window. */
   | { readonly coverage: "partial" }
   | {
       readonly coverage: "whole-window";
       readonly clipName: string;
-      /** Frames submitted to the recorder in the window: accepted plus skipped. */
+      /** Window frames offered to the recorder (measured at submission). */
       readonly submitted: number;
+      /** Admitted to the persistence queue during the window. */
       readonly accepted: number;
+      /** Not admitted during the window (the backlog was full). */
       readonly skipped: number;
-      /** Accepted but not yet committed when the window ended. Not skipped: they commit while the clip finishes. */
-      readonly pendingAtWindowEnd: number;
+      /** Whether accepted + skipped equals submitted. */
+      readonly reconciled: boolean;
+      /**
+       * The recorder's pending writes after the window's last frame. Recorder-wide:
+       * it may include frames accepted before the window. They commit or are
+       * abandoned while the clip finishes.
+       */
+      readonly recorderPendingAfterWindow: number;
     };
+
+/**
+ * - "completed": the planned measurement finished (live: the duration elapsed; replay: the clip ended);
+ * - "ended-early": a live session's source stopped before the duration elapsed;
+ * - "cancelled", "source-failed", "source-mismatch": as the session ended;
+ * - "in-progress": the session hasn't ended.
+ */
+export type SessionOutcome = "completed" | "ended-early" | "cancelled" | "source-failed" | "source-mismatch" | "in-progress";
 
 export interface PerceptionBenchmarkReport {
   readonly kind: "motionlab-perception-benchmark";
   readonly version: 1;
+  /** "preliminary" while the session is running or its clip is still being finished: copy again once final. */
+  readonly status: "final" | "preliminary";
   readonly createdAt: string;
-  readonly label: string;
-  readonly note: string;
+  readonly annotation: ReportAnnotation;
   readonly userAgent: string;
   readonly run: RunConfiguration;
+  /** Run settings that changed after the first frame. Empty for a comparable run. */
+  readonly configurationChanges: SessionRecord["configurationChanges"];
   readonly window: {
     readonly plan: SessionRecord["plan"];
-    readonly complete: boolean;
+    readonly outcome: SessionOutcome;
     readonly endedBy: SessionRecord["endedBy"];
     readonly firstFrameIndex: number | null;
     readonly warmUpFrames: number;
@@ -75,7 +106,7 @@ export interface PerceptionBenchmarkReport {
     readonly delivered: number;
     readonly processed: number;
     readonly missed: number;
-    /** Delivered plus missed: what the source presented, as far as it reports. */
+    /** Delivered plus the misses the browser reported: what the source presented, as far as it reports. Not a count of camera exposures. */
     readonly accountedSource: number;
     readonly deliveredPerSecond: number | null;
     readonly processedPerSecond: number | null;
@@ -85,7 +116,11 @@ export interface PerceptionBenchmarkReport {
     readonly sizes: Readonly<Record<string, number>>;
   };
   readonly timings: {
-    readonly deliveryIntervalMs: Distribution | null;
+    /** Between source timestamps: the source's timeline (for replay, the recorded timeline, whatever the pacing). */
+    readonly sourceIntervalMs: Distribution | null;
+    /** Between arrivals in the app: actual camera callback or replay delivery. */
+    readonly arrivalIntervalMs: Distribution | null;
+    /** Source intervals with no missed frame between. */
     readonly cadenceIntervalMs: Distribution | null;
     readonly inferenceMs: Distribution | null;
     readonly perceptionMs: Distribution | null;
@@ -94,7 +129,11 @@ export interface PerceptionBenchmarkReport {
     readonly handlingMs: Distribution | null;
   };
   readonly recorder: RecorderWindow;
-  readonly recordingFinalization: RecordingFinalization | null;
+  /**
+   * How the clip recorded during the window was finished. Whole-clip scope,
+   * not the window. Null when nothing was recording at the window's end.
+   */
+  readonly recordingFinalization: SessionRecord["finalization"];
 }
 
 const round = (value: number) => Math.round(value * 100) / 100;
@@ -119,19 +158,38 @@ export function measuredDurationMs(record: SessionRecord): number {
   return Math.max(0, record.windowEndMs - record.windowStartMs);
 }
 
-export function recorderWindow(before: RecorderCounts | null | undefined, after: RecorderCounts | null | undefined): RecorderWindow {
-  if (!before && !after) return { coverage: "not-recording" };
+export function recorderWindow(record: SessionRecord): RecorderWindow {
+  const { before, after, submitted, framesByClip } = record.recorder;
+  const clips = Object.keys(framesByClip);
+  if (!before && !after && clips.length === 0) return { coverage: "not-recording" };
   if (!before || !after || before.clipName !== after.clipName) return { coverage: "partial" };
+  // Every window frame was handled with this clip's recorder and offered to it.
+  const whole = clips.length === 1 && framesByClip[after.clipName] === record.delivered && submitted === record.delivered;
+  if (!whole) return { coverage: "partial" };
   const accepted = after.framesCaptured - before.framesCaptured;
   const skipped = after.framesSkipped - before.framesSkipped;
   return {
     coverage: "whole-window",
     clipName: after.clipName,
-    submitted: accepted + skipped,
+    submitted,
     accepted,
     skipped,
-    pendingAtWindowEnd: after.pendingWrites,
+    reconciled: accepted + skipped === submitted,
+    recorderPendingAfterWindow: after.pendingWrites,
   };
+}
+
+export function sessionOutcome(record: SessionRecord): SessionOutcome {
+  switch (record.endedBy) {
+    case null:
+      return "in-progress";
+    case "duration":
+      return "completed";
+    case "source-ended":
+      return record.plan.durationMs === null ? "completed" : "ended-early";
+    default:
+      return record.endedBy;
+  }
 }
 
 export function perceptionBenchmarkReport(record: SessionRecord, context: ReportContext): PerceptionBenchmarkReport {
@@ -140,18 +198,20 @@ export function perceptionBenchmarkReport(record: SessionRecord, context: Report
   const accountedSource = record.delivered + record.missed;
   const responsibilitiesMs: Record<string, Distribution | null> = {};
   for (const [name, samples] of Object.entries(record.samples.responsibilitiesMs)) responsibilitiesMs[name] = distribution(samples);
+  const preliminary = record.phase !== "complete" || record.finalization?.state === "pending";
 
   return {
     kind: "motionlab-perception-benchmark",
     version: 1,
+    status: preliminary ? "preliminary" : "final",
     createdAt: context.createdAt,
-    label: context.label,
-    note: context.note,
+    annotation: context.annotation,
     userAgent: context.userAgent,
     run: context.run,
+    configurationChanges: record.configurationChanges,
     window: {
       plan: record.plan,
-      complete: record.phase === "complete",
+      outcome: sessionOutcome(record),
       endedBy: record.endedBy,
       firstFrameIndex: record.firstFrameIndex,
       warmUpFrames: record.warmUpFrames,
@@ -171,7 +231,8 @@ export function perceptionBenchmarkReport(record: SessionRecord, context: Report
       sizes: record.frameSizes,
     },
     timings: {
-      deliveryIntervalMs: distribution(record.samples.deliveryIntervalMs),
+      sourceIntervalMs: distribution(record.samples.sourceIntervalMs),
+      arrivalIntervalMs: distribution(record.samples.arrivalIntervalMs),
       cadenceIntervalMs: distribution(record.samples.cadenceIntervalMs),
       inferenceMs: distribution(record.samples.inferenceMs),
       perceptionMs: distribution(record.samples.perceptionMs),
@@ -179,7 +240,7 @@ export function perceptionBenchmarkReport(record: SessionRecord, context: Report
       responsibilitiesMs,
       handlingMs: distribution(record.samples.handlingMs),
     },
-    recorder: recorderWindow(record.recorderBefore, record.recorderAfter),
+    recorder: recorderWindow(record),
     recordingFinalization: record.finalization,
   };
 }

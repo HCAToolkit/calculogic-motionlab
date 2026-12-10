@@ -1,4 +1,5 @@
 import type { CapturedFrame, FrameConsumer, FrameSource } from "../capture/capturedFrame";
+import type { SessionTimer } from "../diagnostics/perception-benchmark.logic";
 import type { BridgePoseMessage } from "../integrations/vmc/bridgeProtocol";
 import type { SendResult, VmcBridgeStatus } from "../integrations/vmc/vmcBridgeClient";
 import type { LandmarkObservation, PerceptionFrame, ProviderRef } from "../perception/observations/landmarkObservations";
@@ -12,6 +13,35 @@ export function deferred<T = void>() {
     reject = rej;
   });
   return { promise, resolve, reject };
+}
+
+/** A session clock and timers driven by hand: `advance` moves the clock and runs the callbacks that fall due. */
+export class ManualSessionTimer implements SessionTimer {
+  private clock = 0;
+  private due: { at: number; callback: () => void; handle: number }[] = [];
+  private nextHandle = 1;
+
+  now = (): number => this.clock;
+
+  setTimeout(callback: () => void, ms: number): unknown {
+    this.due.push({ at: this.clock + ms, callback, handle: this.nextHandle });
+    return this.nextHandle++;
+  }
+
+  clearTimeout(handle: unknown): void {
+    this.due = this.due.filter((d) => d.handle !== handle);
+  }
+
+  get pending(): number {
+    return this.due.length;
+  }
+
+  advance(to: number): void {
+    this.clock = to;
+    const ready = this.due.filter((d) => d.at <= to);
+    this.due = this.due.filter((d) => d.at > to);
+    ready.forEach((d) => d.callback());
+  }
 }
 
 /** Lets queued promise callbacks run. */

@@ -21,6 +21,8 @@ export function PerceptionBenchmarkPanel() {
     2,
   );
   const active = benchmark.status === "active";
+  // Until the session ends and its clip is finished, a copied report is marked preliminary.
+  const preliminary = active || (benchmark.status === "complete" && benchmark.awaitingFinalization);
 
   useEffect(() => {
     if (!active) return;
@@ -31,10 +33,14 @@ export function PerceptionBenchmarkPanel() {
   }, [app, active]);
 
   const copyReport = async () => {
-    const report = app.benchmarkReport({ createdAt: new Date().toISOString(), userAgent: navigator.userAgent, label, note });
+    const report = app.benchmarkReport({
+      createdAt: new Date().toISOString(),
+      userAgent: navigator.userAgent,
+      annotation: { label, note },
+    });
     if (!report) return;
     await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
-    setCopied(true);
+    setCopied(report.status === "final");
   };
 
   const status = (() => {
@@ -46,8 +52,11 @@ export function PerceptionBenchmarkPanel() {
         return `Warm-up (${progress.elapsedS} s)…`;
       case "measuring":
         return `Measuring: ${progress.elapsedS} s, ${progress.frames} frames in the window`;
-      case "complete":
-        return `Complete (${benchmark.status === "complete" ? benchmark.endedBy : "ended"}): ${progress.frames} frames in the window.`;
+      case "complete": {
+        const ended = benchmark.status === "complete" ? benchmark.endedBy : "ended";
+        const waiting = benchmark.status === "complete" && benchmark.awaitingFinalization;
+        return `Ended (${ended}): ${progress.frames} frames in the window.${waiting ? " Waiting for the recording to finish: the report is preliminary until then." : ""}`;
+      }
     }
   })();
 
@@ -79,8 +88,8 @@ export function PerceptionBenchmarkPanel() {
           Start session
         </button>
       )}
-      <button disabled={!progress || active} onClick={() => void copyReport()}>
-        {copied ? "Copied" : "Copy report"}
+      <button disabled={!progress} onClick={() => void copyReport()}>
+        {copied && !preliminary ? "Copied" : preliminary ? "Copy preliminary report" : "Copy report"}
       </button>
       <span>{status}</span>
     </div>

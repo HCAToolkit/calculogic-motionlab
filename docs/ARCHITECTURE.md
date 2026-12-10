@@ -169,7 +169,7 @@ Tree: two advisory `TREE_UNEXPECTED_TOP_LEVEL_FOLDER` findings, `bridge/` and `d
 
 **After the `motion/math/` pilot:** canonical 3 (`vector3.logic.ts`, `quaternion.logic.ts` and the inventory), legacy exception 63, allowed special case 29; Tree unchanged. Costs and findings are in the inventory's pilot result.
 
-**After the perception benchmark diagnostics (issue #15):** canonical 13 (five new files named by the convention), allowed special case 32 (one new test), legacy exception 63; Tree unchanged.
+**After the viewer privacy screen and the perception benchmark diagnostics (issue #15):** canonical 15 (two privacy files and five benchmark files named by the convention), allowed special case 34 (three new tests), legacy exception 63; Tree unchanged.
 
 **Findings for the validator** (MotionLab is its second consumer; these are evidence, raised in the validator repository, not changed here):
 - `AGENTS.md` and `CLAUDE.md` are agent-tooling files with required names, like `README.md`, but are not special cases. Whether they should be, and how `docs/` documents are meant to be named, is the validator's convention to decide.
@@ -445,27 +445,47 @@ Roadmap item 6. Method and cases: issue #15. This section describes the measurem
 |---|---|
 | Requested constraints, negotiated settings (`MediaStreamTrack.getSettings()`, without device identifiers), intrinsic video size | `CameraFrameSource`, through `FrameSource.conditions()` |
 | Replay clip, frame count and pacing | `ClipReplaySource`, through `FrameSource.conditions()` |
-| Frame cadence, arrival and missed frames | the frame source (`FrameInfo`) |
+| Source timestamps, arrival times and missed frames | the frame source (`FrameInfo`): `timestampMs` is the source's timeline (for replay, the recorded one); `timing.arrivalMs` is when the frame reached the app |
 | Inference time (`inferenceMs`) and provider options (delegate, face blendshapes) | the provider (`PerceptionFrame`, provenance) |
 | Provider processing, measurement, each subscribed responsibility, total synchronous handling | `PerceptionPipeline` (`FrameHandling`) |
 | Accepted, skipped and pending frames | `ClipRecorder` (`RecorderProgress`) |
-| Measurement window, counters and timing distributions for one session | benchmark session (`diagnostics/perception-benchmark.logic.ts`) |
+| Committed and abandoned frames, finish status | `ClipRecorder` (`RecorderResult`), recorded by `PerceptionApp` when the clip finishes |
+| Viewer display options (privacy mode, face mesh) | `PerceptionApp` state (`viewer`), set through `setViewerOptions` and read by the viewer |
+| Measurement window, counters and timing distributions for one session; its deadline (`SessionDeadline`) | benchmark session (`diagnostics/perception-benchmark.logic.ts`) |
 | Report | `diagnostics/perception-benchmark.results.ts` |
-| Starting, cancelling, ending a session; run configuration | `PerceptionApp` |
+| Starting, cancelling, ending a session; run configuration and changes to it; associating a clip's finish with the session | `PerceptionApp` |
 | Controls and "Copy report" | `ui/perception-benchmark-panel.build.tsx`; the camera-delivery page for case A0 |
 
-**Named responsibilities.** Pipeline listeners subscribe under a name that says what they do (`motion-output`, `preview`, `recorder-submission`, `source-start`), and each is timed under that name. There is no general profiling framework. A name is unique while subscribed.
+**Named responsibilities.** Pipeline listeners subscribe under a name that says what they do (`motion-output`, `preview`, `recorder-submission`, `source-start`), and each is timed around its own call, so the pipeline's bookkeeping is not attributed to a listener. There is no general profiling framework. A name is unique while subscribed.
 
 **Measurement window.**
-- A session starts at the first frame after it is started, and ends at its planned duration, when the source ends, or when it is cancelled.
-- Live plan: 60 s from the first frame, the first 5 s excluded as warm-up. Replay plan: the first 30 frames excluded, the rest of the clip measured. A replay warm-up is a frame count, never a wall-clock interval, so every replay case measures the same frames.
+- A session starts at the first frame after it is started. That frame must come from the plan's kind of source (live: the camera; replay: a replay); otherwise the session ends as a source mismatch and measures nothing.
+- Live plan: 60 s from the first frame, the first 5 s excluded as warm-up. A deadline timer (`SessionDeadline`) ends the session at 60 s even if no further frame arrives, and its owner (`PerceptionApp`, or the A0 page) releases it when the session settles. Frames are still classified by their own arrival times. Before its first frame a session only waits, collecting nothing, until it is cancelled.
+- Replay plan: the first 30 frames excluded, the rest of the clip measured; bounded by the clip. A replay warm-up is a frame count, never a wall-clock interval, so every replay case measures the same frames.
 - Counts and timing samples come from the same frames: those whose arrival falls in the window. Rates divide those counts by the window's duration.
-- Recorder: accepted, skipped and pending counts are differences between the recorder's progress before the window's first frame and after its last one. The recorder decides to accept or skip when a frame is submitted, so a frame accepted in the window and committed later is pending, never skipped. Finishing the clip happens after the window and is reported separately.
+- **Two interval distributions:** source intervals (between `timestampMs`: the camera's timeline, or a replay's recorded timeline whatever its pacing) and arrival intervals (between `timing.arrivalMs`: actual camera callbacks or replay deliveries). Cadence uses source intervals with no missed frame between. Perception keeps the recorded timestamps; only the report adds arrival.
+- **Outcome:** completed (live: duration elapsed; replay: clip ended), ended early (a live source stopped before 60 s), cancelled, source failed, or source mismatch.
+- **Run configuration** is read at the first frame: source and its conditions, delegate, face blendshapes, recording, VMC output, viewer privacy mode and face mesh, subscribed responsibilities, provider provenance. A change to any of these settings after the first frame is recorded with the phase it happened in; the report lists them as comparison limitations rather than preventing them. The owner's case label and note are kept apart, as an annotation.
 - A live session stops its source when its duration ends, so case B's recording finishes outside the window.
+
+**Recorder accounting, by scope.**
+
+| Measured | Scope | Meaning |
+|---|---|---|
+| submitted | window | frames offered to the recorder (its `recorder-submission` listener ran) |
+| accepted, skipped | window | differences of the recorder's counters between the last warm-up frame and the window's last frame: admission to the persistence queue, not final retention. `reconciled` says whether accepted + skipped equals submitted |
+| recorder pending after window | recorder-wide | pending writes after the window's last frame; may include frames accepted before the window |
+| committed, skipped, abandoned, status, finish time | whole clip | how the clip recorded during the window was finished; not attributed to the window |
+
+Whole-window coverage requires the same clip before and after the window, every window frame handled with that clip's recorder, and every window frame submitted; anything else is "partial". The recorder decides to accept or skip when a frame is submitted, so a frame accepted in the window and committed later is pending, never skipped.
+
+**Report status.** A report is "preliminary" while the session runs or while the clip recorded during its window is still finishing, and "final" afterwards. The clip's finish is "pending", "finished" (with its status) or "failed", and is associated with the session only when it is the window's clip. The panel labels a preliminary copy as such; copy again once final.
 
 **Delivered and processed.** The pipeline handles each delivered frame synchronously, and a provider error ends the run, so in a perception session every delivered frame is processed. The report counts both anyway, because the camera-delivery page (case A0) delivers frames without processing them.
 
 **Execution state.** The report records whether the page was hidden during the window, because hidden pages are throttled.
+
+**Viewer workload.** The viewer's privacy mode changes what it draws each animation frame (no image, image plus cover, or image), so it is part of the run configuration. The preview copy itself runs in the pipeline as the `preview` responsibility in every mode.
 
 **Not in this slice:** optimization, clip format changes, changes to replay pacing, an inference-only replay path, alternative providers, a general benchmark framework and MCP. Sessions are bounded: nothing keeps a performance history across sessions. The session report is the shape a later read-only MCP diagnostic (roadmap item 7) could return.
 

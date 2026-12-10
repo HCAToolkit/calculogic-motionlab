@@ -1,19 +1,29 @@
 import { describe, expect, it } from "vitest";
 import type { FrameInfo } from "../capture/capturedFrame";
+import { ManualSessionTimer } from "../testSupport/fakes";
 import {
   BenchmarkSession,
   LIVE_SESSION_PLAN,
   REPLAY_SESSION_PLAN,
+  SessionDeadline,
   type FrameProcessingTimes,
   type RecorderCounts,
+  type SessionPlan,
 } from "./perception-benchmark.logic";
-import { distribution, measuredDurationMs, perceptionBenchmarkReport, recorderWindow, type RunConfiguration } from "./perception-benchmark.results";
+import {
+  distribution,
+  measuredDurationMs,
+  perceptionBenchmarkReport,
+  recorderWindow,
+  type ReportContext,
+  type RunConfiguration,
+} from "./perception-benchmark.results";
 
-/** A frame arriving at `arrivalMs`, with a session timestamp equal to it. */
-function frame(index: number, arrivalMs: number, missedSincePrevious = 0): FrameInfo {
+/** A frame arriving at `arrivalMs`, with a source timestamp equal to it unless given. */
+function frame(index: number, arrivalMs: number, missedSincePrevious = 0, timestampMs = arrivalMs): FrameInfo {
   return {
     index,
-    timestampMs: arrivalMs,
+    timestampMs,
     timing: { basis: "callback-arrival", arrivalMs },
     width: 640,
     height: 360,
@@ -43,9 +53,17 @@ const RUN: RunConfiguration = {
   faceBlendshapes: true,
   recording: false,
   vmcOutput: "off",
+  viewer: { privacyMode: "landmarks-only", faceMesh: true },
   responsibilities: ["motion-output", "preview"],
   provider: null,
 };
+
+const context = (label: string): ReportContext => ({ createdAt: "t", userAgent: "ua", annotation: { label, note: "" }, run: RUN });
+const plan = (warmUp: SessionPlan["warmUp"], durationMs: number | null, source: SessionPlan["source"] = "camera"): SessionPlan => ({
+  source,
+  warmUp,
+  durationMs,
+});
 
 describe("BenchmarkSession, live plan", () => {
   it("excludes the first 5 s, measures to 60 s from the first frame, and counts only frames in the window", () => {
@@ -75,12 +93,13 @@ describe("BenchmarkSession, live plan", () => {
     // Counts and samples come from the same frames.
     expect(record.samples.inferenceMs).toHaveLength(expected);
     expect(record.samples.responsibilitiesMs["preview"]).toHaveLength(expected);
-    expect(record.samples.deliveryIntervalMs).toHaveLength(expected);
+    expect(record.samples.sourceIntervalMs).toHaveLength(expected);
+    expect(record.samples.arrivalIntervalMs).toHaveLength(expected);
   });
 
   it("keeps missed frames apart from delivered ones and uses only gap-free intervals for cadence", () => {
     let clock = 0;
-    const session = new BenchmarkSession({ warmUp: { kind: "duration", ms: 100 }, durationMs: 1000 }, () => clock);
+    const session = new BenchmarkSession(plan({ kind: "duration", ms: 100 }, 1000), () => clock);
     session.addFrame({ frame: frame(0, 0), processing: processing() });
     session.addFrame({ frame: frame(1, 200), processing: processing() });
     session.addFrame({ frame: frame(2, 264), processing: processing() });
@@ -90,11 +109,11 @@ describe("BenchmarkSession, live plan", () => {
 
     const record = session.record;
     expect(record).toMatchObject({ delivered: 3, processed: 3, missed: 1, endedBy: "source-ended" });
-    expect(record.samples.deliveryIntervalMs).toEqual([200, 64, 128]);
+    expect(record.samples.sourceIntervalMs).toEqual([200, 64, 128]);
     expect(record.samples.cadenceIntervalMs).toEqual([200, 64]);
     expect(measuredDurationMs(record)).toBe(400); // 100 to 500: the source ended early
 
-    const report = perceptionBenchmarkReport(record, { createdAt: "t", userAgent: "ua", label: "A", note: "", run: RUN });
+    const report = perceptionBenchmarkReport(record, context("A"));
     expect(report.frames).toMatchObject({
       delivered: 3,
       processed: 3,
@@ -110,7 +129,7 @@ describe("BenchmarkSession, live plan", () => {
 
   it("never measures past the planned end, even if the source stops late", () => {
     let clock = 0;
-    const session = new BenchmarkSession({ warmUp: { kind: "duration", ms: 100 }, durationMs: 1000 }, () => clock);
+    const session = new BenchmarkSession(plan({ kind: "duration", ms: 100 }, 1000), () => clock);
     session.addFrame({ frame: frame(0, 0) });
     session.addFrame({ frame: frame(1, 500) });
     clock = 4000;
@@ -120,18 +139,18 @@ describe("BenchmarkSession, live plan", () => {
   });
 
   it("counts delivered frames without processing for the camera-delivery case", () => {
-    const session = new BenchmarkSession({ warmUp: { kind: "duration", ms: 0 }, durationMs: null }, () => 100);
+    const session = new BenchmarkSession(plan({ kind: "duration", ms: 0 }, null), () => 100);
     session.addFrame({ frame: frame(0, 0) });
     session.addFrame({ frame: frame(1, 64) });
     session.end("cancelled");
-    const report = perceptionBenchmarkReport(session.record, { createdAt: "t", userAgent: "ua", label: "A0", note: "", run: RUN });
+    const report = perceptionBenchmarkReport(session.record, context("A0"));
     expect(report.frames).toMatchObject({ delivered: 2, processed: 0, processedShareOfAccounted: 0 });
     expect(report.timings.inferenceMs).toBeNull();
-    expect(report.window.endedBy).toBe("cancelled");
+    expect(report.window).toMatchObject({ endedBy: "cancelled", outcome: "cancelled" });
   });
 
   it("records whether the page was hidden during the window", () => {
-    const session = new BenchmarkSession({ warmUp: { kind: "duration", ms: 100 }, durationMs: null }, () => 0);
+    const session = new BenchmarkSession(plan({ kind: "duration", ms: 100 }, null), () => 0);
     session.noteVisibility(false);
     session.addFrame({ frame: frame(0, 0) });
     session.noteVisibility(true); // hidden during warm-up only
@@ -170,40 +189,178 @@ describe("BenchmarkSession, replay plan", () => {
 });
 
 describe("recorder accounting", () => {
-  it("counts accepted, skipped and pending frames between the window's edges", () => {
-    const session = new BenchmarkSession({ warmUp: { kind: "frames", count: 1 }, durationMs: null }, () => 0);
-    session.addFrame({ frame: frame(0, 0), processing: processing(), recorder: counts(10, 2, 3) });
-    session.addFrame({ frame: frame(1, 64), processing: processing(), recorder: counts(11, 2, 4) });
-    session.addFrame({ frame: frame(2, 128), processing: processing(), recorder: counts(11, 3, 4) }); // skipped
-    session.addFrame({ frame: frame(3, 192), processing: processing(), recorder: counts(12, 3, 5) });
+  /** A session with one warm-up frame, then window frames given as recorder counts (null: not recording). */
+  function recorded(warmUp: RecorderCounts | null, window: (RecorderCounts | null)[], submitted = true) {
+    const session = new BenchmarkSession(plan({ kind: "frames", count: 1 }, null), () => 0);
+    session.addFrame({ frame: frame(0, 0), processing: processing(), recorder: warmUp, submittedToRecorder: warmUp !== null });
+    window.forEach((counts, i) =>
+      session.addFrame({ frame: frame(i + 1, (i + 1) * 64), processing: processing(), recorder: counts, submittedToRecorder: counts !== null && submitted }),
+    );
     session.end("source-ended");
-    // Accepted in the window and not yet committed: pending, not skipped.
-    expect(recorderWindow(session.record.recorderBefore, session.record.recorderAfter)).toEqual({
+    return session;
+  }
+
+  it("counts submissions, admissions and skips over the window, and labels pending work as recorder-wide", () => {
+    const session = recorded(counts(10, 2, 3), [counts(11, 2, 4), counts(11, 3, 4), counts(12, 3, 5)]);
+    expect(recorderWindow(session.record)).toEqual({
       coverage: "whole-window",
       clipName: "clip",
       submitted: 3,
       accepted: 2,
       skipped: 1,
-      pendingAtWindowEnd: 5,
+      reconciled: true,
+      recorderPendingAfterWindow: 5,
     });
   });
 
-  it("does not describe the window when recording started, stopped or changed clips inside it", () => {
-    expect(recorderWindow(null, counts(5))).toEqual({ coverage: "partial" });
-    expect(recorderWindow(counts(5), null)).toEqual({ coverage: "partial" });
-    expect(recorderWindow(counts(5, 0, 0, "a"), counts(9, 0, 0, "b"))).toEqual({ coverage: "partial" });
-    expect(recorderWindow(undefined, counts(5))).toEqual({ coverage: "partial" });
-    expect(recorderWindow(null, null)).toEqual({ coverage: "not-recording" });
-    expect(recorderWindow(undefined, null)).toEqual({ coverage: "not-recording" });
+  it("flags counts that don't reconcile with the measured submissions", () => {
+    // Three frames were submitted, but the recorder's counters moved by two.
+    const session = recorded(counts(10), [counts(11), counts(11), counts(12)]);
+    expect(recorderWindow(session.record)).toMatchObject({ submitted: 3, accepted: 2, skipped: 0, reconciled: false });
   });
 
-  it("keeps the clip's finalization apart from the window", () => {
-    const session = new BenchmarkSession(LIVE_SESSION_PLAN, () => 0);
-    session.noteRecordingFinished({ status: "complete", framesCommitted: 800, framesSkipped: 0, durationMs: 1200 });
-    const report = perceptionBenchmarkReport(session.record, { createdAt: "t", userAgent: "ua", label: "B", note: "", run: RUN });
-    expect(report.recordingFinalization).toEqual({ status: "complete", framesCommitted: 800, framesSkipped: 0, durationMs: 1200 });
-    expect(report.window.measuredDurationMs).toBe(0);
-    expect(report.frames.deliveredPerSecond).toBeNull();
+  it("does not describe the window when recording started, stopped, changed clips or missed a submission inside it", () => {
+    expect(recorderWindow(recorded(null, [counts(1), counts(2)]).record)).toEqual({ coverage: "partial" });
+    expect(recorderWindow(recorded(counts(5), [counts(6), null]).record)).toEqual({ coverage: "partial" });
+    expect(recorderWindow(recorded(counts(5, 0, 0, "a"), [counts(6, 0, 0, "a"), counts(1, 0, 0, "b")]).record)).toEqual({ coverage: "partial" });
+    expect(recorderWindow(recorded(counts(5), [counts(6), counts(7)], false).record)).toEqual({ coverage: "partial" });
+    expect(recorderWindow(recorded(null, [null, null]).record)).toEqual({ coverage: "not-recording" });
+  });
+
+  it("keeps the clip's finalization apart from the window, and only for the window's clip", () => {
+    const session = recorded(counts(10), [counts(11), counts(12)]);
+    expect(perceptionBenchmarkReport(session.record, context("B")).status).toBe("final");
+
+    session.noteRecordingFinalization({ state: "pending", clipName: "clip" });
+    expect(perceptionBenchmarkReport(session.record, context("B"))).toMatchObject({
+      status: "preliminary",
+      recordingFinalization: { state: "pending", clipName: "clip" },
+    });
+
+    // Another clip never stands in for the window's clip.
+    session.noteRecordingFinalization({ state: "failed", clipName: "later-clip", error: "x", durationMs: 1 });
+    expect(session.record.finalization).toEqual({ state: "pending", clipName: "clip" });
+
+    const finished = {
+      state: "finished",
+      clipName: "clip",
+      status: "complete",
+      framesCommitted: 800,
+      framesSkipped: 0,
+      framesAbandoned: 0,
+      durationMs: 1200,
+    } as const;
+    session.noteRecordingFinalization(finished);
+    const report = perceptionBenchmarkReport(session.record, context("B"));
+    expect(report.status).toBe("final");
+    expect(report.recordingFinalization).toEqual(finished);
+  });
+
+  it("keeps a failed finalization distinct from a pending one", () => {
+    const session = recorded(counts(10), [counts(11)]);
+    session.noteRecordingFinalization({ state: "failed", clipName: "clip", error: "disk full", durationMs: 30 });
+    const report = perceptionBenchmarkReport(session.record, context("B"));
+    expect(report.status).toBe("final");
+    expect(report.recordingFinalization).toMatchObject({ state: "failed", error: "disk full" });
+  });
+});
+
+describe("timing semantics", () => {
+  it("keeps the source timeline apart from actual arrival, so a faster replay shows in arrival intervals", () => {
+    const session = new BenchmarkSession(plan({ kind: "frames", count: 0 }, null, "replay"), () => 0);
+    // Recorded 64 ms apart, delivered 20 ms apart (replay as fast as possible).
+    for (let i = 0; i < 4; i++) session.addFrame({ frame: frame(i, i * 20, 0, i * 64), processing: processing() });
+    session.end("source-ended");
+    const report = perceptionBenchmarkReport(session.record, context("D"));
+    expect(report.timings.sourceIntervalMs).toMatchObject({ p50: 64, count: 3 });
+    expect(report.timings.arrivalIntervalMs).toMatchObject({ p50: 20, count: 3 });
+    expect(report.window.outcome).toBe("completed");
+  });
+});
+
+describe("session outcome and configuration", () => {
+  it("distinguishes a completed live session from one whose source stopped early, failed or didn't match", () => {
+    const outcome = (end: (session: BenchmarkSession) => void, durationMs: number | null = 1000) => {
+      let clock = 0;
+      const session = new BenchmarkSession(plan({ kind: "duration", ms: 0 }, durationMs), () => clock);
+      session.addFrame({ frame: frame(0, 0) });
+      clock = 500;
+      end(session);
+      return perceptionBenchmarkReport(session.record, context("A")).window.outcome;
+    };
+    expect(outcome((s) => s.end("source-ended"))).toBe("ended-early");
+    expect(outcome((s) => s.end("source-ended"), null)).toBe("completed");
+    expect(outcome((s) => s.end("source-failed"))).toBe("source-failed");
+    expect(outcome((s) => s.end("source-mismatch"))).toBe("source-mismatch");
+    expect(outcome((s) => s.end("cancelled"))).toBe("cancelled");
+    expect(outcome(() => {})).toBe("in-progress");
+  });
+
+  it("records configuration changes after the first frame, with the phase they happened in", () => {
+    let clock = 0;
+    const session = new BenchmarkSession(plan({ kind: "duration", ms: 100 }, 1000), () => clock);
+    session.noteConfigurationChange("recording"); // before the first frame: the configuration is read at it
+    session.addFrame({ frame: frame(0, 0) });
+    session.noteConfigurationChange("viewerPrivacyMode");
+    session.addFrame({ frame: frame(1, 200) });
+    session.noteConfigurationChange("delegate");
+    clock = 300;
+    session.end("cancelled");
+    session.noteConfigurationChange("vmcOutput");
+    const report = perceptionBenchmarkReport(session.record, context("A"));
+    expect(report.configurationChanges).toEqual([
+      { setting: "viewerPrivacyMode", phase: "warm-up" },
+      { setting: "delegate", phase: "measuring" },
+    ]);
+    expect(report.annotation).toEqual({ label: "A", note: "" });
+  });
+});
+
+describe("SessionDeadline", () => {
+  function manualTimer() {
+    const timer = new ManualSessionTimer();
+    return { timer, advance: (to: number) => timer.advance(to), pending: () => timer.pending };
+  }
+
+  it("completes a live session at its planned end when the source stalls", () => {
+    const { timer, advance } = manualTimer();
+    const session = new BenchmarkSession(LIVE_SESSION_PLAN, timer.now);
+    let expired = 0;
+    const deadline = new SessionDeadline(session, timer, () => expired++);
+    // Frames from t = 1000 to 10 s, then nothing.
+    for (let t = 1000; t <= 10_000; t += 64) {
+      advance(t);
+      session.addFrame({ frame: frame(t, t), processing: processing() });
+      deadline.update();
+    }
+    advance(60_999);
+    expect(session.phase).toBe("measuring");
+    advance(61_000);
+    expect(session.phase).toBe("complete");
+    expect(expired).toBe(1);
+    expect(session.record).toMatchObject({ endedBy: "duration", windowStartMs: 6000, windowEndMs: 61_000 });
+    // Samples cover only the frames that arrived.
+    expect(session.record.delivered).toBe(Math.floor((10_000 - 6056) / 64) + 1);
+  });
+
+  it("does nothing once cancelled, and nothing for a plan without a duration", () => {
+    const { timer, advance, pending } = manualTimer();
+    const live = new BenchmarkSession(LIVE_SESSION_PLAN, timer.now);
+    const deadline = new SessionDeadline(live, timer, () => {
+      throw new Error("must not fire");
+    });
+    live.addFrame({ frame: frame(0, 0) });
+    deadline.update();
+    expect(pending()).toBe(1);
+    deadline.cancel();
+    advance(100_000);
+    expect(live.phase).toBe("warm-up");
+
+    const replay = new BenchmarkSession(REPLAY_SESSION_PLAN, timer.now);
+    const none = new SessionDeadline(replay, timer, () => {});
+    replay.addFrame({ frame: frame(0, 0) });
+    none.update();
+    expect(pending()).toBe(0);
   });
 });
 
