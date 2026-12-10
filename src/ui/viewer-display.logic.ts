@@ -1,5 +1,6 @@
 import type { PipelineDelivery, PipelineSnapshot, RunObserver } from "../application/perceptionPipeline";
 import { frameInfoOf, type CapturedFrame } from "../capture/capturedFrame";
+import { drawBlank, drawSnapshot } from "../diagnostics/drawObservations";
 import { privacyCoverFor, type PrivacyCover, type ViewerPrivacyMode } from "../diagnostics/privacy-screen.logic";
 
 /** Where the viewer keeps its copy of the latest frame's pixels. */
@@ -76,4 +77,39 @@ export class ViewerDisplay implements RunObserver {
     this.imageCurrent = false;
     this.preview.clear();
   }
+}
+
+/** Overlay choices that are not about privacy. */
+export interface ViewerOverlay {
+  readonly showFace: boolean;
+  readonly selectedKey: string | null;
+}
+
+/**
+ * Paints the visible canvas from `display` in `mode`. Every call replaces the
+ * whole canvas: with the current snapshot when there is one, otherwise with a
+ * blank (drawBlank), so pixels from a stopped or previous source, or from a
+ * less protective mode, never stay visible because nothing new arrived.
+ * LandmarkViewer calls it on every animation frame and, without waiting for
+ * one, at each run boundary and each mode change.
+ */
+export function paintViewer(
+  ctx: CanvasRenderingContext2D,
+  display: ViewerDisplay,
+  preview: CanvasImageSource,
+  mode: ViewerPrivacyMode,
+  overlay: ViewerOverlay,
+): void {
+  const next = display.next(mode);
+  if (!next) {
+    drawBlank(ctx, mode);
+    return;
+  }
+  const { snapshot } = next;
+  const canvas = ctx.canvas;
+  if (canvas.width !== snapshot.frame.width || canvas.height !== snapshot.frame.height) {
+    canvas.width = snapshot.frame.width;
+    canvas.height = snapshot.frame.height;
+  }
+  drawSnapshot(ctx, next.image ? preview : null, snapshot, { ...overlay, privacy: next.cover });
 }

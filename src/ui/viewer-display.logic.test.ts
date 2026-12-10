@@ -5,7 +5,7 @@ import type { ViewerPrivacyMode } from "../diagnostics/privacy-screen.logic";
 import { LandmarkMeasurer } from "../perception/landmarkMeasurements";
 import type { LandmarkObservation, PerceptionFrame } from "../perception/observations/landmarkObservations";
 import { makeFrame } from "../testSupport/fakes";
-import { ViewerDisplay } from "./viewer-display.logic";
+import { paintViewer, ViewerDisplay } from "./viewer-display.logic";
 
 const provider = { id: "test", model: "test" };
 const MESH = Array.from({ length: 478 }, (_, i) => {
@@ -121,5 +121,99 @@ describe("ViewerDisplay with drawSnapshot", () => {
     expect(paint("off")).toBeNull();
     display.delivered(delivery(0, []));
     expect(paint("off")).toEqual(["image"]);
+  });
+});
+
+/**
+ * A visible drawing surface that models what its pixels show: the camera
+ * image, the privacy screen colour, or nothing (transparent). Only whole-canvas
+ * operations change it here; a region cover keeps "camera" (the face cover is
+ * tested above), and resizing a canvas discards its pixels, as in browsers.
+ */
+function visibleSurface() {
+  let width = 1280;
+  let height = 720;
+  const surface = { shows: "nothing" as "camera" | "screen" | "nothing" };
+  const covers = (w: number, h: number) => w >= width && h >= height;
+  const canvas = {
+    get width() {
+      return width;
+    },
+    set width(v: number) {
+      width = v;
+      surface.shows = "nothing";
+    },
+    get height() {
+      return height;
+    },
+    set height(v: number) {
+      height = v;
+      surface.shows = "nothing";
+    },
+  };
+  const ctx = {
+    canvas,
+    fillStyle: "",
+    strokeStyle: "",
+    lineWidth: 1,
+    globalAlpha: 1,
+    drawImage: (_s: unknown, _x: number, _y: number, w: number, h: number) => {
+      if (covers(w, h)) surface.shows = "camera";
+    },
+    fillRect: (_x: number, _y: number, w: number, h: number) => {
+      if (covers(w, h)) surface.shows = "screen";
+    },
+    clearRect: (_x: number, _y: number, w: number, h: number) => {
+      if (covers(w, h)) surface.shows = "nothing";
+    },
+    beginPath: () => {},
+    moveTo: () => {},
+    lineTo: () => {},
+    stroke: () => {},
+    arc: () => {},
+    fill: () => {},
+  };
+  return { ctx: ctx as unknown as CanvasRenderingContext2D, surface };
+}
+
+describe("paintViewer on the visible surface", () => {
+  const overlay = { showFace: true, selectedKey: null };
+  const previewImage = {} as CanvasImageSource;
+
+  function shownCamera() {
+    const display = new ViewerDisplay({ copy: () => {}, clear: () => {} });
+    const { ctx, surface } = visibleSurface();
+    display.runStarted();
+    display.delivered(delivery(0, [FACE]));
+    paintViewer(ctx, display, previewImage, "off", overlay);
+    expect(surface.shows).toBe("camera");
+    return { display, ctx, surface };
+  }
+
+  it("removes a displayed camera image when a new source starts, before its first frame", () => {
+    const { display, ctx, surface } = shownCamera();
+    display.runStarted();
+    paintViewer(ctx, display, previewImage, "off", overlay);
+    expect(surface.shows).toBe("nothing");
+  });
+
+  it("covers the whole surface when landmarks-only is chosen with no snapshot to draw", () => {
+    const { display, ctx, surface } = shownCamera();
+    display.runStarted();
+    paintViewer(ctx, display, previewImage, "landmarks-only", overlay);
+    expect(surface.shows).toBe("screen");
+  });
+
+  it("covers a displayed image as soon as landmarks-only is chosen, without a new frame", () => {
+    const { display, ctx, surface } = shownCamera();
+    paintViewer(ctx, display, previewImage, "landmarks-only", overlay);
+    expect(surface.shows).toBe("screen");
+  });
+
+  it("removes the image when the source stops and no frame ever follows", () => {
+    const { display, ctx, surface } = shownCamera();
+    display.runEnded();
+    paintViewer(ctx, display, previewImage, "off", overlay);
+    expect(surface.shows).not.toBe("camera");
   });
 });

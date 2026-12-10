@@ -1,7 +1,7 @@
 import type { PipelineSnapshot } from "../application/perceptionPipeline";
 import { observationKey, type LandmarkObservation } from "../perception/observations/landmarkObservations";
 import { LANDMARK_SCHEMAS } from "../perception/observations/landmarkSchemas";
-import type { PrivacyCover } from "./privacy-screen.logic";
+import type { PrivacyCover, ViewerPrivacyMode } from "./privacy-screen.logic";
 
 export interface OverlayOptions {
   readonly showFace: boolean;
@@ -18,6 +18,23 @@ const COLORS: Record<string, string> = {
   "hand:right": "#ba68c8",
   face: "#81c784",
 };
+
+/**
+ * Blanks the whole canvas when there is nothing to draw: before a run's
+ * first frame, or after a source boundary dropped the snapshot. Every pixel
+ * is replaced, so no earlier camera image stays visible. In the covering
+ * modes the canvas shows the privacy screen colour; with the image shown it is
+ * cleared.
+ */
+export function drawBlank(ctx: CanvasRenderingContext2D, mode: ViewerPrivacyMode): void {
+  const { width, height } = ctx.canvas;
+  if (mode === "off") {
+    ctx.clearRect(0, 0, width, height);
+    return;
+  }
+  ctx.fillStyle = SCREEN_COLOR;
+  ctx.fillRect(0, 0, width, height);
+}
 
 /**
  * Draws a frame preview and the observations made on that same frame. The
