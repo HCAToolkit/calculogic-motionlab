@@ -4,6 +4,7 @@ import { useAppState, usePerceptionApp } from "./appContext";
 import { ControlBar } from "./ControlBar";
 import { InspectorPanel } from "./InspectorPanel";
 import { LandmarkViewer } from "./LandmarkViewer";
+import { MotionQualityPanel } from "./motion-quality-panel.build";
 import { PerceptionBenchmarkPanel } from "./perception-benchmark-panel.build";
 import { StatusLine } from "./StatusLine";
 
@@ -19,6 +20,7 @@ export function App() {
       <ControlBar />
       <StatusLine />
       <PerceptionBenchmarkPanel />
+      <MotionQualityPanel />
       <main>
         <section className="viewer-column">
           <LandmarkViewer overlays={overlays} selectedKey={selectedKey} privacyMode={privacyMode} />
