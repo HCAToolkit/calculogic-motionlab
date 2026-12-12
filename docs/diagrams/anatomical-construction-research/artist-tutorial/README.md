@@ -63,6 +63,19 @@ This slice preserves the head geometry, construction circles, reference ovals, j
 
 `diagram.build.js` and `diagram.build-style.css` provide shared fit, zoom and sticky diagram behavior. Head fit uses visible SVG geometry rather than the background rectangle; body fit uses visible geometry or regional focus. Zoom changes only the viewport. Both lessons retain their state and re-fit when shown. Head controls are grouped by region. The drawing stage stays visible during desktop document scrolling; controls no longer have their own scrollbar. The full SVG export behavior remains separate from the viewport.
 
+## Construction-derived arm study (experimental, #35)
+
+An opt-in study in the Arm forms lesson that builds the arm outline only from construction relationships. The existing ovals, connecting contours, contour stations and saved characters are unchanged, and the new layers start hidden. Choose **Derived contour study** (arm lesson only) or turn on the individual layers.
+
+- `body/arm-construction.logic.js` (`ArmConstruction`) owns the geometry, in three stages that are kept apart:
+  1. **Construction.** Joint circles, and masses seated on their joints: each joint is inscribed in the proximal end of its mass, tangent to the mass boundary from inside, with its center on the segment axis. The mass keeps the original oval's width and distal end; its length is solved so that the seat holds. Where the mass's end is at least as round as the joint, they share the proximal vertex. Where the end is narrower, as at the default widths, the mass touches the joint at two side points, and its vertex lies a reported gap beyond the joint boundary. A mass narrower than its joint cannot be seated, and the study reports this instead of drawing.
+  2. **Relationships and candidates.** Common external tangents (shoulder mass to elbow joint, forearm mass to wrist joint, on each side), their contact points, where the upper-arm tangents meet the forearm mass, and containment. Candidate segments are derived from these: the exterior outline (shoulder cap, both sides, wrist end) as one ordered closed loop, plus two elbow crease candidates. Both crease candidates run from the inner crease intersection to the elbow joint: one continues the upper-arm tangent to its elbow contact, the other follows the forearm boundary to its seat on the elbow.
+  3. **Visibility.** A manually chosen planar overlap order selects among the candidates without rebuilding them. *Upper arm nearer* keeps the tangent line through the crease. *Forearm nearer* keeps the forearm boundary. *Neutral* is an unresolved study: both candidates are drawn dashed, and neither is treated as the contour.
+- `body/body.results.js` draws exactly what the logic derives, as exact SVG lines and elliptical arcs. Each segment carries `data-segment` and `data-relationship`, and each point carries `data-contact` or `data-intersection`, so they can be inspected one by one.
+- The overlap order is view state. It is not saved with the character.
+- No artistic adjustment is applied. This is the unmodified derived baseline for comparison with the existing outline. Fullness, taper, softness and intentional departures are deferred until this baseline has been reviewed.
+- Not yet: the course-opening and in-lesson interactive previews, other regions, overlap inferred from a pose, or any general contour engine.
+
 ## Reproduce
 
 From this directory:
