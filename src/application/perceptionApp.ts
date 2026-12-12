@@ -28,6 +28,14 @@ import { handPoseMessage } from "../integrations/vmc/handPoseMessage";
 import { VmcBridgeClient, type VmcBridgeStatus } from "../integrations/vmc/vmcBridgeClient";
 import type { AppState, ViewerOptions, ViewerOptionsChange } from "./appState";
 import { HandMotionStage } from "./handMotionStage";
+import { DEFAULT_COLLECTION_LIMIT, HandMotionQualityCollector, type CollectionLimit } from "../diagnostics/hand-motion-quality.logic";
+import {
+  motionQualityReport,
+  type MotionQualityEnd,
+  type MotionQualityProvenance,
+  type MotionQualityReport,
+  type MotionQualityReportContext,
+} from "../diagnostics/hand-motion-quality.results";
 import { PerceptionPipeline } from "./perceptionPipeline";
 import { StateStore } from "./stateStore";
 
@@ -125,6 +133,15 @@ export class PerceptionApp {
   /** Releases the current session's observers and deadline. */
   private releaseBenchmark: (() => void) | null = null;
   private readonly sessionTimer: SessionTimer;
+  /**
+   * The current or last motion-quality session: its frames, and its provenance
+   * captured at its first collected frame. Kept until the next session starts.
+   */
+  private motionQualitySession: {
+    readonly collector: HandMotionQualityCollector;
+    provenance: MotionQualityProvenance | null;
+    release: (() => void) | null;
+  } | null = null;
 
   constructor(private readonly deps: PerceptionAppDependencies = browserDependencies()) {
     this.sessionTimer = deps.sessionTimer ?? browserSessionTimer;
@@ -143,6 +160,7 @@ export class PerceptionApp {
       vmcOutput: { status: "off" },
       viewer: { privacyMode: DEFAULT_PRIVACY_MODE, overlays: DEFAULT_OVERLAY_VISIBILITY },
       benchmark: { status: "idle" },
+      motionQuality: { status: "idle" },
       lastError: null,
     });
     this.pipeline.subscribe("motion-output", ({ perception }) => {
@@ -304,6 +322,7 @@ export class PerceptionApp {
         unsubscribe();
         this.activeSource = null;
         this.endBenchmark(failed ? "source-failed" : "source-ended");
+        this.endMotionQuality(failed ? "source-failed" : "source-ended");
         // No frames, no fresh hand state: don't leave the last solve looking current.
         this.handMotion.reset();
         await this.stopRecording("source-stopped");
@@ -446,6 +465,96 @@ export class PerceptionApp {
       overlays: { ...viewer.overlays, ...change.overlays },
     };
     this.state.update({ viewer: next });
+  }
+
+  // ---- motion quality -------------------------------------------------------
+
+  /**
+   * Starts a motion-quality session (issue #29): collects the hand motion of
+   * every processed frame, from the next one, until stopped, until its source
+   * ends or until its collection limit. Diagnostic only: it reads the hand
+   * motion stage's result after the stage ran, and changes no motion output.
+   *
+   * It runs as its own pipeline responsibility ("motion-quality"), subscribed
+   * only while the session collects, so a benchmark measures its cost apart
+   * from motion output.
+   *
+   * A session armed while no frames arrive stays armed, also across a source
+   * that ends without delivering a frame: it ends with the first source it
+   * actually measured.
+   */
+  startMotionQuality(limit: CollectionLimit = DEFAULT_COLLECTION_LIMIT): void {
+    if (this.state.getState().motionQuality.status === "active") return this.fail("A motion-quality session is already running.");
+    let collector: HandMotionQualityCollector;
+    try {
+      collector = new HandMotionQualityCollector(limit);
+    } catch (error) {
+      return this.fail(`Motion-quality session not started: ${message(error)}`);
+    }
+    const session: NonNullable<PerceptionApp["motionQualitySession"]> = {
+      collector,
+      provenance: null,
+      release: null,
+    };
+    this.motionQualitySession = session;
+    session.release = this.pipeline.subscribe("motion-quality", ({ frame, perception }) => {
+      const snapshot = this.handMotion.latest;
+      // The motion-output listener ran first for this frame; anything else is not this frame's result.
+      if (this.motionQualitySession !== session || !snapshot || snapshot.frameIndex !== perception.frameIndex) return;
+      session.provenance ??= this.motionQualityProvenance();
+      session.collector.add(snapshot, { basis: frame.timing.basis, missedSincePrevious: frame.missedSincePrevious });
+      if (session.collector.full) this.endMotionQuality("frame-limit");
+    });
+    this.state.update({ motionQuality: { status: "active" }, lastError: null });
+  }
+
+  stopMotionQuality(): void {
+    this.endMotionQuality("stopped");
+  }
+
+  /** The current or last session's collected frames; null before the first session. */
+  get motionQuality(): HandMotionQualityCollector | null {
+    return this.motionQualitySession?.collector ?? null;
+  }
+
+  /** The current or last session's report, with the provenance captured during the session; null before the first session. */
+  motionQualityReport(context: Pick<MotionQualityReportContext, "createdAt" | "annotation">): MotionQualityReport | null {
+    const session = this.motionQualitySession;
+    if (!session) return null;
+    const { motionQuality } = this.state.getState();
+    return motionQualityReport(session.collector.frames, {
+      ...context,
+      provenance: session.provenance,
+      endedBy: motionQuality.status === "complete" ? motionQuality.endedBy : null,
+      limit: session.collector.limit,
+    });
+  }
+
+  private endMotionQuality(endedBy: MotionQualityEnd): void {
+    const session = this.motionQualitySession;
+    if (!session || this.state.getState().motionQuality.status !== "active") return;
+    // A session armed before any frame arrived doesn't end with a source it never measured.
+    if ((endedBy === "source-ended" || endedBy === "source-failed") && session.collector.frames.length === 0) return;
+    session.release?.();
+    session.release = null;
+    this.state.update({ motionQuality: { status: "complete", endedBy } });
+  }
+
+  private motionQualityProvenance(): MotionQualityProvenance {
+    const { delegate, faceBlendshapes } = this.state.getState();
+    const ref = this.pipeline.activeProvider.ref;
+    const source = this.activeSource;
+    return {
+      source: { kind: source?.kind ?? "camera", conditions: source?.conditions?.() ?? null },
+      provider: {
+        model: ref.model,
+        runtimeVersion: ref.provenance?.runtime.version ?? null,
+        modelSha256: ref.provenance?.modelAsset.sha256 ?? null,
+        modelVerification: ref.provenance?.modelAsset.verification ?? null,
+      },
+      delegate,
+      faceBlendshapes,
+    };
   }
 
   // ---- benchmark ------------------------------------------------------------

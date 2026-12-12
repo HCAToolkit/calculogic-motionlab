@@ -1,3 +1,4 @@
+import type { MotionQualityEnd } from "../diagnostics/hand-motion-quality.results";
 import type { SessionEnd } from "../diagnostics/perception-benchmark.logic";
 import type { ViewerPrivacyMode } from "../diagnostics/privacy-screen.logic";
 import type { OverlayVisibility } from "../diagnostics/viewer-overlays.logic";
@@ -67,6 +68,16 @@ export type BenchmarkState =
       readonly awaitingFinalization: boolean;
     };
 
+/**
+ * A motion-quality session (issue #29). It collects from the next processed
+ * frame until it is stopped or its source ends, so it never spans two sources.
+ * Its frames are read from PerceptionApp.motionQuality, not kept here.
+ */
+export type MotionQualityState =
+  | { readonly status: "idle" }
+  | { readonly status: "active" }
+  | { readonly status: "complete"; readonly endedBy: MotionQualityEnd };
+
 /** What the landmark viewer shows (docs/ARCHITECTURE.md, "Viewer privacy screen"). Part of a benchmark's run configuration. */
 export interface ViewerOptions {
   /** How camera pixels are shown. */
@@ -93,5 +104,6 @@ export interface AppState {
   readonly vmcOutput: VmcOutputState;
   readonly viewer: ViewerOptions;
   readonly benchmark: BenchmarkState;
+  readonly motionQuality: MotionQualityState;
   readonly lastError: string | null;
 }
