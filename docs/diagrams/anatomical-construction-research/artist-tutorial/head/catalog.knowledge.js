@@ -1,3 +1,4 @@
+/* Licensing: code and functional configuration in this file are MIT (see LICENSE). Reserved, all rights reserved: the step titles and explanations in operations and featureSteps, and the part labels in parts. See LICENSING.md. */
 /* Head lesson knowledge: construction steps, part labels, feature-study steps, layer sets and view presets.
    Content only; no geometry, state or UI. The head build mounts and sequences it. */
 const HeadCatalog={
