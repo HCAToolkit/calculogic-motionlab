@@ -69,7 +69,7 @@ An opt-in study in the Arm forms lesson that builds the arm outline only from co
 
 ### Construction principle: joint-anchored masses
 
-Every mass constructed over a joint is anchored by its proximal tip to the joint's proximal boundary, on the segment axis (joint center − axis × joint radius), and extends distally along that axis. Width and length change the mass without moving the tip or the joint, so narrowing a mass never pushes its cap away from the joint. Full containment of the joint is secondary: it is reported, not enforced. With the tip shared, a joint of radius r fits inside a mass of semi-axes a (along the segment) and b exactly when a ≥ r and b ≥ √(a·r). Where the mass is narrower, the joint and mass boundaries intersect, and the joint's arc may form part of the outline. The arm study applies this now; the thigh, calf and later joint-anchored masses are to follow it when their regions are reworked.
+Every mass constructed over a joint is anchored by its proximal tip to the joint's proximal boundary, on the segment axis (joint center − axis × joint radius), and extends distally along that axis. Width and length change the mass without moving the tip or the joint, so narrowing a mass never pushes its cap away from the joint. Full containment of the joint is secondary: it is reported, not enforced. With the tip shared, a joint of radius r fits inside a mass of semi-axes a (along the segment) and b exactly when a ≥ r and b ≥ √(a·r). Where the mass is narrower, the joint and mass boundaries intersect, and the joint's arc may form part of the outline. A mass shorter and narrower than its joint lies within it, touching only at the tip. The study names which of the three relationships holds. The arm study applies this now; the thigh, calf and later joint-anchored masses are to follow it when their regions are reworked.
 
 ### Ownership and stages
 
@@ -85,11 +85,11 @@ Every mass constructed over a joint is anchored by its proximal tip to the joint
    - *Forearm nearer* keeps the forearm boundary.
    - *Neutral* is an unresolved study: both candidates are drawn dashed, and neither is the contour.
 
-`resolve` keeps the last resolved construction, so a change of overlap order or layers reuses it instead of rebuilding.
+`resolve` keeps the last resolved construction, so a change of overlap order or layers reuses it instead of rebuilding. Nothing is derived while none of the study's layers is visible, so the existing arm lesson does no experimental work.
 
 ### Rendering and inputs
 
-- **Rendering.** `body/body.results.js` draws exactly what the logic derives, as exact SVG lines and elliptical arcs. Each piece of geometry is its own layer: anchored masses, common tangents, contact points and tips, intersections and shared boundaries, retained boundary arcs, the exterior contour, and the interior (crease) contour. Segments carry `data-segment` and `data-relationship`.
+- **Rendering.** `body/body.results.js` draws exactly what the logic derives, as exact SVG lines and elliptical arcs. Each piece of geometry is its own layer: derived joint references (the joint circles the study uses, which follow its joint-radius inputs; the original Joint references are unchanged for comparison), anchored masses, common tangents, contact points and tips, intersections and shared boundaries, retained boundary arcs, the exterior contour, and the interior (crease) contour. Segments carry `data-segment` and `data-relationship`.
 - **Research inputs.** The **Derived study** panel holds these inputs, which are view state and are not saved with the character:
   - overlap order;
   - shoulder and elbow joint radius;
