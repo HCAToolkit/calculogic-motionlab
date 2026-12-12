@@ -5,3 +5,6 @@ public/mediapipe-wasm
 # Recordings stay local and out of the repository
 clip-*/
 clips/
+
+# GitHub Pages build output (scripts/pages/pages-site.build.mjs)
+_site/

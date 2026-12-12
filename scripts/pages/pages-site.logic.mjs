@@ -9,20 +9,23 @@ export const findForbiddenText = (files, forbiddenText) => {
   return findings;
 };
 
-/** LICENSE names a real copyright holder: a "Copyright (c) <year> <holder>" line with no placeholder brackets. */
+/** LICENSE names a real copyright holder: a "Copyright (c) <year> <holder>" line whose trimmed holder is not empty and not a bracketed placeholder. */
 export const findMissingCopyrightHolder = (path, licenseText) => {
-  const line = licenseText.split('\n').find(l => /^Copyright \(c\) \d{4} /.test(l));
+  const line = licenseText.split('\n').find(l => /^Copyright \(c\) \d{4}\b/.test(l));
   if (!line) return [`${path}: no "Copyright (c) <year> <holder>" line`];
-  if (/[\[\]]/.test(line)) return [`${path}: copyright line is a placeholder: ${line}`];
+  const holder = line.replace(/^Copyright \(c\) \d{4}/, '').trim();
+  if (!holder) return [`${path}: copyright line names no holder`];
+  if (/[\[\]]/.test(holder)) return [`${path}: copyright line is a placeholder: ${line.trim()}`];
   return [];
 };
 
-/** A licensed page embeds exactly the current terms, once, after its last script (stale HTML that was not regenerated fails). */
+/** A licensed page embeds exactly the current terms, once, as the last content of its body (stale HTML that was not regenerated fails). */
 export const findTermsMismatch = (path, html, expectedTermsMarkup) => {
   const count = html.split(expectedTermsMarkup).length - 1;
   if (count === 0) return [`${path}: embedded licensing terms do not match the current LICENSE and LICENSING.md (regenerate the page)`];
   if (count > 1) return [`${path}: licensing terms embedded ${count} times`];
-  if (html.indexOf(expectedTermsMarkup) < html.lastIndexOf('</script>')) return [`${path}: licensing terms are not after the page's last script`];
+  const after = html.slice(html.indexOf(expectedTermsMarkup) + expectedTermsMarkup.length);
+  if (!/^\s*<\/body>\s*(?:<\/html>\s*)?$/i.test(after)) return [`${path}: licensing terms are not at the end of the page body`];
   return [];
 };
 
@@ -44,7 +47,8 @@ export const findBrokenRelativeLinks = (sitePath, html, publishedPaths) => {
   return findings;
 };
 
-/** Nothing loads from another origin: no external scripts, styles, images, frames or CSS imports. Ordinary links (<a href>) are allowed. */
+/** Bounded static check for resources loaded from another origin: src attributes, href on <link>, <use> and <image>, CSS @import and url().
+ * It does not analyse scripts (fetch(), dynamically created elements) or every attribute form (srcset); browser verification covers those. Ordinary links (<a href>) are allowed. */
 export const findExternalRequests = (sitePath, text) => {
   const findings = [];
   for (const { attr, value, tag } of attributeRefs(text)) {
@@ -56,4 +60,19 @@ export const findExternalRequests = (sitePath, text) => {
   for (const m of text.matchAll(/@import\s+(?:url\()?\s*["']?(https?:|\/\/)[^"')\s;]*/gi)) findings.push(`${sitePath}: CSS import from another origin: ${m[0]}`);
   for (const m of text.matchAll(/url\(\s*["']?(?:https?:|\/\/)[^"')\s]*/gi)) findings.push(`${sitePath}: CSS url() from another origin: ${m[0]}`);
   return findings;
+};
+
+/** Output directory contract: the builder writes to, and deletes from, only a directory it owns.
+ * `out` and `repo` are real (symlink-resolved) absolute paths using '/' separators; `existing` is null when `out` does not exist,
+ * otherwise the relative paths of everything under it (files, plus symlinks and other non-directories); `outIsDirectory` is false for an existing non-directory.
+ * Allowed: a new directory outside the repository, an existing empty one, an earlier build's output (only allowlisted site files), and inside the repository only `<repo>/_site`. */
+export const findOutputDirectoryProblems = ({ out, repo, existing, outIsDirectory = true, sitePaths }) => {
+  const within = (child, parent) => child === parent || child.startsWith(parent.endsWith('/') ? parent : parent + '/');
+  if (within(repo, out)) return [`output directory ${out} is the repository or contains it`];
+  if (within(out, repo) && out !== `${repo}/_site`) return [`output directory ${out} is inside the repository; only ${repo}/_site is allowed there`];
+  if (existing === null) return [];
+  if (!outIsDirectory) return [`output path ${out} exists and is not a directory`];
+  const foreign = existing.filter(p => !sitePaths.has(p));
+  if (foreign.length) return [`output directory ${out} holds files the builder did not create (${foreign.slice(0, 3).join(', ')}${foreign.length > 3 ? ', …' : ''}); choose a new or empty directory`];
+  return [];
 };
