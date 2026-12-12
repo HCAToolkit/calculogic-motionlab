@@ -14,7 +14,7 @@
 
 - **Core head parameters:** `head/parameters.knowledge.js` (`HeadParameters`) is the one definition of each core head parameter's permitted range and unit. Defaults stay in `HeadGeometry.defaults`. Profile validation (`head/profile.logic.js`), the head lesson's sliders (`head/head.build.js`) and the body's head controls all derive their ranges from it. Contour and feature parameters keep their existing single definitions in `FaceContour.controls` and `FacialFeatures.controls`.
 - **Presentation stays with the lesson:** a lesson chooses its own label and slider step, and may narrow a range for a study, but never widens it. The head lesson enforces this when it builds its fields.
-- **Body head controls:** `BodyHeadProxies` in `body/catalog.knowledge.js` maps each body control that edits the shared head (`headWidth`, `headHeight`, `headJaw`, `headCurvature`) to its head parameter and scale. The body's control ranges, its sync code and its persistence exclusions all read that one map.
+- **Body head controls:** `BodyHeadProxies` in `body/catalog.knowledge.js` maps each body control that edits the shared head (`headWidth`, `headHeight`, `headJaw`, `headCurvature`) to its head parameter and scale. The body's head-control ranges (each head parameter's range through the proxy scale, with the body lesson's own label and step), its sync code and its persistence exclusions all read that one map.
 - **Head lesson knowledge:** `head/catalog.knowledge.js` (`HeadCatalog`) holds the 24 construction steps and their explanations, the part labels, the four feature-study step lists, the layer sets and the view presets, matching `body/catalog.knowledge.js`. `head/head.build.js` mounts and sequences it.
 
 ## Contour refinement and view controls
