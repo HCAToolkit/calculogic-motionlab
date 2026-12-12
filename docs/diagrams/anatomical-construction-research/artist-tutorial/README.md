@@ -35,10 +35,10 @@ One generated page, `index.html`, serves three presentations, chosen by the URL 
 - `embed` hides only the course navigation bar and introduction. The lesson title, objective, controls, footer and licensing information stay visible.
 - `course-route.logic.js` owns reading and writing the hash; it has no DOM access and is tested in Node. `tutorial.build.js` applies it to the page.
 
-Embedding example (the Pages address is set when the course is published, issue #22):
+Embedding example (expected Pages address; to be confirmed after the first deployment, issue #22; publication is described in `docs/ARCHITECTURE.md`, "Public pages"):
 
 ```html
-<iframe src="https://…/artist-tutorial/index.html#eyes&embed" title="Eye construction" loading="lazy" style="width:100%;height:1000px;border:0"></iframe>
+<iframe src="https://hcatoolkit.github.io/calculogic-motionlab/artist-tutorial/index.html#eyes&embed" title="Eye construction" loading="lazy" style="width:100%;height:1000px;border:0"></iframe>
 ```
 
 In embed mode the course shows a short note under the lesson objective:
