@@ -21,8 +21,13 @@ const BodyFigures=(()=>{
  // A candidate segment as an exact SVG line or elliptical arc. Arc parameters run from u toward n; SVG's sweep flag follows screen orientation.
  const segmentPath=s=>{if(s.kind==='line')return `M${pt(s.from)} L${pt(s.to)}`;const e=s.shape,positive=(s.sweep>0)===(e.u.x*e.n.y-e.u.y*e.n.x>0);return `M${pt(s.from)} A${fmt(e.a)} ${fmt(e.b)} ${fmt(deg(e.u))} ${Math.abs(s.sweep)>Math.PI?1:0} ${positive?1:0} ${pt(s.to)}`;};
  const segmentMark=(s,c,w,extra='')=>`<path data-segment="${s.id}" data-relationship="${s.relationship}" d="${segmentPath(s)}" fill="none" stroke="${c}" stroke-width="${w}" ${extra}/>`;
+ const derivedArmLayers=['derivedJoints','seated','tangents','contacts','intersections','retained','exterior','interior'];
  function derivedArm(m,l,step,L,view){
+  // The derived study is opt-in: with none of its layers visible, nothing is resolved.
+  if(!derivedArmLayers.some(n=>L[n]))return '';
   const {construction:k,relations:r}=ArmConstruction.resolve(l,m.p,{detailScale:m.detailScale,scaleUnit:m.scaleUnit,study:view.study});let g='';
+  // The joints the study actually uses, which follow the study's joint-radius inputs; the original Joint references are unchanged.
+  if(L.derivedJoints)g+=grp('derivedJoints',Object.entries(k.joints).map(([id,j])=>`<circle data-joint="${id}" cx="${fmt(j.c.x)}" cy="${fmt(j.c.y)}" r="${fmt(j.r)}" fill="none" stroke="${C.blue}" stroke-width=".025" stroke-dasharray=".06 .04"/>`).join(''));
   if(step>=2&&L.seated)g+=grp('seated',shape(k.masses.upper)+shape(k.masses.forearm));
   if(step<3)return g;
   if(r.problems.length){if(L.exterior)g+=grp('exterior',r.problems.map((text,i)=>`<text x="${fmt(l.shoulder.x-1.1)}" y="${fmt(-.45+i*.22)}" font-size=".16" fill="${C.magenta}">${text}</text>`).join(''));return g;}

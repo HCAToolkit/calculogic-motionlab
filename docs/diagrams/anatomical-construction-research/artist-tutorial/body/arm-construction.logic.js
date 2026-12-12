@@ -1,7 +1,8 @@
 /* Construction-derived arm contour, an experiment for #35. Planar, in the coordinates of BodyGeometry.armStudy.
  * Construction principle: a mass built over a joint is anchored by its proximal tip to the joint's proximal boundary,
  * on the segment axis, and extends distally along that axis. Width and length never move the tip. Containment of the
- * joint is reported, not enforced: where the mass is too narrow to contain its joint, their boundaries intersect.
+ * joint is reported, not enforced: the mass contains the joint, their boundaries intersect, or (when the mass is shorter and
+ * narrower than the joint) the mass lies within the joint, touching it only at the tip.
  * Three stages, kept apart so that changing visibility never rebuilds the construction:
  *   1. construct – joints and anchored masses;
  *   2. relate    – the belt outline of each region (common tangents and retained boundary arcs), where the two regions
@@ -38,7 +39,7 @@ const ArmConstruction=(()=>{
   const joints={shoulder:circle(l.shoulder,.32*detailScale*s.shoulderJoint,l.upper),elbow:circle(l.elbow,.20*detailScale*s.elbowJoint,l.fore),wrist:circle(l.wrist,.11*detailScale,l.fore)};
   // Default lengths reach the distal ends of the original ovals (.38 and .55 of each segment from its joint centre).
   const masses={upper:anchored(l.upper,joints.shoulder,(.38*l.upper.length+joints.shoulder.r)*s.upperLength,.42*p.arm*scaleUnit),forearm:anchored(l.fore,joints.elbow,(.55*l.fore.length+joints.elbow.r)*s.foreLength,.32*p.forearm*scaleUnit)};
-  const seating=[['upper','shoulder'],['forearm','elbow']].map(([mass,joint])=>{const m=masses[mass],j=joints[joint],min=containmentHalfWidth(m,j);return {mass,joint,halfWidth:m.b,containmentHalfWidth:min,contains:min!==null&&m.b>=min,crossings:boundaryCrossings(j,m).filter(at=>norm(sub(at,m.tip))>1e-6)};});
+  const seating=[['upper','shoulder'],['forearm','elbow']].map(([mass,joint])=>{const m=masses[mass],j=joints[joint],min=containmentHalfWidth(m,j);const contained=min!==null&&m.b>=min,within=!contained&&contains(j,m);return {mass,joint,halfWidth:m.b,containmentHalfWidth:min,contains:contained,relationship:contained?'mass contains joint':within?'mass within joint':'boundaries intersect',crossings:boundaryCrossings(j,m).filter(at=>norm(sub(at,m.tip))>1e-6)};});
   // The inner side of the bend is the rotational side the forearm turns toward; `inner` is that side as a unit normal per segment.
   const turn=Math.sign(cross(l.upper.u,l.fore.u))||1,toward=u=>mul(P(-u.y,u.x),turn);
   return {study:s,joints,masses,seating,inner:{upper:toward(l.upper.u),forearm:toward(l.fore.u)}};
