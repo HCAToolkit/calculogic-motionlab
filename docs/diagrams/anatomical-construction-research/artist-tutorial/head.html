@@ -1,0 +1,434 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MotionLab · Head construction study</title><style>
+:root{font:15px/1.5 system-ui,sans-serif;color:#253646;background:#f5f7f8}*{box-sizing:border-box}body{max-width:1280px;margin:auto;padding:24px}h1,h2,h3,p{margin:0 0 10px}h1{font-size:30px;line-height:1.2}h2{font-size:20px}h3{font-size:15px;margin-top:12px}.kicker{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#087e83;font-weight:700}.muted,small{color:#56697a}main{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(300px,1fr);gap:18px;align-items:start}.panel{background:white;border:1px solid #d5dde2;border-radius:12px;padding:18px}.view{position:sticky;top:12px}svg{width:100%;height:auto;display:block;max-height:65vh}button,select{font:inherit;border:1px solid #a8b8c1;border-radius:6px;background:white;color:#253646;padding:6px 10px;cursor:pointer}button:hover{background:#edf6f5}button:disabled{opacity:.4;cursor:default}button[aria-pressed=true]{border-color:#087e83;background:#e4f4f1}input[type=range]{width:100%;accent-color:#087e83}input[type=checkbox]{accent-color:#087e83}label{display:block}label.check{display:flex;align-items:baseline;gap:7px}.buttons{display:flex;gap:7px;flex-wrap:wrap;margin:8px 0}.row{display:flex;justify-content:space-between;gap:12px;align-items:center;margin:5px 0}.layers{display:grid;grid-template-columns:1fr 1fr;gap:4px 10px;font-size:13px}.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px}.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px}details{border-top:1px solid #d5dde2;padding:12px 0}summary{font-weight:650;cursor:pointer}.note{border-left:3px solid #087e83;padding:8px 12px;background:#f1f7f6;margin:10px 0}.stepnote{min-height:4em}footer{margin-top:20px;font-size:13px}.chapter{font-size:12px;color:#087e83;font-weight:650}.field{margin:10px 0}output{font-variant-numeric:tabular-nums}.steps{display:flex;align-items:center;gap:8px}.steps input{flex:1;min-width:0}.steps button{width:40px}.status{font-size:12px;color:#56697a} @media(max-width:780px){body{padding:12px}main{grid-template-columns:1fr}.view{position:static}svg{max-height:none}.panel{padding:12px}}@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+
+.view{top:var(--tutorial-offset,12px)}@media(min-width:781px){main>.panel:not(.view){max-height:calc(100vh - var(--tutorial-offset,12px) - 20px);overflow:auto;overscroll-behavior:contain}.view{max-height:calc(100vh - var(--tutorial-offset,12px) - 20px);overflow:auto;overscroll-behavior:contain}.view svg{max-height:48vh}}
+/* Shared diagram presentation; the document, not each panel, scrolls. */
+.view{position:static;max-height:none;overflow:visible}.diagram-stage{background:white;position:static}.diagram-stage svg{display:block;width:100%;height:clamp(225px,48vh,660px);max-height:none;margin:auto}.focus-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:4px 0 10px}.focus-tools label{display:flex;align-items:center;gap:6px}.focus-tools input{width:110px}.focus-tools output{min-width:3em}.diagram-stage .legend{margin:6px 0}.diagram-stage .steps{margin:5px 0}
+@media(min-width:781px){main{align-items:stretch}main>.panel:not(.view){max-height:none;overflow:visible}.view{max-height:none;overflow:visible}.diagram-stage{position:sticky;top:var(--tutorial-offset,12px);z-index:2;padding-bottom:8px}.view #drawing svg,.view #figure svg{height:clamp(225px,48vh,660px);max-height:none}}
+@media(max-width:780px){.diagram-stage svg,.view #drawing svg,.view #figure svg{height:clamp(230px,48vh,520px);max-height:none}}
+
+@media(min-width:781px){.view #drawing svg{height:clamp(225px,55vh,690px)}}
+
+[hidden]{display:none!important}
+
+.panel:not(.view) .stepnote{min-height:0;margin:0 0 10px}
+</style></head><body><header><p class="kicker">Calculogic MotionLab · Experimental artist reference</p><h1>Head construction &amp; facial proportions</h1><p class="muted">Learn the underlying geometry first, then explore feature placement and character variations. Front-view research only; these are adjustable artistic hypotheses, not anatomical constants.</p></header><main><section class="panel view"><div id="chapter" class="chapter"></div><h2 id="step-title"></h2><div class="focus-tools"><label>Zoom <input id="head-zoom" type="range" min="1" max="2.5" step=".1" value="1" aria-label="Head view zoom"><output id="head-zoom-value">1.0×</output></label><button id="head-fit" type="button">Fit</button></div><div class="buttons" id="feature-navigation"><button id="feature-full">Full head</button><button id="feature-eyes">Eyes</button><button id="feature-nose">Nose</button><button id="feature-mouth">Mouth</button><button id="feature-ears">Ears</button></div><div id="feature-stage-tools" hidden><div class="row"><label for="feature-stage">Feature construction step</label><output id="feature-stage-value">1 / 4</output></div><div class="steps"><button id="feature-prev" aria-label="Previous feature step">‹</button><input id="feature-stage" type="range" min="1" max="4" step="1" value="1"><button id="feature-next" aria-label="Next feature step">›</button></div><label class="check"><input type="checkbox" id="feature-guides" checked>Show local construction guides</label></div><div id="figure"></div><div class="legend"><span><i class="dot" style="background:#c34593"></i>Scaffolding</span><span><i class="dot" style="background:#13858a"></i>Forms</span><span><i class="dot" style="background:#456bd0"></i>Grid</span><span><i class="dot" style="background:#b68b39"></i>Exact / feature references</span><span><i class="dot" style="background:#d34a44"></i>Facial boundaries</span></div><div class="steps"><button id="prev" aria-label="Previous step">‹</button><input id="step" type="range" min="1" max="24" value="24" aria-label="Construction step"><button id="next" aria-label="Next step">›</button></div><p id="explanation" class="stepnote"></p><div id="head-practice" class="note" hidden></div><div class="buttons"><button id="restart">Part 1 · Primary geometry</button><button id="head-start">Part 2 · Head construction</button><button id="basic">Basic head checkpoint</button><button id="continue">Feature study</button><button id="export">Save current SVG</button></div><div class="note" id="measurement"></div></section><section class="panel"><h2>Explore the construction</h2><div class="buttons" id="presets"></div><p class="status">Layer visibility does not change the underlying geometry. Later steps are revealed as you advance.</p><details open id="construction-layers"><summary>Construction layers</summary><div id="layers" class="layers"></div><label class="check"><input type="checkbox" id="fine">Optional sixteenth-width subdivisions</label><label class="check"><input type="checkbox" id="contour-stations">Facial contour stations (step 24, station mode)</label></details><details open id="head-experiments"><summary>Facial proportion experiments</summary><p class="muted" id="general-proportion-note">Compare vertical positions independently in each facial third. Grid choices do not automatically move features. Ear horizontal placement is measured across the gap between the side-cut line and the primary circle; 50% preserves the original placement. Adjust it independently of side curvature to explore how much cranium remains visible behind the ear. Vertical offset moves both ears relative to the brow and nose-base lines. Jaw-hinge coupling adjusts the local jaw transition to follow the lower ear attachment, without moving the ear or changing the cranial curvature. In Face only, visible cranial arc controls the extent of the upper cranial guide; the lower arc is hidden.</p><details id="head-study-panel"><summary>Optional head shape studies</summary><p class="muted">Apply a starting shape explicitly, separately from the body. These adjust independent facial-region heights, facial width, feature size and overall shape. The primary cranial circle and exact reference geometry remain unchanged. The studies are experimental starting points, not measured age standards. Export your customized head first if you want to keep it.</p><div class="buttons" id="head-studies"></div></details><details open id="face-shape-panel"><summary>Face shape studies</summary><p class="muted">These presets adjust contour stations only, preserving your developmental regions, feature sizes and body. The visible cranial cap follows the forehead width smoothly; the exact construction circle remains unchanged. Overall head dimensions still scale the entire head. Chin width of zero uses a tapered point; the chin shoulder station remains on the taper.</p><div class="buttons" id="face-shapes"></div><div class="buttons"><button id="original-contour">Restore original contour</button></div><p id="contour-status" class="status"></p><p id="face-ratios" class="note"></p></details><details open id="feature-combined-panel"><summary>Detailed facial feature construction</summary><p class="muted">Use the focused lessons above to examine the same feature geometry in stages. The original features remain available; detailed studies modify the shared character, not the head outline. Choose a feature-only starting point or adjust an individual control. Exploring the local steps alone does not change your character. The Anime eyes preset also changes eye opening/width and nose width; other presets may explicitly change eye opening.</p><div class="buttons" id="feature-presets"></div><button id="feature-activate">Use detailed features</button> <button id="feature-original">Restore original feature drawing</button><p class="status" id="feature-status"></p><p class="note" id="feature-ratios"></p></details><div id="region-shapes"></div><div id="fields"></div><div class="buttons" id="head-reset-actions"><button id="mouth-third">Mouth at first third</button><button id="restore">Restore original parameters</button><button id="explored">Restore last explored setup</button><button id="ear-reset">Reset ear placement &amp; jaw coupling</button></div></details><details open id="head-profile-panel"><summary>Head profile</summary><p class="muted">Changes sync automatically in the combined tutorial. Export JSON for portability.</p><div class="buttons"><button id="save-profile">Save head profile</button><button id="export-profile">Export head JSON</button></div><label>Import head JSON <input type="file" id="import-profile" accept="application/json,.json"></label><p id="profile-status" role="status"></p></details><details id="head-research-panel"><summary>How this applies to MotionLab</summary><p>The same normalized coordinates can be evaluated without drawing the guides. Exact tangent and midpoint relationships can be compared with Holistic landmarks, while the curves and facial-feature dimensions remain adjustable hypotheses. Preserve observations and compare any supplementary reasoning against the unchanged tracking baseline.</p><p>The cranial and facial region controls independently change the hairline-to-brow, brow-to-nose and nose-to-chin spans relative to the fixed cranial circle; facial width is independently adjustable. The original inscribed square and tangent diamond remain exact reference guides. The adjusted small circles become ellipses if regional heights or facial widths differ. Changing overall width and height applies a common planar transformation to the construction. The original circular and tangent relationships are exact before this transformation; circles become ellipses under unequal scaling. This is not yet a 3D head, calibration system or tracking solver.</p></details></section></main><footer>Research preview · No camera, model, network or app dependencies. Tutorial chapters beyond this front-view study are not implemented. Original sketchbook photographs are not included.</footer><script>
+/* Shared display-only viewport and sticky drawing area; no anatomical state. */
+const DiagramView=(()=>{
+ const nominal=svg=>svg.getAttribute('viewBox').trim().split(/\s+/).map(Number);
+ function bounds(svg,{excludeBackground=false,pad=.06}={}){
+  const fallback=nominal(svg);if(!svg.getScreenCTM())return fallback;
+  const inv=svg.getScreenCTM().inverse(),points=[];
+  for(const el of svg.children){if(['title','desc','defs'].includes(el.localName)||(excludeBackground&&el.localName==='rect'))continue;
+   if(!el.getBBox||!el.getScreenCTM())continue;const b=el.getBBox();if(!b.width&&!b.height)continue;const m=inv.multiply(el.getScreenCTM());
+   for(const x of [b.x,b.x+b.width])for(const y of [b.y,b.y+b.height])points.push(new DOMPoint(x,y).matrixTransform(m));}
+  if(!points.length)return fallback;const xs=points.map(p=>p.x),ys=points.map(p=>p.y),x=Math.min(...xs),y=Math.min(...ys),w=Math.max(...xs)-x,h=Math.max(...ys)-y,margin=Math.max(w,h)*pad;
+  return [x-margin,y-margin,w+2*margin,h+2*margin];
+ }
+ function apply(svg,box,zoom=1){const [x,y,w,h]=box;svg.setAttribute('viewBox',[x+w*(1-1/zoom)/2,y+h*(1-1/zoom)/2,w/zoom,h/zoom].join(' '));}
+ function stage(root,firstAfter){const panel=root.querySelector('.view'),stop=root.getElementById(firstAfter),wrapper=document.createElement('div');wrapper.className='diagram-stage';while(panel.firstElementChild!==stop)wrapper.append(panel.firstElementChild);panel.prepend(wrapper);}
+ return {nominal,bounds,apply,stage};
+})();
+
+;
+/* Front-view feature construction in the resolved cranial frame. No SVG or UI state. */
+const FacialFeatures=(()=>{
+ const groups={Eyes:{eyeTilt:['Outer corner elevation (% eye width)',-25,25,0],upperLid:['Upper lid rise (%)',30,180,100],lowerLid:['Lower lid depth (%)',30,180,100],eyeSpacing:['Eye center spacing (%)',75,125,100],irisSize:['Iris diameter (% eye width)',20,95,45],pupilSize:['Pupil diameter (% iris)',15,75,40],browLift:['Brow clearance (% eye width)',10,70,25],browArch:['Brow arch (% eye width)',0,35,12]},Nose:{bridgeWidth:['Bridge width (% nose span)',15,85,35],bridgeLength:['Bridge start (% eye-to-nose span)',0,70,15],tipWidth:['Tip width (% nose span)',25,85,55],tipHeight:['Tip height (% nose span)',15,65,35],nostrilSize:['Nostril width (% nose span)',8,35,20],noseWing:['Wing fullness (%)',30,150,100]},Mouth:{upperLip:['Upper lip fullness (% mouth width)',0,30,10],lowerLip:['Lower lip fullness (% mouth width)',0,35,13],cupidBow:['Cupid bow depth (%)',0,100,45],lipCorner:['Corner elevation (% mouth width)',-15,15,0],lipOpening:['Lip separation (% mouth width)',0,25,0],chinDip:['Chin dip depth (% mouth width)',0,15,5]},Ears:{earRim:['Outer rim fullness (%)',50,160,100],earLobe:['Lobe fullness (%)',40,160,100],earHelix:['Helix inset (%)',10,45,23],earDetail:['Inner ear definition (%)',0,100,75]}};
+ const controls=Object.assign({},...Object.values(groups));const defaults={featureMode:'original',...Object.fromEntries(Object.entries(controls).map(([k,v])=>[k,v[3]]))};
+ const presets={natural:{label:'Naturalistic detail',patch:{}},anime:{label:'Anime eyes',patch:{eyeOpening:150,eyeWidth:4.2,irisSize:70,pupilSize:37,upperLid:115,lowerLid:90,eyeTilt:8,browArch:8,noseWidth:65,tipHeight:22,nostrilSize:10,upperLip:3,lowerLip:4}},soft:{label:'Soft rounded features',patch:{eyeOpening:120,irisSize:55,eyeTilt:0,upperLid:115,lowerLid:115,tipWidth:70,noseWing:125,upperLip:12,lowerLip:16,cupidBow:25,earLobe:130}},angular:{label:'Angular features',patch:{eyeOpening:80,eyeTilt:12,upperLid:80,lowerLid:65,browArch:5,bridgeWidth:25,tipWidth:40,noseWing:70,upperLip:7,lowerLip:8,cupidBow:70,earLobe:65}}};
+ const shapePresets={eyes:{almond:{label:'Almond',patch:{eyeOpening:105,upperLid:96,lowerLid:82,eyeTilt:4,irisSize:43,pupilSize:38,browArch:11}},round:{label:'Round',patch:{eyeOpening:145,upperLid:125,lowerLid:128,eyeTilt:0,irisSize:58,pupilSize:42,browLift:28}},hooded:{label:'Low upper lid (hooded study)',patch:{eyeOpening:92,upperLid:68,lowerLid:88,eyeTilt:2,irisSize:40,pupilSize:38,browLift:18}},angular:{label:'Angular',patch:{eyeOpening:82,upperLid:78,lowerLid:62,eyeTilt:10,irisSize:38,pupilSize:34,browArch:6}},anime:{label:'Anime wide',patch:{eyeOpening:168,upperLid:118,lowerLid:98,eyeTilt:6,irisSize:74,pupilSize:34,eyeSpacing:94,browLift:20}}},nose:{straight:{label:'Narrow bridge, balanced tip',patch:{bridgeWidth:30,bridgeLength:10,tipWidth:52,tipHeight:30,nostrilSize:16,noseWing:95}},button:{label:'Button',patch:{bridgeWidth:24,bridgeLength:24,tipWidth:66,tipHeight:42,nostrilSize:16,noseWing:118}},upturned:{label:'Visible nostrils',patch:{bridgeWidth:28,bridgeLength:16,tipWidth:56,tipHeight:28,nostrilSize:22,noseWing:100}},broad:{label:'Broad',patch:{bridgeWidth:42,bridgeLength:16,tipWidth:78,tipHeight:36,nostrilSize:28,noseWing:135}},narrow:{label:'Narrow',patch:{bridgeWidth:20,bridgeLength:12,tipWidth:40,tipHeight:30,nostrilSize:10,noseWing:70}}},mouth:{balanced:{label:'Balanced',patch:{}},bow:{label:'Cupid bow',patch:{upperLip:11,lowerLip:12,cupidBow:78,lipCorner:0,lipOpening:0,chinDip:5}},full:{label:'Full lips',patch:{upperLip:16,lowerLip:24,cupidBow:32,lipCorner:0,lipOpening:0,chinDip:6}},thin:{label:'Thin lips',patch:{upperLip:4,lowerLip:5,cupidBow:48,lipCorner:0,lipOpening:0,chinDip:4}},smile:{label:'Soft smile',patch:{upperLip:10,lowerLip:14,cupidBow:42,lipCorner:6,lipOpening:2,chinDip:5}},pout:{label:'Pout',patch:{upperLip:13,lowerLip:20,cupidBow:28,lipCorner:-2,lipOpening:4,chinDip:6}}},ears:{balanced:{label:'Balanced',patch:{}},round:{label:'Rounded',patch:{earRim:110,earLobe:120,earHelix:25,earDetail:70}},pointed:{label:'Tapered lobe',patch:{earRim:105,earLobe:70,earHelix:18,earDetail:85}},smallLobe:{label:'Small lobe',patch:{earRim:95,earLobe:55,earHelix:25,earDetail:75}},largeLobe:{label:'Large lobe',patch:{earRim:115,earLobe:145,earHelix:22,earDetail:70}},simple:{label:'Simplified',patch:{earRim:92,earLobe:90,earHelix:28,earDetail:35}}}};
+ function resolve(profile,v){const s={...defaults,...profile},w=2*v.halfWidth/s.eyeWidth,opening=w*s.eyeOpening/100,eye={cx:v.halfWidth/2*s.eyeSpacing/100,cy:v.eye,w,upper:opening*.195*s.upperLid/100,lower:opening*.135*s.lowerLid/100,tilt:w*s.eyeTilt/100,iris:w*s.irisSize/200,pupil:s.pupilSize/100,browGap:w*s.browLift/100,browArch:w*s.browArch/100};
+ const span=(v.halfWidth-w/2)*s.noseWidth/100,tip=span*s.tipWidth/100,tipH=span*s.tipHeight/100;
+ const nose={span,tip,tipH,base:v.nose,bridge:span*s.bridgeWidth/100,start:v.eye+(v.nose-v.eye)*s.bridgeLength/100,nostril:span*s.nostrilSize/100,wing:s.noseWing/100};
+ const mw=v.halfWidth*s.mouthWidth/100, mouth={w:mw,y:v.mouth,upper:mw*s.upperLip/100,lower:mw*s.lowerLip/100,bow:s.cupidBow/100,corner:mw*s.lipCorner/100,open:mw*s.lipOpening/100,dip:mw*s.chinDip/100,dipY:v.nose+v.lower*2/3};
+ return {eye,nose,mouth,metrics:{eyeWidth:w,eyeGap:2*eye.cx-w,noseWidth:span,mouthWidth:mw,eyeCenterSpan:2*eye.cx}};}
+ // Ear endpoints intentionally match legacy geometry; outer volume and interior can vary without moving the jaw anchor.
+ function ear(profile,a,R){const s={...defaults,...profile},b=(R-a)/2,r=s.earRim/100,l=s.earLobe/100,i=s.earHelix/100;return {start:[a+b-4,0],c1:[a+b+17*r,-6],c2:[a+b+16*r,a*.35],mid:[a+b+7*r,a*.65],c3:[a+b+3*l,a+4],end:[a-3,a],c4:[a+b-7,a*.48],helix:[[a+b+4,9],[a+b+17*r*(1-i),a*.22],[a+b+3,a*.55]],concha:[[a+b+1,a*.35],[a+b+9*r*(1-i),a*.44],[a+b-1,a*.66]],lobe:[[a+b-1,a*.66],[a+b+4*l,a*.79],[a-1,a*.86]],detail:s.earDetail/100};}
+ const regionGroups={eyes:'Eyes',nose:'Nose',mouth:'Mouth',ears:'Ears'};
+ function regionPatch(region,id,base){const group=regionGroups[region];if(!group)throw Error('Unknown feature region');const keys=Object.keys(groups[group]);if(region==='eyes')keys.push('eyeOpening');const patch=Object.fromEntries(keys.map(k=>[k,base[k]]));if(id!==null){const preset=shapePresets[region][id];if(!preset)throw Error('Unknown feature shape');for(const [k,v] of Object.entries(preset.patch)){if(!keys.includes(k))throw Error('Foreign region parameter '+k);patch[k]=v;}}return patch;}
+ return {groups,controls,defaults,presets,shapePresets,regionPatch,resolve,ear};
+})();
+
+;
+/* SVG presentation of resolved features. Guides and stages do not alter the profile. */
+const FeatureFigures=(()=>{
+ const k='#253646',t='#13858a',b='#456bd0',g='#b68b39',r='#d34a44';
+ const path=(d,c=k,w=1.15,extra='')=>`<path d="${d}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" ${extra}/>`;
+ const line=(x1,y1,x2,y2,c=b)=>path(`M${x1} ${y1} L${x2} ${y2}`,c,.7,'stroke-dasharray="3 2"');
+ const ellipse=(x,y,rx,ry,c=t,fill='none')=>`<ellipse cx="${x}" cy="${y}" rx="${rx}" ry="${ry}" fill="${fill}" stroke="${c}" stroke-width=".85"/>`;
+ const dot=(x,y)=>ellipse(x,y,1.4,1.4,g,g);
+ function eyes(e,stage=4,guides=false){return [-1,1].map(sign=>{
+ const {w,upper:u,lower:l,tilt,iris,pupil,browGap,browArch}=e,h=w/2,outer=-tilt/2,inner=tilt/2;
+ const d=`M${-h} ${inner} C${-h*.5} ${inner-2*u} ${h*.5} ${outer-2*u} ${h} ${outer} C${h*.5} ${outer+2*l} ${-h*.5} ${inner+2*l} ${-h} ${inner} Z`;
+ const id=`feature-iris-${sign<0?'l':'r'}`;
+ const guide=guides?`<rect x="${-h}" y="${-h}" width="${w}" height="${w}" fill="none" stroke="${b}" stroke-width=".65"/>`+ellipse(0,0,h,h)+line(-h,inner,h,outer)+line(0,-h,0,h)+line(-h,-h/3,h,-h/3)+line(-h,h/3,h,h/3)+dot(-h,inner)+dot(h,outer):'';
+ const brow=path(`M${-h*.93} ${-u-browGap+inner} Q0 ${-u-browGap-browArch} ${h*.93} ${-u-browGap+outer}`,k,1.4);
+ return `<g data-feature="eye" transform="translate(${sign*e.cx} ${e.cy}) scale(${sign} 1)">${guide}${stage>=2?path(d,k,1.35):''}${stage>=3?`<defs><clipPath id="${id}"><path d="${d}"/></clipPath></defs><g clip-path="url(#${id})">${ellipse(0,0,iris,iris,k)}${ellipse(0,0,iris*pupil,iris*pupil,k,k)}</g>`:''}${stage>=4?brow+path(`M${-h*.85} ${inner-u*.48} Q0 ${-u*1.9} ${h*.85} ${outer-u*.48}`,k,.65):''}</g>`;
+ }).join('');}
+ function nose(n,stage=4,guides=false){const {span:s,tip,tipH:h,base:y,bridge,start,nostril:q,wing}=n,half=s/2,cy=y-h*.43,side=half-q*.7;
+ const guide=guides?line(0,start-4,0,y+h)+line(-half,y,half,y,g)+ellipse(0,cy,tip/2,h/2)+[-1,1].map(a=>ellipse(a*side,y-h*.18,Math.max(q*.75,.1),h*.37)+dot(a*half,y)).join(''):'';
+ const bridgePath=path(`M${-bridge*.45} ${start} C${-bridge*.28} ${start+(cy-start)*.36} ${-bridge*.65} ${cy-h*.65} ${-tip*.32} ${cy-h*.25}`,k,1.15)+path(`M${bridge*.35} ${start+(cy-start)*.45} Q${bridge*.58} ${cy-h*.65} ${tip*.30} ${cy-h*.25}`,k,.65);
+ const base=path(`M${-half} ${y-h*.14} Q${-half-h*.12*wing} ${y-h*.7*wing} ${-tip*.36} ${cy-h*.1} M${half} ${y-h*.14} Q${half+h*.12*wing} ${y-h*.7*wing} ${tip*.36} ${cy-h*.1} M${-tip*.5} ${cy} Q0 ${y+h*.24} ${tip*.5} ${cy}`,k,1.1);
+ const nostrils=[-1,1].map(a=>path(`M${a*(side+q*.45)} ${y-h*.13} Q${a*side} ${y-h*.39} ${a*(side-q*.55)} ${y-h*.08}`,k,1.55)).join('');
+ return `<g data-feature="nose">${guide}${stage>=2?bridgePath:''}${stage>=3?base+nostrils:''}${stage>=4?path(`M0 ${y+h*.22} v${h*.23}`,k,.65):''}</g>`;}
+ function mouth(m,v,stage=4,guides=false){const {w,y,upper:u,lower:l,bow,corner,open,dip,dipY}=m,h=w/2,ey=y-corner;
+ const seam=`M${-h} ${ey} Q${-h*.48} ${y+u*.12} 0 ${y} Q${h*.48} ${y+u*.12} ${h} ${ey}`;
+ const upper=`M${-h} ${ey} C${-h*.75} ${y-u*.4} ${-h*.32} ${y-u*1.25} ${-h*.20} ${y-u} Q${-h*.08} ${y-u} 0 ${y-u*(1-bow)} Q${h*.08} ${y-u} ${h*.20} ${y-u} C${h*.32} ${y-u*1.25} ${h*.75} ${y-u*.4} ${h} ${ey}`;
+ const lower=`M${-h} ${ey} Q${-h*.5} ${y+l+open} 0 ${y+l+open} Q${h*.5} ${y+l+open} ${h} ${ey}`;
+ const gap=`${seam} Q${h*.5} ${y+open} 0 ${y+open} Q${-h*.5} ${y+open} ${-h} ${ey} Z`;
+ const guide=guides?ellipse(0,v.nose+v.lower/2,v.halfWidth/2,v.lower/2)+[1,2].map(i=>line(-v.halfWidth*.5,v.nose+v.lower*i/3,v.halfWidth*.5,v.nose+v.lower*i/3,i===1?r:g)).join('')+line(-h,y,h,y,g)+dot(-h,ey)+dot(h,ey):'';
+ return `<g data-feature="mouth">${guide}${stage>=2?path(seam,k,1.4):''}${stage>=3?(open?`<path d="${gap}" fill="${k}"/>`:'')+path(upper,k,1.15)+path(lower,k,1.15):''}${stage>=4&&dip>0?path(`M${-w*.2} ${dipY} Q0 ${dipY-dip} ${w*.2} ${dipY}`,k,.8):''}</g>`;}
+ function earPaths(profile,a,R,E,q){const e=FacialFeatures.ear(profile,a,R),p=v=>E(q,...v),curve=(v)=>`M${p(v[0])} Q${p(v[1])} ${p(v[2])}`;return {shape:`M${p(e.start)} C${p(e.c1)} ${p(e.c2)} ${p(e.mid)} Q${p(e.c3)} ${p(e.end)} Q${p(e.c4)} ${p(e.start)} Z`,detail:curve(e.helix),extra: e.detail>0?path(curve(e.concha),k,.8,`opacity="${e.detail}"`)+path(curve(e.lobe),k,.75,`opacity="${e.detail}"`):''};}
+ function face(s,v){const m=FacialFeatures.resolve(s,v);return eyes(m.eye)+nose(m.nose)+mouth(m.mouth,v);}
+ function study(s,region,stage,guides){const model=HeadGeometry.build(s),v=model.region,m=FacialFeatures.resolve(s,v),a=HeadGeometry.a,R=HeadGeometry.R;let content='';
+ if(region==='eyes')content=eyes(m.eye,stage,guides)+(guides?line(-v.halfWidth,v.brow,v.halfWidth,v.brow,g)+line(0,v.brow-5,0,v.eye+m.eye.w*.6,g):'');
+ if(region==='nose')content=nose(m.nose,stage,guides);
+ if(region==='mouth')content=mouth(m.mouth,v,stage,guides);
+ if(region==='ears'){const shift=(R-a)*(s.earOut/100-.5),dy=a*s.earHeight/100,E=(q,x,y)=>`${v.x(q*(x+shift))+q*(model.contour?.earOffset||0)} ${v.y(y+dy)}`;const e=earPaths(s,a,R,E,1),ear=FacialFeatures.ear(s,a,R),anchor=p=>dot(...E(1,...p).split(' ').map(Number));content=(guides?path(model.outline,t,.9)+line(0,v.brow,v.halfWidth*1.8,v.brow,g)+line(0,v.nose,v.halfWidth*1.8,v.nose,g)+anchor(ear.start)+anchor(ear.end):'')+(stage>=2?path(e.shape,k,1.5):'')+(stage>=3?path(e.detail,k,1):'')+(stage>=4?e.extra:'');}
+ const ex=region==='eyes'?m.eye.cx+m.eye.w*.65:region==='nose'?m.nose.span:region==='mouth'?Math.max(m.mouth.w*.7,v.halfWidth*.6):v.halfWidth*.9;
+ const y1=region==='eyes'?v.eye-m.eye.w*1.25:region==='nose'?Math.min(m.nose.start,v.nose)-m.nose.span*.3:region==='mouth'?v.nose-v.lower*.1:v.brow-v.middle*.3;
+ const y2=region==='eyes'?v.eye+m.eye.w*.8:region==='nose'?v.nose+m.nose.span*.65:region==='mouth'?v.chin+v.lower*.1:v.nose+v.middle*.4;
+ const x=region==='ears'?v.halfWidth*.6+(model.contour?.earOffset||0): -ex;
+ const width=region==='ears'?ex*1.6:2*ex;
+ // Fixed local view: the guides outside this crop are intentionally clipped.
+ return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x*model.sx} ${y1*model.sy} ${width*model.sx} ${(y2-y1)*model.sy}" role="img" aria-label="${region} construction stage ${stage}"><g transform="scale(${model.sx} ${model.sy})">${content}</g></svg>`;}
+ return {face,study,earPaths};
+})();
+
+;
+/* Front-view silhouette stations in the resolved head frame. These are visible contour references, not bone landmarks. */
+const FaceContour=(()=>{
+ const defaults={contourMode:'original',templeWidth:100,cheekWidth:112,jawWidth:88,chinWidth:38,cheekLevel:55,jawLevel:24,chinShoulder:12,jawAngle:55,chinRoundness:80};
+ const controls={templeWidth:['Forehead / temple width (% of facial half-width)',65,140],cheekWidth:['Cheek width (% of facial half-width)',70,150],jawWidth:['Jaw corner width (% of facial half-width)',35,140],chinWidth:['Chin width (% of facial half-width)',0,100],cheekLevel:['Cheek station (% brow → nose)',20,90],jawLevel:['Jaw station (% nose → chin)',5,65],chinShoulder:['Chin shoulder height above tip (% lower region)',3,28],jawAngle:['Jaw corner softness (%)',0,100],chinRoundness:['Chin tip roundness (%)',0,100]};
+ const make=(label,values)=>({label,patch:{...defaults,contourMode:'stations',...values}});
+ const presets={oval:make('Oval',{}),round:make('Round',{templeWidth:115,cheekWidth:135,jawWidth:110,chinWidth:65,jawAngle:95,chinRoundness:100}),square:make('Square',{templeWidth:115,cheekWidth:120,jawWidth:118,chinWidth:84,jawLevel:37,jawAngle:10,chinRoundness:85,chinShoulder:7}),oblong:make('Oblong',{templeWidth:85,cheekWidth:91,jawWidth:82,chinWidth:48,jawLevel:40}),heart:make('Heart',{templeWidth:130,cheekWidth:122,jawWidth:72,chinWidth:14,jawAngle:65,chinRoundness:45}),diamond:make('Diamond',{templeWidth:81,cheekWidth:136,jawWidth:75,chinWidth:22,jawAngle:40,chinRoundness:60}),pear:make('Pear / trapezoid',{templeWidth:83,cheekWidth:99,jawWidth:125,chinWidth:70,jawAngle:45}),anime:make('Anime V-shape',{templeWidth:110,cheekWidth:115,jawWidth:74,chinWidth:0,jawAngle:50,chinRoundness:0,chinShoulder:5})};
+ const clamp=(x,l,h)=>Math.max(l,Math.min(h,x));
+ const bez=(q,t)=>q[0].map((v,i)=>(1-t)**3*v+3*(1-t)**2*t*q[1][i]+3*(1-t)*t*t*q[2][i]+t**3*q[3][i]);
+ function build(s,v,a,R,sx,sy){
+  const w=v.halfWidth, coupling=s.jawFollow/100,earShift=(R-a)*(s.earOut/100-.5)*s.faceWidth/100;
+  const jawY=v.nose+v.lower*clamp(s.jawLevel/100+coupling*s.earHeight/200,.02,.69), shoulderY=v.chin-v.lower*s.chinShoulder/100;
+  const jawX=Math.max(w*.18,w*s.jawWidth/100+earShift*coupling);
+  const templeX=w*s.templeWidth/100,capX=templeX*.90;
+  const points=[[capX,-a],[templeX,v.hairline+v.upper*.65],[w*s.cheekWidth/100,v.brow+v.middle*s.cheekLevel/100],[jawX,jawY],[Math.min(w*s.chinWidth/100,jawX),shoulderY],[0,v.chin]];
+  // Each segment is monotone in y. Limit x controls to the endpoint interval, except the last
+  // segment's horizontal tip tangent. A zero-width chin is a single diagonal taper to the tip.
+  if(s.chinWidth===0) points[4]=[jawX*(1-(shoulderY-jawY)/(v.chin-jawY)),shoulderY];
+  const slopes=points.slice(1).map((p,i)=>(p[0]-points[i][0])/(p[1]-points[i][1]));
+  const tangents=points.map((_,i)=>i===0?slopes[0]:i===points.length-1?slopes.at(-1):slopes[i-1]*slopes[i]<=0?0:2*slopes[i-1]*slopes[i]/(slopes[i-1]+slopes[i]));
+  const curves=points.slice(1).map((end,i)=>{const start=points[i],dy=end[1]-start[1],lo=Math.min(start[0],end[0]),hi=Math.max(start[0],end[0]),d=slopes[i];
+   const mix=(t,k)=>d+(t-d)*k;
+   const u=i===3?s.jawAngle/100:1, z=i===2?s.jawAngle/100:1;
+   const c1=[clamp(start[0]+mix(tangents[i],u)*dy/3,lo,hi),start[1]+dy/3],c2=[clamp(end[0]-mix(tangents[i+1],z)*dy/3,lo,hi),end[1]-dy/3];
+   if(i===0){const rise=Math.min(dy/3,(end[0]-start[0])/(capX/a));c1[0]=start[0]+rise*capX/a;c1[1]=start[1]+rise;}
+   if(i===4){const round=s.chinRoundness/100;c2[0]=Math.max(0,c2[0]*(1-round)+start[0]*.38*round);c2[1]=end[1]-dy/3*(1-round);}
+   return [start,c1,c2,end];});
+  const atY=y=>{if(y>=v.chin)return 0;if(y<=points[0][1])return capX;const station=points.find(p=>p[1]===y);if(station)return station[0];const q=curves.find(q=>y<=q[3][1])||curves.at(-1);let lo=0,hi=1;for(let i=0;i<48;i++){const t=(lo+hi)/2;if(bez(q,t)[1]<y)lo=t;else hi=t;}return bez(q,(lo+hi)/2)[0];};
+  const fmt=p=>p.join(' '),mirror=p=>[-p[0],p[1]],C=q=>'C'+q.slice(1).map(fmt).join(' ');
+  const outline=`M${-capX} ${-a} A${capX*Math.SQRT2} ${R} 0 0 1 ${capX} ${-a} `+curves.map(C).join(' ')+' '+curves.slice().reverse().map(q=>C(q.slice().reverse().map(mirror))).join(' ')+' Z';
+  function neckRoot(halfWidth){const target=clamp(halfWidth/sx,0,jawX);if(target===0)return {x:0,y:v.chin*sy};if(target===jawX)return {x:jawX*sx,y:jawY*sy};let lo=jawY,hi=v.chin;for(let i=0;i<48;i++){const y=(lo+hi)/2;if(atY(y)>target)lo=y;else hi=y;}return {x:target*sx,y:(lo+hi)/2*sy};}
+  const stations=['Forehead','Cheek','Jaw','Chin shoulder'].map((name,i)=>({name,x:points[i+1][0],y:points[i+1][1]}));
+  // Width readouts are measured at the named stations (not skull widths or global extrema).
+  const chinWidth=2*Math.min(w*s.chinWidth/100,jawX)*sx;
+  const metrics={forehead:2*points[1][0]*sx,cheek:2*points[2][0]*sx,jaw:2*jawX*sx,chin:chinWidth,chinStation:2*points[4][0]*sx,faceHeight:(v.chin-v.hairline)*sy,headHeight:(v.chin+R)*sy};
+  // Offset ears as one rigid horizontal translation to the contour near the lower ear anchor.
+  const earOffset=atY(v.y(a+a*s.earHeight/100))-v.x(a-3);
+  return {outline,neckRoot,stations,metrics,atY,earOffset,hinge:{x:jawX*sx,y:jawY*sy}};
+ }
+ return {defaults,controls,presets,build};
+})();
+
+;
+/* V4 head geometry; planar coordinates in original cranial units, +x right, +y down. */
+const HeadGeometry=(()=>{
+ const R=82,a=R/Math.SQRT2;
+const defaults={upper:'2',middle:'3',lower:'3',fine:false,bulge:50,eyeY:'exact',eyeWidth:4.5,jaw:70,mouth:100/3,ear:true,earOut:50,earHeight:0,jawFollow:100,cranialArc:100,width:100,height:100,forehead:100,midface:100,lowerFace:100,faceWidth:100,eyeOpening:100,noseWidth:100,mouthWidth:100,...FaceContour.defaults,...FacialFeatures.defaults};
+
+ // Independent facial-region coordinates in the original cranial reference frame.
+ // The primary circle, tangent diamond and inscribed square remain exact reference geometry.
+ function regions(profile={}) {
+   const s={...defaults,...profile},upper=a*s.forehead/100,middle=a*s.midface/100,lower=a*s.lowerFace/100;
+   const hairline=-a,brow=hairline+upper,nose=brow+middle,chin=nose+lower;
+   const shapeActive=['forehead','midface','lowerFace','faceWidth'].some(k=>s[k]!==100),active=s.contourMode==='stations'||shapeActive||['eyeOpening','noseWidth','mouthWidth'].some(k=>s[k]!==100);
+   const y=v=>v<=-a?v:v<=0?hairline+(v+a)*s.forehead/100:v<=a?brow+v*s.midface/100:nose+(v-a)*s.lowerFace/100;
+   const x=v=>v*s.faceWidth/100;
+   // Cranial outline retains its exact circular cap. The facial width influence ramps into the side contour.
+   const side=(u,v)=>[u*(1+(s.faceWidth/100-1)*Math.max(0,Math.min(1,(v+a)/a))),y(v)];
+   const eye=s.eyeY==='exact'?(chin-R)/2:brow+middle*Number(s.eyeY);
+   return {active,shapeActive,hairline,brow,nose,chin,upper,middle,lower,halfWidth:x(a),eye,mouth:nose+lower*s.mouth/100,y,x,side};
+ }
+ function build(profile={}) {
+ const s={...defaults,...profile},bulge=(R-a)*s.bulge/100,earShift=(R-a)*(s.earOut/100-.5),earDy=a*s.earHeight/100;
+const attachment={x:a-3+earShift,y:a+earDy};
+const blend=s.jawFollow/100;
+const hinge={x:a+(attachment.x-a)*blend,y:a*.83+(attachment.y-a*.83)*blend};
+// Preserve the original upper side curve; subdivide it at t=.5 before adapting the lower segment.
+const sideMid=a+bulge,sideControl=a+bulge,sideMidY=-a*.0425,upperControlY=-a/2,lowerControlY=a*.415;
+const outline=`M${-a} ${-a} A${R} ${R} 0 0 1 ${a} ${-a} Q${sideControl} ${upperControlY} ${sideMid} ${sideMidY} Q${sideControl} ${lowerControlY} ${hinge.x} ${hinge.y} Q${a*s.jaw/100} ${a*1.7} ${a*.38} ${a*1.9} Q0 ${a*2.1} ${-a*.38} ${a*1.9} Q${-a*s.jaw/100} ${a*1.7} ${-hinge.x} ${hinge.y} Q${-sideControl} ${lowerControlY} ${-sideMid} ${sideMidY} Q${-sideControl} ${upperControlY} ${-a} ${-a} Z`;
+// At zero coupling retain the original V3 contour exactly.
+const originalOutline=`M${-a} ${-a} A${R} ${R} 0 0 1 ${a} ${-a} Q${a+2*bulge} 0 ${a} ${a*.83} Q${a*s.jaw/100} ${a*1.7} ${a*.38} ${a*1.9} Q0 ${a*2.1} ${-a*.38} ${a*1.9} Q${-a*s.jaw/100} ${a*1.7} ${-a} ${a*.83} Q${-(a+2*bulge)} 0 ${-a} ${-a} Z`;
+
+ const sx=s.width/100,sy=s.height/100,region=regions(s);
+ if(s.contourMode==='stations'){
+   const contour=FaceContour.build(s,region,a,R,sx,sy);
+   return {R,a,sx,sy,region,top:-R*sy,chin:region.chin*sy,height:(R+region.chin)*sy,...contour,contour};
+ }
+ if(region.shapeActive){
+   const f=(x,y)=>region.side(x,y), fmt=p=>p.join(' '),Q=(c,e)=>`Q${fmt(c)} ${fmt(e)}`;
+   const h=blend===0?{x:a,y:a*.83}:hinge;
+   const upper=blend===0?[[[a+2*bulge,0],[h.x,h.y]]]:[[[sideControl,upperControlY],[sideMid,sideMidY]],[[sideControl,lowerControlY],[h.x,h.y]]];
+   const jaw=[[h.x,h.y],[a*s.jaw/100,a*1.7],[a*.38,a*1.9]].map(p=>f(...p));
+   const chin=[[a*.38,a*1.9],[0,a*2.1],[-a*.38,a*1.9]].map(p=>f(...p));
+   // Preserve the precise chin landmark, including when the lower-face scale changes.
+   const mirror=p=>[-p[0],p[1]];
+   const segs=upper.map(([c,e])=>[f(...c),f(...e)]);
+   const left=segs.map(([c,e],i)=>[mirror(c),mirror(i===0?[a,-a]:segs[i-1][1])]).reverse();
+   const outline=`M${-a} ${-a} A${R} ${R} 0 0 1 ${a} ${-a} `+segs.map(([c,e])=>Q(c,e)).join(' ')+` ${Q(jaw[1],jaw[2])} ${Q(chin[1],chin[2])} ${Q(mirror(jaw[1]),mirror(jaw[0]))} `+left.map(([c,e])=>Q(c,e)).join(' ')+' Z';
+   function neckRoot(halfWidth){
+     const target=Math.min(Math.max(halfWidth/sx,0),jaw[0][0]);
+     const q=target>=jaw[2][0]?jaw:chin;let lo=0,hi=q===jaw?1:.5;
+     const at=t=>q[0].map((v,i)=>(1-t)**2*v+2*(1-t)*t*q[1][i]+t*t*q[2][i]);
+     for(let i=0;i<48;i++){const mid=(lo+hi)/2;if(at(mid)[0]>target)lo=mid;else hi=mid;}
+     const [x,y]=at((lo+hi)/2);return {x:x*sx,y:y*sy};
+   }
+   return {R,a,sx,sy,region,top:-R*sy,chin:region.chin*sy,height:(R+region.chin)*sy,hinge:{x:jaw[0][0]*sx,y:jaw[0][1]*sy},outline,neckRoot};
+ }
+
+ // Candidate visible neck roots: intersection of the lower jaw curve with the requested neck half-width.
+ // This is a front-view construction reference, not a cervical joint estimate.
+ function neckRoot(halfWidth) {
+   const target=Math.min(Math.max(halfWidth/sx,0),hinge.x);
+   const points=[[hinge.x,hinge.y],[a*s.jaw/100,a*1.7],[a*.38,a*1.9]];
+   // V4's final curve is symmetric and reaches y=2a at x=0; use its actual quadratic, not a substitute.
+   const q=target>=a*.38?points:[[a*.38,a*1.9],[0,a*2.1],[-a*.38,a*1.9]];
+   let lo=0,hi=target>=a*.38?1:.5;
+   const at=t=>q[0].map((v,i)=>(1-t)**2*v+2*(1-t)*t*q[1][i]+t*t*q[2][i]);
+   // Some jaw settings bulge slightly before tapering. The root is the last crossing on the descending branch.
+   for(let i=0;i<48;i++){const mid=(lo+hi)/2;if(at(mid)[0]>target)lo=mid;else hi=mid;}
+   const [x,y]=at((lo+hi)/2);return {x:x*sx,y:y*sy};
+ }
+ return {R,a,sx,sy,region,top:-R*sy,chin:2*a*sy,height:(R+2*a)*sy,hinge:{x:hinge.x*sx,y:hinge.y*sy},outline:blend===0?originalOutline:outline,neckRoot};
+ }
+ return {R,a,defaults,regions,build};
+})();
+
+;
+/* V4 SVG presentation, extracted without changing its paths. */
+const HeadFigures=(()=>{
+function renderBaselineParts(s){const {R,a}=HeadGeometry;const C={magenta:'#c34593',teal:'#13858a',blue:'#456bd0',gold:'#b68b39',red:'#d34a44',ink:'#253646'};const on=n=>s.step>=n&&s.layers[n-1],m=C.magenta,t=C.teal,g=C.gold,r=C.red,b=C.blue,k=C.ink;let parts=[];const add=(n,markup)=>{if(on(n))parts.push(`<g data-layer="${n}">${markup}</g>`)};const path=(d,c=k,w=1.2,other='')=>`<path d="${d}" stroke="${c}" stroke-width="${w}" fill="none" ${other}/>`;const line=(x1,y1,x2,y2,c=k,w=1.2,other='')=>path(`M${x1} ${y1} L${x2} ${y2}`,c,w,other);const circle=(x,y,rr,c=t,w=1.6,fill='none')=>`<circle cx="${x}" cy="${y}" r="${rr}" stroke="${c}" stroke-width="${w}" fill="${fill}"/>`;const rect=(x,y,w,h,c=t,sw=1.4,fill='none')=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" stroke="${c}" stroke-width="${sw}" fill="${fill}"/>`;const diamond=v=>`M0 ${-v} L${v} 0 L0 ${v} L${-v} 0 Z`;const both=fn=>[-1,1].map(fn).join('');const ey=s.eyeY==='exact'?a-R/2:a*Number(s.eyeY),ew=2*a/s.eyeWidth,my=a+a*s.mouth/100,bulge=(R-a)*s.bulge/100;
+add(15,both(q=>line(q*a/2,-a,q*a/2,2*a,b,.8)));add(16,[-.75,-.25,.25,.75].map(q=>line(q*a,-a,q*a,2*a,b,.75)).join(''));
+if(s.fine&&s.step>=16)parts.push(`<g data-layer="fine">${[-.875,-.625,-.375,-.125,.125,.375,.625,.875].map(q=>line(q*a,-a,q*a,2*a,b,.55,'stroke-dasharray="2 2" opacity=".5"')).join('')}</g>`);
+add(17,[s.upper,s.middle,s.lower].map((d,j)=>Array.from({length:Number(d)-1},(_,i)=>line(-a,-a+j*a+(i+1)*a/Number(d),a,-a+j*a+(i+1)*a/Number(d),b,.85)).join('')).join(''));
+add(1,rect(-R,-R,2*R,2*R,m));add(2,path(`M${-R} ${-R} L${R} ${R} M${R} ${-R} L${-R} ${R}`,m));add(3,path(`M${-R} 0 H${R} M0 ${-R} V${s.step>=14?2*a:R}`,m));add(4,path(diamond(R),m));add(5,path(`M${-2*R} 0 H${-R} M${R} 0 H${2*R} M0 ${-2*R} V${-R} M0 ${s.step>=14?2*a:R} V${2*R}`,m));add(6,path(diamond(2*R),m));add(7,path(diamond(1.5*R),m));// In the face-only presentation, retain only the upper cranial arc, never the arc crossing the face.
+const arcAngle=Math.PI/4*(1+s.cranialArc/100),arcX=R*Math.sin(arcAngle),arcY=-R*Math.cos(arcAngle);
+add(8,s.faceOnly?path(`M${-arcX} ${arcY} A${R} ${R} 0 0 1 ${arcX} ${arcY}`,t,1.6,(on(13)||s.embeddedEars)&&s.ear?'mask="url(#ear-overlap)"':''):circle(0,0,R));add(9,path(diamond(2*a),g,1.4));add(10,rect(-a,-a,2*a,2*a,r,1.5));add(11,both(q=>line(q*a,-a,q*a,a,m,2,'stroke-dasharray="4 2"')));add(12,both(q=>line(q*a,0,q*R,0,g,1.5)+circle(q*(a+(R-a)/2),0,3,g,1,g)));
+const side=q=>`M${q*a} ${-a} Q${q*(a+2*bulge)} 0 ${q*a} ${a}`;
+// Ear placement is anchored to the inscribed facial square, not the variable side curvature.
+// At 50% horizontal placement and zero vertical offset, preserve the original 50%-curvature ear shape.
+const earsVisible=(on(13)||s.embeddedEars)&&s.ear;
+const earBase=(R-a)/2, earShift=(R-a)*(s.earOut/100-.5), earDy=a*s.earHeight/100;
+const earX=(q,x)=>q*(x+earShift),earY=y=>y+earDy;
+const originalEarShape=q=>`M${earX(q,a+earBase-4)} ${earY(0)} C${earX(q,a+earBase+17)} ${earY(-6)} ${earX(q,a+earBase+16)} ${earY(a*.35)} ${earX(q,a+earBase+7)} ${earY(a*.65)} Q${earX(q,a+earBase+3)} ${earY(a+4)} ${earX(q,a-3)} ${earY(a)} Q${earX(q,a+earBase-7)} ${earY(a*.48)} ${earX(q,a+earBase-4)} ${earY(0)} Z`;
+const originalEarDetail=q=>`M${earX(q,a+earBase+4)} ${earY(9)} Q${earX(q,a+earBase+12)} ${earY(a*.22)} ${earX(q,a+earBase+3)} ${earY(a*.55)}`;
+const detailedEar=q=>FeatureFigures.earPaths(s,a,R,(sign,x,y)=>`${earX(sign,x)} ${earY(y)}`,q);
+const earShape=q=>s.featureMode==='detailed'?detailedEar(q).shape:originalEarShape(q);
+const earDetail=q=>s.featureMode==='detailed'?detailedEar(q).detail:originalEarDetail(q);
+const earMask=earsVisible?'mask="url(#ear-overlap)"':'';
+if(earsVisible)parts.push(`<defs><mask id="ear-overlap" maskUnits="userSpaceOnUse" x="-225" y="-225" width="450" height="450"><rect x="-225" y="-225" width="450" height="450" fill="white"/>${both(q=>`<path d="${earShape(q)}" fill="black" stroke="black" stroke-width=".8"/>`)}</mask></defs>`);
+add(13,both(q=>path(side(q),t,2,earMask)));
+add(14,path(`M${-a} ${a} V${2*a} H${a} V${a} M${-a} 0 H${a} M${-a} ${a} H${a}`,r,1.5)+(!on(10)?rect(-a,-a,2*a,2*a,r,1.1):''));
+add(18,rect(-a/2,0,a,a,t,s.step===18?2.5:1.2,'#13858a15'));add(19,circle(0,a/2,a/2));add(20,rect(-a/2,a,a,a,t,s.step===20?2.5:1.2,'#13858a10'));add(21,circle(0,1.5*a,a/2));add(22,[1,2].map(i=>line(-a*Math.SQRT2/3,a+i*a/3,a*Math.SQRT2/3,a+i*a/3,i===1?r:g,2.4,i===1?'':'stroke-dasharray="3 2"')+circle(0,a+i*a/3,2.2,i===1?r:g,1,i===1?r:g)).join(''));
+add(23,s.featureMode==='detailed'?FeatureFigures.face(s,HeadGeometry.regions(s)):both(q=>{let x=q*a/2;return path(`M${x-ew/2} ${ey} Q${x} ${ey-ew*.39} ${x+ew/2} ${ey} Q${x} ${ey+ew*.27} ${x-ew/2} ${ey} Z`,k,1.4)+circle(x,ey,ew*.19,k,1)+circle(x,ey,ew*.075,k,.8,k)+path(`M${x-ew*.46} ${ey-ew*.46} Q${x} ${ey-ew*.66} ${x+ew*.46} ${ey-ew*.4}`,k,1.3)+(s.embeddedFeatures?'':line(x,ey,x,my,g,.8,'stroke-dasharray="3 3"'))})+path(`M${-(a-ew)/2} ${a-4} Q${-a*.13} ${a+1} 0 ${a-1} Q${a*.13} ${a+1} ${(a-ew)/2} ${a-4} M0 ${ey+4} Q${-a*.07} ${a*.65} ${-a*.13} ${a*.82}`,k,1.3)+path(`M${-a/2} ${my} Q${-a*.16} ${my-a*.15} 0 ${my-a*.08} Q${a*.16} ${my-a*.15} ${a/2} ${my} Q0 ${my+a*.23} ${-a/2} ${my} Z`,k,1.3)+path(`M${-a/2} ${my} Q${-a*.24} ${my+a*.035} 0 ${my} Q${a*.24} ${my+a*.035} ${a/2} ${my}`,r,1.8)+path(`M${-a*.2} ${a*5/3} Q0 ${a*5/3-3} ${a*.2} ${a*5/3}`,k,.9));
+// Ear attachment owns the anchor. The jaw owns the local transition; the cranium and ear remain independent.
+const model=HeadGeometry.build(s);
+add(24,path(model.outline,k,2,earMask+` data-part="face-outline" data-hinge-x="${model.hinge.x/model.sx}" data-hinge-y="${model.hinge.y/model.sy}"`));
+// Draw ears last so overlapping contour lines cannot obscure the attachment.
+if(earsVisible)parts.push(`<g data-layer="13" data-part="ears">${both(q=>path(earShape(q),k,1.35)+path(earDetail(q),k,.9)+(s.featureMode==='detailed'?detailedEar(q).extra:''))}</g>`);
+// Labels are outside the transformed geometry. Expand the viewBox for all supported aspect ratios.
+const sx=s.width/100,sy=s.height/100;let labels=on(14)?[[-a,'Hairline'],[0,'Brow'],[a,'Nose base'],[2*a,'Chin']].map(([y,n])=>`<text x="${a*sx+40}" y="${y*sy+3}" font-size="10" fill="${k}">${n}</text>`).join(''):'';
+return {parts:parts.join(''),labels,sx,sy};}
+// Developmental renderer consumes resolved regions. Exact primary geometry remains a reference;
+// facial guides, feature forms and the outline use the varied regional coordinates.
+function renderDevelopmentParts(s){
+ const {R,a}=HeadGeometry,model=HeadGeometry.build(s),v=model.region,{x,y,side}=v;
+ const {sx,sy}=model,C={m:'#c34593',t:'#13858a',b:'#456bd0',g:'#b68b39',r:'#d34a44',k:'#253646'};
+ const {m,t,b,g,r,k}=C,on=n=>s.step>=n&&s.layers[n-1],parts=[];
+ const add=(n,markup)=>{if(on(n))parts.push(`<g data-layer="${n}">${markup}</g>`)};
+ const path=(d,c=k,w=1.2,extra='')=>`<path d="${d}" stroke="${c}" stroke-width="${w}" fill="none" ${extra}/>`;
+ const pt=(u,w)=>`${u} ${w}`,P=(u,w)=>pt(x(u),y(w)),S=(u,w)=>side(u,w).join(' ');
+ const line=(x1,y1,x2,y2,c=k,w=1.2,extra='')=>path(`M${pt(x1,y1)} L${pt(x2,y2)}`,c,w,extra);
+ const ellipse=(cx,cy,rx,ry,c=t,w=1.4,fill='none')=>`<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" stroke="${c}" stroke-width="${w}" fill="${fill}"/>`;
+ const rect=(x,y,w,h,c=t,sw=1.4,fill='none')=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" stroke="${c}" stroke-width="${sw}" fill="${fill}"/>`;
+ const both=fn=>[-1,1].map(fn).join('');
+ // Retain all original exact scaffolding as the construction basis, not as adjusted facial boundaries.
+ const original=renderBaselineParts({...s,ear:false,embeddedEars:false,fine:false,layers:s.layers.map((l,i)=>i<12&&l)}).parts;
+ const earVisible=(on(13)||s.embeddedEars)&&s.ear,earBase=(R-a)/2,earShift=(R-a)*(s.earOut/100-.5),earDy=a*s.earHeight/100;
+ const E=(q,u,w)=>pt(x(q*(u+earShift))+q*(model.contour?.earOffset||0),y(w+earDy));
+ const originalEarShape=q=>`M${E(q,a+earBase-4,0)} C${E(q,a+earBase+17,-6)} ${E(q,a+earBase+16,a*.35)} ${E(q,a+earBase+7,a*.65)} Q${E(q,a+earBase+3,a+4)} ${E(q,a-3,a)} Q${E(q,a+earBase-7,a*.48)} ${E(q,a+earBase-4,0)} Z`;
+ const originalEarDetail=q=>`M${E(q,a+earBase+4,9)} Q${E(q,a+earBase+12,a*.22)} ${E(q,a+earBase+3,a*.55)}`;
+ const detailedEar=q=>FeatureFigures.earPaths(s,a,R,E,q);
+ const earShape=q=>s.featureMode==='detailed'?detailedEar(q).shape:originalEarShape(q);
+ const earDetail=q=>s.featureMode==='detailed'?detailedEar(q).detail:originalEarDetail(q);
+ const mask=earVisible?'mask="url(#ear-overlap)"':'';
+ if(earVisible)parts.push(`<defs><mask id="ear-overlap" maskUnits="userSpaceOnUse" x="-300" y="-300" width="600" height="600"><rect x="-300" y="-300" width="600" height="600" fill="white"/>${both(q=>`<path d="${earShape(q)}" fill="black" stroke="black" stroke-width=".8"/>`)}</mask></defs>`);
+ parts.push(s.faceOnly&&earVisible?original.replace('<g data-layer="8">','<g data-layer="8" '+mask+'>'):original);
+ const bulge=(R-a)*s.bulge/100;
+ // The adjusted side guide and ear use the same region map as the anatomical outline.
+ add(13,both(q=>path(`M${S(q*a,-a)} Q${S(q*(a+2*bulge),0)} ${S(q*a,a)}`,t,2,mask)));
+ const half=v.halfWidth,span=2*half;
+ const gridline=(q)=>line(q*half,v.hairline,q*half,v.chin,b,.75);
+ add(15,both(q=>gridline(q/2)));add(16,[-.75,-.25,.25,.75].map(gridline).join(''));
+ if(s.fine&&s.step>=16)parts.push(`<g data-layer="fine">${[-.875,-.625,-.375,-.125,.125,.375,.625,.875].map(q=>line(q*half,v.hairline,q*half,v.chin,b,.55,'stroke-dasharray="2 2" opacity=".5"')).join('')}</g>`);
+ add(17,[s.upper,s.middle,s.lower].map((d,j)=>{const lo=[v.hairline,v.brow,v.nose][j],h=[v.upper,v.middle,v.lower][j];return Array.from({length:Number(d)-1},(_,i)=>line(-half,lo+(i+1)*h/Number(d),half,lo+(i+1)*h/Number(d),b,.85)).join('')}).join(''));
+ add(14,rect(-half,v.hairline,span,v.chin-v.hairline,r,1.5)+line(-half,v.brow,half,v.brow,r,1.5)+line(-half,v.nose,half,v.nose,r,1.5)+line(0,v.hairline,0,v.chin,m,.85));
+ add(18,rect(-half/2,v.brow,half,v.middle,t,s.step===18?2.5:1.2,'#13858a15'));
+ add(19,ellipse(0,v.brow+v.middle/2,half/2,v.middle/2));
+ add(20,rect(-half/2,v.nose,half,v.lower,t,s.step===20?2.5:1.2,'#13858a10'));
+ add(21,ellipse(0,v.nose+v.lower/2,half/2,v.lower/2));
+ add(22,[1,2].map(i=>line(-half*Math.SQRT2/3,v.nose+i*v.lower/3,half*Math.SQRT2/3,v.nose+i*v.lower/3,i===1?r:g,2.4,i===1?'':'stroke-dasharray="3 2"')+ellipse(0,v.nose+i*v.lower/3,2.2,2.2,i===1?r:g,1,i===1?r:g)).join(''));
+ const eye=v.eye,ew=span/s.eyeWidth,opening=ew*s.eyeOpening/100;
+ const eyeMarkup=both(q=>{const cx=q*half/2;return path(`M${cx-ew/2} ${eye} Q${cx} ${eye-opening*.39} ${cx+ew/2} ${eye} Q${cx} ${eye+opening*.27} ${cx-ew/2} ${eye} Z`,k,1.4)+ellipse(cx,eye,ew*.19,opening*.125,k,1)+ellipse(cx,eye,ew*.075,opening*.065,k,.8,k)+path(`M${cx-ew*.46} ${eye-opening*.46} Q${cx} ${eye-opening*.66} ${cx+ew*.46} ${eye-opening*.4}`,k,1.3)+(s.embeddedFeatures?'':line(cx,eye,cx,v.mouth,g,.8,'stroke-dasharray="3 3"'))});
+ const nx=u=>x(u)*s.noseWidth/100,ny=w=>v.brow+w*v.middle/a;
+ const N=(u,w)=>pt(nx(u),ny(w));const nw=(a-2*a/s.eyeWidth)/2;
+ const nose=path(`M${N(-nw,a-4)} Q${N(-a*.13,a+1)} ${N(0,a-1)} Q${N(a*.13,a+1)} ${N(nw,a-4)} M0 ${eye+4*v.middle/a} Q${N(-a*.07,a*.65)} ${N(-a*.13,a*.82)}`,k,1.3);
+ const mx=u=>x(u)*s.mouthWidth/100,M=(u,w)=>pt(mx(u),v.mouth+w*v.lower/a);
+ const mouth=path(`M${M(-a/2,0)} Q${M(-a*.16,-a*.15)} ${M(0,-a*.08)} Q${M(a*.16,-a*.15)} ${M(a/2,0)} Q${M(0,a*.23)} ${M(-a/2,0)} Z`,k,1.3)+path(`M${M(-a/2,0)} Q${M(-a*.24,a*.035)} ${M(0,0)} Q${M(a*.24,a*.035)} ${M(a/2,0)}`,r,1.8)+path(`M${P(-a*.2,a*5/3)} Q${P(0,a*5/3-3)} ${P(a*.2,a*5/3)}`,k,.9);
+ add(23,s.featureMode==='detailed'?FeatureFigures.face(s,v):eyeMarkup+nose+mouth);
+ add(24,path(model.outline,k,2,mask+` data-part="face-outline" data-hinge-x="${model.hinge.x/sx}" data-hinge-y="${model.hinge.y/sy}"`));
+ if(model.contour&&s.contourStations&&s.step>=24){
+   parts.push(`<g data-layer="face-stations">${model.contour.stations.map(q=>line(-q.x,q.y,q.x,q.y,g,.9,'stroke-dasharray="3 2"')+both(sign=>ellipse(sign*q.x,q.y,2.4,2.4,g,1,g))).join('')}</g>`);
+ }
+ if(earVisible)parts.push(`<g data-layer="13" data-part="ears">${both(q=>path(earShape(q),k,1.35)+path(earDetail(q),k,.9)+(s.featureMode==='detailed'?detailedEar(q).extra:''))}</g>`);
+ const labels=on(14)?[[v.hairline,'Hairline'],[v.brow,'Brow'],[v.nose,'Nose base'],[v.chin,'Chin']].map(([w,n])=>`<text x="${half*sx+40}" y="${w*sy+3}" font-size="10" fill="${k}">${n}</text>`).join(''):'';
+ return {parts:parts.join(''),labels,sx,sy};
+}
+function renderParts(s){return HeadGeometry.regions(s).active?renderDevelopmentParts({...HeadGeometry.defaults,...s}):renderBaselineParts(s);}
+function renderSvg(s){const {parts,labels,sx,sy}=renderParts(s);const adjusted=HeadGeometry.regions(s).active, bottom=adjusted?Math.max(225,HeadGeometry.build(s).chin+20):225;return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-225 -225 450 ${bottom+225}" role="img" aria-label="Interactive head construction, front view" font-family="Arial,sans-serif"><title>Head construction, step ${s.step}</title><rect x="-225" y="-225" width="450" height="${bottom+225}" fill="white"/><g transform="scale(${sx} ${sy})">${parts}</g>${labels}</svg>`;}
+
+// Compose only SVG geometry, without a nested viewport, background, labels or tutorial UI.
+function renderGroup(profile, options={}) {
+ const {guides=true,small=true,contours=true,features=false,ears=false}=options;
+ const ids=[...(guides?[1,2,3,4,6,7,9,10]:[]),...(guides||!contours?[8]:[]),...(small?[19,21]:[]),...(contours?[24]:[]),...(features?[23]:[])];
+ const s={...HeadGeometry.defaults,...profile,ear:ears&&profile.ear!==false,embeddedEars:ears,embeddedFeatures:features,fine:false,step:24,layers:Array.from({length:24},(_,i)=>ids.includes(i+1)),faceOnly:!guides};
+ const v=renderParts(s);return `<g data-part="shared-head" transform="scale(${v.sx/HeadGeometry.R} ${v.sy/HeadGeometry.R})">${v.parts}</g>`;
+}
+return {renderSvg,renderGroup};
+})();
+
+;
+/* Portable saved head parameters. No tutorial or visibility state. */
+const HeadProfile=(()=>{
+ const key='motionlab.artist.head.v1',limits={eyeWidth:[4,6],mouth:[20,50],bulge:[0,100],jaw:[35,100],width:[75,125],height:[75,125],earOut:[0,100],earHeight:[-20,20],jawFollow:[0,100],cranialArc:[0,100],forehead:[70,155],midface:[45,140],lowerFace:[45,140],faceWidth:[75,110],eyeOpening:[60,180],noseWidth:[50,150],mouthWidth:[50,140]};
+ // Explicit starting hypotheses, not measured age categories. Reset region fields per study.
+ for(const [key,[,lo,hi]] of Object.entries(FaceContour.controls))limits[key]=[lo,hi];
+ for(const [key,[,lo,hi]] of Object.entries(FacialFeatures.controls))limits[key]=[lo,hi];
+ const base={forehead:100,midface:100,lowerFace:100,faceWidth:100,eyeOpening:100,noseWidth:100,mouthWidth:100};
+ const studies={
+ adult:{label:'Original adult basis',patch:{...base,width:100,height:100,jaw:70,bulge:50,eyeY:'exact',eyeWidth:4.5,mouth:100/3}},
+ chibi:{label:'Round chibi',patch:{...base,width:120,height:100,jaw:95,bulge:85,forehead:135,midface:65,lowerFace:55,faceWidth:105,eyeY:'.25',eyeWidth:4,eyeOpening:165,noseWidth:55,mouthWidth:65,mouth:40}},
+ baby:{label:'Rounded infant study',patch:{...base,width:110,height:100,jaw:95,bulge:85,forehead:145,midface:65,lowerFace:65,faceWidth:90,eyeY:'.25',eyeWidth:4.4,eyeOpening:125,noseWidth:75,mouthWidth:75,mouth:40}},
+ child:{label:'Child shape study',patch:{...base,width:105,height:100,jaw:85,bulge:70,forehead:120,midface:85,lowerFace:80,faceWidth:95,eyeY:'.333333333',eyeWidth:4.5,eyeOpening:115,noseWidth:85,mouthWidth:90,mouth:35}},
+ anime:{label:'Anime shape study',patch:{...base,width:110,height:100,jaw:55,bulge:65,forehead:110,midface:80,lowerFace:85,faceWidth:95,eyeY:'.333333333',eyeWidth:4,eyeOpening:150,noseWidth:60,mouthWidth:85,mouth:35}}
+ };
+ function normalize(raw){if(!raw||typeof raw!=='object'||Array.isArray(raw))throw Error('Invalid head profile');const {ear,fine,...p}=HeadGeometry.defaults;for(const k of Object.keys(p)){if(!(k in raw))continue;const v=raw[k];if(limits[k]){if(typeof v!=='number'||!Number.isFinite(v)||v<limits[k][0]||v>limits[k][1])throw Error('Invalid '+k);}else if(k==='featureMode'){if(!['original','detailed'].includes(v))throw Error('Invalid '+k);}else if(k==='contourMode'){if(!['original','stations'].includes(v))throw Error('Invalid '+k);}else if(!(['upper','middle','lower'].includes(k)?['1','2','3','4']:['exact','.25','.333333333','.5']).includes(v))throw Error('Invalid '+k);p[k]=v;}return p;}
+ function encode(p){return JSON.stringify({schema:'motionlab.head-profile',version:1,head:normalize(p)},null,2);}
+ function decode(text){const v=JSON.parse(text);if(v.schema!=='motionlab.head-profile'||v.version!==1)throw Error('Unsupported profile');return normalize(v.head);}
+ function load(){try{const t=localStorage.getItem(key);return t?decode(t):null;}catch{return null;}}
+ function save(p){try{localStorage.setItem(key,encode(p));return true;}catch{return false;}}
+ function download(p){const url=URL.createObjectURL(new Blob([encode(p)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='motionlab-head-profile.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+ // One authoritative in-memory profile for all mounted lessons. Storage is best effort only.
+ function createStore(initial=load()||HeadGeometry.defaults,persist=save){
+   let current=normalize(initial),saved=false;const listeners=new Set();
+   function update(patch){const next=normalize({...current,...patch});if(JSON.stringify(next)===JSON.stringify(current))return current;current=next;saved=persist(current);for(const listener of listeners)listener({...current},saved);return current;}
+   return {get:()=>({...current}),update,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn);},saved:()=>saved};
+ }
+ return {normalize,encode,decode,load,save,download,createStore,studies};
+})();
+
+;
+function mountHeadLesson(root=document,shared=HeadProfile.createStore()){
+const {R,a}=HeadGeometry;
+const operations=[
+['Primary square','Establish the primary enclosing square.'],['Main diagonals','Connect opposite corners to locate the center and diagonal references.'],['Horizontal and vertical centerlines','Divide the square into four equal squares.'],['Inner diamond','Connect the four edge midpoints.'],['Extend centerlines','Extend the axes by half the primary square width.'],['Largest diamond','Connect the extended axis endpoints.'],['Proportional middle diamond','Locate the midpoint between the inner and outer diamond tips.'],['Primary circle','Draw the circle through the four original cardinal points.'],['Exact tangent diamond','Use the diagonal–circle intersections to construct the tangent diamond.'],['Inscribed facial square','Connect the four diagonal–circle intersections.'],['Loomis side-cut references','The vertical sides of the inner square establish the simplified cuts.'],['Side-region midpoint','Find the midpoint of the remaining space between each cut and the circle boundary.'],['Curved side references','Use that midpoint as an adjustable curvature reference, retaining some side volume. The ear overlaps the curved side reference in this front-view study; some cranial curvature remains visible above and below. Ear placement is independently adjustable relative to the facial square, so changing side curvature does not move the ears. Placement and overlap are approximate.'],['Extend facial grid boundaries','Extend the inscribed square downward by half its height. This establishes the facial thirds and meets the exact tangent diamond.'],['Halve the four squares','Halve the four squares across their widths to establish quarter-width divisions.'],['Halve again into eighths','Halve the quarters to create eighth-width divisions. Sixteenths are an optional detail layer.'],['Horizontal subdivisions','Compare halves, thirds and other subdivisions independently within each facial third.'],['Locate first smaller square','The highlighted central square provides the size of the circle needed for the chin.'],['Inscribe first smaller circle','Draw the circle inside the highlighted square.'],['Repeat the smaller square below','Repeat the square immediately below the nose-base line.'],['Inscribe mouth/chin circle','Draw the matching circle ending at the chin. This completes the basic head-construction checkpoint.'],['Divide mouth circle into thirds','Mark the first and second thirds. The mouth line is provisionally placed at the first third.'],['Place facial features','Explore the eye, nose, mouth and ear relationships. They are adjustable artistic references.'],['Establish facial outline','The jaw hinge can follow the lower ear attachment independently of the cranium. The jaw generally fits within this construction region, but can meet the grid at different points to produce different jawlines and facial shapes. Adjust the general head construction, feature proportions and side curvature to create different characters and effects.']];
+const defaults=HeadGeometry.defaults;
+const explored={...defaults,upper:'3',fine:true};
+const facial=[3,8,10,11,13,14,15,16,17,19,21,22,23,24],simple=[3,8,10,13,14,19,21];
+const mask=ids=>operations.map((_,i)=>ids.includes(i+1));
+const state={...defaults,...shared.get(),step:24,layers:mask(facial),faceOnly:false,contourStations:false};
+// Lesson navigation is independent of layer visibility and geometry.
+let courseLesson=null;
+let lessonRange=[1,24],featureFocus='full',featureStage=1,featureGuides=true;
+const featureSteps={eyes:[['Eye guide','Use the eye width, local circle, horizontal corner axis and thirds to establish the opening. Both eye centers follow the resolved face; the spacing is independently adjustable.'],['Lid contours','Connect the inner and outer corners with independent upper and lower lid curves. Tilt rotates the corner reference through opposite vertical offsets.'],['Iris and pupil','Place the iris and pupil at the local center. The iris is clipped by the lid opening, so it can extend behind the lids.'],['Brow and eyelid detail','Place the brows above the upper lid and adjust their lift and arch.'] ],nose:[['Nose guide','Locate the bridge on the facial centerline. Use the central tip ellipse and paired wing guides at the nose base.'],['Bridge','Connect the bridge start to the tip region. Adjust bridge width and length without moving the nose-base landmark.'],['Tip and nostrils','Connect the tip and wings and place the two nostril arcs. Adjust their width and fullness independently.'],['Complete nose','Add a small centerline detail below the tip. This is a simplified front-view form, not yet nose projection.']],mouth:[['Mouth / chin guide','Reuse the lower facial ellipse and divide its height into thirds. The mouth line starts at the first third; mouth width initially relates to eye-center spacing.'],['Mouth seam','Place the seam between the two corners. Corner elevation is separate from overall mouth placement.'],['Lip volumes','Build the Cupid bow and lower lip from independent curves; increase separation to open the mouth.'],['Chin dip','Place a separate dip near the second third of the lower facial region.']],ears:[['Ear placement','Use the brow-to-nose region and the actual head outline as attachment references. The local view shows the right ear.'],['Outer ear','Connect the original attachment endpoints with adjustable rim and lobe fullness.'],['Helix','Place an inner rim relative to the outer shape; its inset is adjustable.'],['Concha and lobe','Add simplified inner ear arcs. The jaw coupling continues to use the unchanged attachment endpoint.']]};
+function focusFeature(which){featureFocus=which;featureStage=1;zoom=1;$('head-zoom').value=1;if(which!=='full'){const group=containers[Object.keys(FacialFeatures.groups[{eyes:'Eyes',nose:'Nose',mouth:'Mouth',ears:'Ears'}[which]])[0]];if(group)group.open=true;}render();}
+
+const setLesson=(start,end)=>{featureFocus='full';lessonRange=[start,end];state.step=start;state.faceOnly=false;state.layers=operations.map(()=>true);state.fine=false;state.contourStations=false;render()};
+const $=id=>root.getElementById(id);
+const renderSvg=HeadFigures.renderSvg;
+let zoom=1;
+DiagramView.stage(root,'explanation');
+function applyView(){const svg=$('figure').querySelector('svg');if(!svg)return;DiagramView.apply(svg,featureFocus==='full'?DiagramView.bounds(svg,{excludeBackground:true,pad:.10}):DiagramView.nominal(svg),zoom);$('head-zoom-value').textContent=zoom.toFixed(1)+'×';}
+$('head-zoom').oninput=e=>{zoom=Number(e.target.value);render(false)};$('head-fit').onclick=()=>{zoom=1;$('head-zoom').value=1;render(false)};
+root.addEventListener('lesson-visible',()=>render(false));
+// Browser controls: initialize all state and DOM controls before the first render.
+const fields=[['forehead','Hairline → brow height (% of original third)','range',[70,155,1]],['midface','Brow → nose height (% of original third)','range',[45,140,1]],['lowerFace','Nose → chin height (% of original third)','range',[45,140,1]],['faceWidth','Facial width relative to original square (%)','range',[75,110,1]],['eyeOpening','Eye opening (% of original shape)','range',[60,180,1]],['noseWidth','Nose width (%)','range',[50,150,1]],['mouthWidth','Mouth width (%)','range',[50,140,1]],['upper','Hairline → brow','select',['1','2','3','4']],['middle','Brow → nose','select',['1','2','3','4']],['lower','Nose → chin','select',['1','2','3','4']],['eyeY','Eye-height reference','select',[['exact','Whole-head midpoint'],['.25','First quarter below brow'],['.333333333','First third below brow'],['.5','Halfway from brow to nose']]],['eyeWidth','Eye widths across facial square','range',[4,6,.1]],['mouth','Mouth position within lower third (%)','range',[20,50,.1]],['bulge','Side curvature (%)','range',[0,100,5]],['jaw','Jaw contour (%)','range',[35,100,5]],['width','Overall head width (%)','range',[75,125,1]],['height','Overall head height (%)','range',[75,125,1]],['ear','Show ears','checkbox',[]],['earOut','Ear horizontal placement (%)','range',[0,100,5]],['earHeight','Ear vertical offset (% of facial third; + = down)','range',[-20,20,1]],['jawFollow','Jaw hinge follows ear attachment (%)','range',[0,100,5]],['cranialArc','Visible upper cranial arc — Face only (%)','range',[0,100,5]]];
+for(const [id,study] of Object.entries(HeadProfile.studies)){const b=document.createElement('button');b.textContent=study.label;b.dataset.headStudy=id;b.onclick=()=>{Object.assign(state,study.patch);render()};$('head-studies').append(b);}
+for(const [key,[label,min,max]] of Object.entries(FacialFeatures.controls))fields.push([key,label,'range',[min,max,1]]);
+for(const [key,[label,min,max]] of Object.entries(FaceContour.controls))fields.push([key,label,'range',[min,max,1]]);
+for(const [id,study] of Object.entries(FaceContour.presets)){const b=document.createElement('button');b.textContent=study.label;b.dataset.faceShape=id;b.onclick=()=>{Object.assign(state,study.patch);if(!courseLesson){lessonRange=[1,24];state.step=24;}state.layers[23]=true;state.contourStations=true;render()};$('face-shapes').append(b);}
+$('original-contour').onclick=()=>{Object.assign(state,FaceContour.defaults);render()};
+$('contour-stations').onchange=()=>{state.contourStations=$('contour-stations').checked;render()};
+const inputs={};
+const groups=[...Object.entries(FacialFeatures.groups).map(([name,keys])=>[name+' · detailed construction',Object.keys(keys)]),['Facial contour stations',Object.keys(FaceContour.controls)],['Cranial and facial regions',['forehead','midface','lowerFace','faceWidth']],['Feature size',['eyeOpening','noseWidth','mouthWidth']],['Grid and eye references',['upper','middle','lower','eyeY','eyeWidth']],['Mouth',['mouth']],['Head shape',['bulge','jaw','width','height','cranialArc']],['Ears and jaw attachment',['ear','earOut','earHeight','jawFollow']]];
+const containers={};for(const [label,keys] of groups){const d=document.createElement('details');d.className='control-group';if(label==='Cranial and facial regions'||label==='Facial contour stations')d.open=true;const summary=document.createElement('summary');summary.textContent=label;d.append(summary);$('fields').append(d);for(const key of keys)containers[key]=d;}
+for(const [key,label,type,opts] of fields){let wrap=document.createElement('div');wrap.className='field';let l=document.createElement('label');l.htmlFor=key;l.textContent=label;let input=document.createElement(type==='select'?'select':'input');input.id=key;let output=document.createElement('output');if(type==='select'){for(const opt of opts){let o=document.createElement('option');o.value=Array.isArray(opt)?opt[0]:opt;o.textContent=Array.isArray(opt)?opt[1]:({1:'None',2:'Halves',3:'Thirds',4:'Quarters'}[opt]||opt);input.append(o)}}else{input.type=type;if(type==='range'){[input.min,input.max,input.step]=opts;output.htmlFor=key;let row=document.createElement('div');row.className='row';row.append(l,output);wrap.append(row)}}if(type==='checkbox'){l.className='check';l.prepend(input);wrap.append(l)}else{if(type==='select')wrap.append(l);wrap.append(input)}containers[key].append(wrap);inputs[key]={input,output,type,wrap};input.addEventListener('input',()=>{state[key]=type==='checkbox'?input.checked:type==='range'?Number(input.value):input.value;if(key in FacialFeatures.controls){state.featureMode='detailed';if(!courseLesson){lessonRange=[1,24];state.step=24;}state.layers[22]=true;state.layers[23]=true;if(key.startsWith('ear'))state.ear=true;}if(key in FaceContour.controls){state.contourMode='stations';state.contourStations=true;if(!courseLesson){lessonRange=[1,24];state.step=24;}state.layers[23]=true;}render()})}
+for(const which of ['full','eyes','nose','mouth','ears'])$('feature-'+which).onclick=()=>focusFeature(which);
+$('feature-activate').onclick=()=>{state.featureMode='detailed';if(!courseLesson){lessonRange=[1,24];state.step=24;}state.layers[22]=true;state.layers[23]=true;render()};
+$('feature-stage').oninput=e=>{featureStage=Number(e.target.value);render(false)};
+$('feature-guides').onchange=e=>{featureGuides=e.target.checked;render(false)};
+for(const [id,preset] of Object.entries(FacialFeatures.presets)){const b=document.createElement('button');b.textContent=preset.label;b.dataset.featureStudy=id;b.onclick=()=>{Object.assign(state,FacialFeatures.defaults,preset.patch,{featureMode:'detailed'});lessonRange=[1,24];state.step=24;state.layers[22]=true;state.layers[23]=true;featureFocus='full';render()};$('feature-presets').append(b);}
+const regionalPanels={};
+for(const [region,items] of Object.entries(FacialFeatures.shapePresets)){
+ const d=document.createElement('details');d.className='control-group';const summary=document.createElement('summary');summary.textContent=region[0].toUpperCase()+region.slice(1)+' shape studies';d.append(summary);const buttons=document.createElement('div');buttons.className='buttons';d.append(buttons);
+ const apply=id=>{Object.assign(state,FacialFeatures.regionPatch(region,id,defaults));state.featureMode='detailed';state.layers[22]=true;state.layers[23]=true;if(region==='ears')state.ear=true;render();};
+ for(const [id,preset] of Object.entries(items)){const b=document.createElement('button');b.textContent=preset.label;b.dataset.shapeRegion=region;b.dataset.shapePreset=id;b.onclick=()=>apply(id);buttons.append(b);}
+ const reset=document.createElement('button');reset.textContent='Reset '+region+' detail';reset.onclick=()=>apply(null);d.append(reset);$('region-shapes').append(d);regionalPanels[region]=d;
+}
+$('feature-prev').onclick=()=>{featureStage=Math.max(1,featureStage-1);render(false)};$('feature-next').onclick=()=>{featureStage=Math.min(4,featureStage+1);render(false)};
+$('feature-original').onclick=()=>{Object.assign(state,FacialFeatures.defaults);featureFocus='full';render()};
+const checks=operations.map(([name],i)=>{let l=document.createElement('label');l.className='check';let c=document.createElement('input');c.type='checkbox';c.id='layer-'+(i+1);l.append(c,document.createTextNode(name));$('layers').append(l);c.addEventListener('change',()=>{state.layers[i]=c.checked;render()});return c});
+const presets=[['Full geometry',operations.map(()=>true),24],['Simplified',mask(simple),21],['Facial grid',mask(facial),24],['Face only',mask([8,13,23,24]),24],['Hide all',operations.map(()=>false),24]];for(const [name,layers,step] of presets){let b=document.createElement('button');b.textContent=name;b.addEventListener('click',()=>{featureFocus='full';lessonRange=[1,24];state.layers=[...layers];state.step=step;state.faceOnly=name==='Face only';if(['Simplified','Face only','Hide all'].includes(name)){state.fine=false;state.contourStations=false;}render()});$('presets').append(b)}
+function render(publish=true){if(publish)shared.update(state); $('figure').innerHTML=featureFocus==='full'?renderSvg(state):FeatureFigures.study(state,featureFocus,featureStage,featureGuides);applyView();$('chapter').textContent=(state.step<=9?'Part 1 · Primary geometry':state.step<=21?'Part 2 · Basic head construction':'Part 3 · Facial feature and outline study')+` · Step ${state.step} of 24`;$('step-title').textContent=operations[state.step-1][0];$('explanation').textContent=operations[state.step-1][1];$('step').min=lessonRange[0];$('step').max=lessonRange[1];$('step').value=state.step;$('prev').disabled=state.step===lessonRange[0];$('next').disabled=state.step===lessonRange[1];checks.forEach((c,i)=>c.checked=state.layers[i]);$('fine').checked=state.fine;$('contour-stations').checked=state.contourStations;for(const [key,{input,output,type}] of Object.entries(inputs)){if(type==='checkbox')input.checked=state[key];else{input.value=state[key];if(type==='range')output.textContent=Number(state[key]).toFixed(key==='mouth'||key==='eyeWidth'?1:0)}}const model=HeadGeometry.build(state),v=model.region;$('contour-status').textContent=model.contour?'Station contour active. The legacy jaw and side curvature sliders still control the original guide / contour, not the station outline.':'Original contour active. Choose a face shape or move a station slider to activate the new outline.';
+const metrics=model.contour?.metrics,ratio=(a,b)=>(100*a/b).toFixed(1)+'%';$('face-ratios').textContent=metrics?`Measured station ratios: forehead / cheek ${ratio(metrics.forehead,metrics.cheek)} · jaw / cheek ${ratio(metrics.jaw,metrics.cheek)} · chin target / jaw ${ratio(metrics.chin,metrics.jaw)} · face height / cheek ${ratio(metrics.faceHeight,metrics.cheek)}. Chin target is capped at jaw width; the visible chin shoulder span is ${ratio(metrics.chinStation,metrics.cheek)} of cheek width. Widths in H (forehead / cheek / jaw / chin shoulder): ${[metrics.forehead,metrics.cheek,metrics.jaw,metrics.chinStation].map(w=>(w/metrics.headHeight).toFixed(2)).join(" / ")}.`:'Choose a station contour to inspect its measured ratios.';
+const percent=y=>((y+R)/(R+v.chin)*100).toFixed(1);$('measurement').textContent=v.active?`Adjusted geometry: crown to brow ${percent(v.brow)}% of head height; eye level ${percent(v.eye)}%; nose base ${percent(v.nose)}%. Facial regions (R): ${(v.upper/R).toFixed(3)} / ${(v.middle/R).toFixed(3)} / ${(v.lower/R).toFixed(3)}. Facial span ${(2*v.halfWidth/R).toFixed(3)} R. The primary circle, tangent diamond and inscribed square are original reference geometry; adjusted forms are not constrained to the exact diamond tip.`:`Exact baseline: facial third = ${(a/R).toFixed(6)} R; chin = ${(2*a/R).toFixed(6)} R, equal to the tangent diamond tip. Eye midpoint = ${((a-R/2)/a*100).toFixed(2)}% of the brow-to-nose region.`;if(v.active&&state.step>=14&&state.step<=22)$('explanation').textContent+=' With developmental adjustments, the facial grid and guide forms follow the resolved regions rather than the original square and equal circles.' ;
+ const fm=FacialFeatures.resolve(state,v).metrics,ratioF=(x,y)=>(100*x/y).toFixed(1)+'%';
+ $('feature-status').textContent=state.featureMode==='detailed'?'Detailed feature renderer active for the shared head. Regional presets change only their own parameters.':'Original feature renderer active. This lesson previews detailed geometry. Apply the detailed renderer, choose a regional preset or adjust a detail slider to use it on the shared head.';
+ $('feature-ratios').textContent='Detailed feature targets: inner-eye gap / eye width '+ratioF(fm.eyeGap,fm.eyeWidth)+' · nose span / eye gap '+(fm.eyeGap>0?ratioF(fm.noseWidth,fm.eyeGap):'overlapping eyes')+' · mouth width / eye-center span '+ratioF(fm.mouthWidth,fm.eyeCenterSpan)+'. These are construction spans, not measured final skin widths.';
+ $('feature-stage-tools').hidden=featureFocus==='full';$('feature-activate').disabled=state.featureMode==='detailed';$('feature-stage').value=featureStage;$('feature-stage-value').textContent=featureStage+' / 4';$('feature-guides').checked=featureGuides;
+ for(const which of ['full','eyes','nose','mouth','ears'])$('feature-'+which).setAttribute('aria-pressed',String(featureFocus===which));
+ if(featureFocus!=='full'){const [title,desc]=featureSteps[featureFocus][featureStage-1];$('chapter').textContent='Part 4 · '+featureFocus[0].toUpperCase()+featureFocus.slice(1)+' · Step '+featureStage+' of 4';$('step-title').textContent=title;$('explanation').textContent=desc;}
+ if(courseLesson){
+ const workspace=courseLesson.id==='head-checkpoint',allowed=ArtistCourse.headKeys(courseLesson,state.step,featureStage),isFeature=!!courseLesson.feature;
+ const show=(id,on)=>{$(id).hidden=!on;};const extra=id=>workspace||courseLesson.extras.includes(id);
+ show('feature-navigation',false);show('presets',workspace);show('construction-layers',!isFeature);show('fine',extra('fine'));$('fine').parentElement.hidden=!extra('fine');$('contour-stations').parentElement.hidden=!extra('contour-stations')||state.step<24;
+ show('general-proportion-note',workspace);show('head-study-panel',extra('head-study-panel'));show('face-shape-panel',extra('face-shape-panel')&&state.step>=24);show('feature-combined-panel',workspace);const featurePanel=$('feature-combined-panel');const activate=$('feature-activate'),featureStatus=$('feature-status');if(isFeature){$('region-shapes').before(activate,featureStatus);activate.textContent='Use detailed features on shared character';}else if(activate.parentElement!==featurePanel){$('feature-original').before(activate);$('feature-original').after(featureStatus);activate.textContent='Use detailed features';}activate.hidden=!isFeature&&!workspace;featureStatus.hidden=!isFeature&&!workspace;show('head-reset-actions',workspace);show('head-profile-panel',workspace);show('head-research-panel',workspace);
+ for(const id of ['restart','head-start','basic','continue'])show(id,false);
+ for(const [k,item] of Object.entries(inputs))item.wrap.hidden=allowed!==null&&!allowed.includes(k);
+ for(const d of new Set(Object.values(containers)))d.hidden=![...d.querySelectorAll('.field')].some(el=>!el.hidden);
+ for(const [region,d] of Object.entries(regionalPanels)){d.hidden=!(workspace||(region===courseLesson.feature&&featureStage===4));if(!d.hidden&&!workspace)d.open=true;}
+ $('head-experiments').hidden=!workspace&&allowed?.length===0&&!Object.values(regionalPanels).some(d=>!d.hidden)&&!extra('head-study-panel');
+ $('head-practice').hidden=false;$('head-practice').textContent='Try it · '+ArtistCourse.task(courseLesson,state.step,featureStage);checks.forEach((c,i)=>c.parentElement.hidden=!workspace&&i>=state.step);
+ $('chapter').textContent=courseLesson.title+' · '+(isFeature?featureStage+' / 4':(state.step-lessonRange[0]+1)+' / '+(lessonRange[1]-lessonRange[0]+1));
+ } else for(const d of Object.values(regionalPanels))d.hidden=false;
+ $('feature-prev').disabled=featureStage===1;$('feature-next').disabled=featureStage===4;
+ $('measurement').hidden=featureFocus!=='full'||!!courseLesson&&state.step<14;const hasHeadSteps=featureFocus==='full'&&lessonRange[0]!==lessonRange[1];$('step').parentElement.hidden=!hasHeadSteps;$('step').parentElement.style.display=hasHeadSteps?'':'none';
+ }
+$('step').addEventListener('input',()=>{state.step=Number($('step').value);render(false)});$('prev').onclick=()=>{state.step=Math.max(lessonRange[0],state.step-1);render(false)};$('next').onclick=()=>{state.step=Math.min(lessonRange[1],state.step+1);render(false)};$('restart').onclick=()=>setLesson(1,9);$('head-start').onclick=()=>setLesson(10,21);$('basic').onclick=()=>{featureFocus='full';lessonRange=[1,24];state.step=21;state.faceOnly=false;state.layers=operations.map(()=>true);render()};$('continue').onclick=()=>{featureFocus='full';lessonRange=[1,24];state.step=24;state.faceOnly=false;state.layers=mask(facial);render()};$('fine').onchange=()=>{state.fine=$('fine').checked;render()};$('restore').onclick=()=>{featureFocus='full';Object.assign(state,defaults);render()};$('explored').onclick=()=>{featureFocus='full';lessonRange=[1,24];Object.assign(state,explored,{step:24,faceOnly:false,layers:operations.map(()=>true)});render()};$('ear-reset').onclick=()=>{state.earOut=defaults.earOut;state.earHeight=defaults.earHeight;state.jawFollow=defaults.jawFollow;render()};$('mouth-third').onclick=()=>{state.mouth=100/3;render()};$('export').onclick=()=>{const url=URL.createObjectURL(new Blob([featureFocus==='full'?renderSvg(state):FeatureFigures.study(state,featureFocus,featureStage,featureGuides)],{type:'image/svg+xml'}));const link=document.createElement('a');link.href=url;link.download='motionlab-head-construction.svg';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
+$('save-profile').onclick=()=>{$('profile-status').textContent=HeadProfile.save(shared.get())?'Head profile saved in this browser.':'Profile is shared for this session; export JSON for portability.';};
+$('export-profile').onclick=()=>HeadProfile.download(state);
+$('import-profile').onchange=async e=>{const input=e.target;try{Object.assign(state,HeadProfile.decode(await input.files[0].text()));render();$('profile-status').textContent='Imported head profile.';}catch(err){$('profile-status').textContent=err.message;}input.value='';};
+shared.subscribe((p,saved)=>{Object.assign(state,p);render(false);$('profile-status').textContent=saved?'Synced · saved in this browser.':'Synced in this session · browser storage not confirmed.';});
+render(false);
+return {selectLesson(lesson){courseLesson=lesson;const panel=root.querySelector('main>.panel:not(.view)');if($('explanation').parentElement!==panel){const h=document.createElement('h3');h.textContent='This step';panel.insertBefore(h,panel.firstChild.nextSibling);h.after($('explanation'),$('head-practice'));}featureFocus=lesson.feature||'full';featureStage=1;featureGuides=true;zoom=1;$('head-zoom').value=1;lessonRange=lesson.range||[24,24];state.step=lessonRange[0];state.layers=operations.map(()=>true);state.faceOnly=false;state.fine=false;state.contourStations=lesson.id==='placement';if(lesson.id==='head-checkpoint')state.layers=mask(facial);for(const d of new Set(Object.values(containers)))d.open=lesson.id!=='head-checkpoint';render(false);}};
+}
+
+;mountHeadLesson();
+</script></body></html>

@@ -12,6 +12,10 @@ Open `gallery.html` directly in a modern browser after extracting the folder. No
 
 The local gallery is generated from `demos/` by `node demos/generate.mjs`. The same renderers create the committed SVGs. To verify the research code independently, run `node --test demos/research.test.mjs` from this directory. These scripts are research-only, not application entry points. Do not import them into production without a separately reviewed feature slice.
 
+## Artist construction course
+
+[`artist-tutorial/`](artist-tutorial/README.md) is a guided, offline course built on the same research: 14 lessons from head foundation and facial features through whole-figure proportions, central masses, limbs and a combined character workspace. Open [`artist-tutorial/index.html`](artist-tutorial/index.html) in a browser. Its head and body lessons share one head construction and one live character profile. It has its own sources, tests and generators; see its README. The original gallery and figures in this folder are unchanged.
+
 ## Research questions and limits
 
 - Are Holistic's landmarks sufficiently distributed and accurate to establish these references? This is plausible, especially for the face, but unverified. Face, pose and hand coordinate spaces must be aligned before comparing them. Landmark density alone does not establish 3D accuracy.

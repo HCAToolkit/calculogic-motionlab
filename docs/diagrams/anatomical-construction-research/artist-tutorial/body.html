@@ -1,0 +1,524 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MotionLab · Body construction laboratory</title><style>
+:root{font:15px/1.5 system-ui,sans-serif;color:#253646;background:#f5f7f8}*{box-sizing:border-box}body{max-width:1180px;margin:auto;padding:24px}h1,h2,h3,p{margin:0 0 9px}h1{font-size:28px}h2{font-size:21px}.kicker{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#087e83;font-weight:700}.muted,small{color:#56697a}main{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(300px,1fr);gap:16px;align-items:start}.panel{background:white;border:1px solid #d5dde2;border-radius:12px;padding:16px}.view{position:sticky;top:10px}svg{display:block;width:100%;height:auto;max-height:66vh;margin:auto}button{font:inherit;border:1px solid #a8b8c1;border-radius:6px;background:white;color:#253646;padding:6px 10px;cursor:pointer}button:hover,button[aria-pressed=true]{background:#e4f4f1;border-color:#087e83}button:disabled{opacity:.45}input[type=range]{width:100%;accent-color:#087e83}input[type=checkbox]{accent-color:#087e83}.buttons{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0}.steps{display:flex;align-items:center;gap:8px}.steps input{flex:1}.field{display:block;margin:9px 0}.field span{display:flex;justify-content:space-between;gap:8px}output{font-variant-numeric:tabular-nums;font-weight:600}.layers{display:grid;grid-template-columns:1fr 1fr;gap:4px 8px;font-size:13px}.check{display:flex;align-items:baseline;gap:5px}details{border-top:1px solid #d5dde2;padding:10px 0}summary{font-weight:650;cursor:pointer}.legend{display:flex;flex-wrap:wrap;gap:12px;font-size:12px}.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px}.note{border-left:3px solid #087e83;padding:8px 10px;background:#f1f7f6;margin:9px 0}footer{margin-top:14px;font-size:13px}#error{color:#b42318}@media(max-width:780px){body{padding:12px}main{grid-template-columns:1fr}.view{position:static}svg{max-height:none}}
+
+[hidden]{display:none!important}.focus-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:4px 0 10px}.focus-tools select{font:inherit;padding:5px;border:1px solid #a8b8c1;border-radius:5px;background:white;color:#253646}.focus-tools label{display:flex;align-items:center;gap:6px}.focus-tools input{width:95px}.control-group{margin-top:6px}.control-group summary{font-size:14px}.control-group .field{margin:10px 0}.view #drawing svg{height:clamp(280px,57vh,650px);max-height:none}.view .note{font-size:13px}.view{top:var(--tutorial-offset,12px)}@media(min-width:781px){main>.panel:not(.view){max-height:calc(100vh - var(--tutorial-offset,12px) - 20px);overflow:auto;overscroll-behavior:contain}.view{max-height:calc(100vh - var(--tutorial-offset,12px) - 20px);overflow:auto;overscroll-behavior:contain}}@media(max-width:780px){.view #drawing svg{height:auto;max-height:70vh}}
+/* Shared diagram presentation; the document, not each panel, scrolls. */
+.view{position:static;max-height:none;overflow:visible}.diagram-stage{background:white;position:static}.diagram-stage svg{display:block;width:100%;height:clamp(225px,48vh,660px);max-height:none;margin:auto}.focus-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:4px 0 10px}.focus-tools label{display:flex;align-items:center;gap:6px}.focus-tools input{width:110px}.focus-tools output{min-width:3em}.diagram-stage .legend{margin:6px 0}.diagram-stage .steps{margin:5px 0}
+@media(min-width:781px){main{align-items:stretch}main>.panel:not(.view){max-height:none;overflow:visible}.view{max-height:none;overflow:visible}.diagram-stage{position:sticky;top:var(--tutorial-offset,12px);z-index:2;padding-bottom:8px}.view #drawing svg,.view #figure svg{height:clamp(225px,48vh,660px);max-height:none}}
+@media(max-width:780px){.diagram-stage svg,.view #drawing svg,.view #figure svg{height:clamp(230px,48vh,520px);max-height:none}}
+
+@media(min-width:781px){.view #drawing svg{height:clamp(225px,55vh,690px)}}
+
+[hidden]{display:none!important}
+
+.panel:not(.view) .stepnote{min-height:0;margin:0 0 10px}
+</style></head><body><header><p class="kicker">Calculogic MotionLab · Experimental artist tutorial</p><h1>Body construction laboratory</h1><p class="muted">Proportions → joint references → regional masses → connecting contours. Explore planar forms first, before projection and spatial articulation.</p></header><nav class="buttons" id="tabs" aria-label="Lessons"></nav><main><section class="panel view"><h2 id="title"></h2><div class="focus-tools"><label>Focus <select id="focus" aria-label="Focus region"><option value="whole">Whole figure</option><option value="head">Head &amp; neck</option><option value="torso">Torso &amp; shoulders</option><option value="pelvis">Waist &amp; hips</option><option value="arms">Arms</option><option value="legs">Legs &amp; feet</option></select></label><label>Zoom <input id="zoom" type="range" min="1" max="2.5" step=".1" value="1" aria-label="View zoom"><output id="zoom-value">1.0×</output></label><button id="fit" type="button">Fit</button></div><div id="drawing"></div><div class="legend"><span><i class="dot" style="background:#c34593"></i>Geometry</span><span><i class="dot" style="background:#13858a"></i>Masses</span><span><i class="dot" style="background:#456bd0"></i>Joints</span><span><i class="dot" style="background:#253646"></i>Contours</span><span><i class="dot" style="background:#b68b39"></i>Contour stations</span></div><div class="steps"><button id="prev" aria-label="Previous step">‹</button><input type="range" id="step" min="1" aria-label="Construction step"><button id="next" aria-label="Next step">›</button><span id="count"></span></div><h3 id="stepTitle"></h3><p id="note" class="note"></p><div id="body-practice" class="note" hidden></div><div class="buttons"><button id="restart">Start lesson</button><button id="export">Save full SVG</button></div><p id="error" role="alert"></p></section><section class="panel"><h2>Explore the construction</h2><p class="muted">All lessons share the same parameters. Visibility changes do not move the underlying geometry. The combined view is a neutral standing reference. Turn on contour fullness and taper points to inspect the gold stations. Width changes the outline, fullness moves its broad reference along the attachment span, and taper sets the width at the distal station (82% of the span). Joint and mass guides stay fixed.</p><div id="presets" class="buttons"><button data-preset="full">All guides</button><button data-preset="forms">Masses &amp; joints</button><button data-preset="contour">Contour study</button><button data-preset="none">Hide all</button></div><details open><summary>Layers</summary><div class="layers" id="layers"></div></details><details open id="body-bases-panel"><summary>Body starting proportions</summary><p class="muted">All presets share the anatomical construction and place masses from head-unit landmarks. Developmental studies and artistic styles are separate reference groups, not interchangeable ages. Each is an independent body starting point; selecting one retains your head. Short-body studies use smaller local attachment and joint details. Newborn and infant figures are neutral extended construction references, not standing milestones. Older adult is an upright study, not an assumed posture. Older profiles remain readable. These are artistic hypotheses, not clinical growth standards.</p><div class="buttons" id="body-starts"></div><p id="basis-status" role="status"></p><details><summary>Current landmark measurements</summary><table style="width:100%;text-align:left;font-size:13px"><thead><tr><th>Reference</th><th>From cranial top</th></tr></thead><tbody id="landmark-table"></tbody></table><p class="muted">Measured constructed positions, not anatomical constants. Waist is the contour attachment level; navel is a separate reference. Waist span measures the two outline anchors, not circumference or a guaranteed minimum silhouette width.</p></details></details><details open id="body-controls-panel"><summary>Adjust proportions</summary><div id="controls"></div><button id="reset">Restore body proportions (keep head)</button></details><details open id="body-save-panel"><summary>Save or load character</summary><p class="muted">Changes are retained during lesson navigation and saved locally when browser storage is available. JSON includes both head and body, not pose or layer choices.</p><button id="export-character">Export character JSON</button><label class="field">Import character JSON <input type="file" id="import-character" accept="application/json,.json"></label><p id="character-status" role="status"></p></details><details id="body-head-panel"><summary>Shared head profile</summary><p class="muted">Head settings sync automatically in the combined tutorial. Ears and facial features are independently selectable in the combined view. Their settings are retained even when hidden. Export JSON for portability.</p><div class="buttons"><button id="load-head">Load saved head</button><button id="save-head">Save head</button><button id="export-head">Export head JSON</button><button id="reset-head">Reset head</button></div><label>Import head JSON <input type="file" id="import-head" accept="application/json,.json"></label><p id="profile-status" role="status"></p></details><details id="body-research-panel"><summary>How this applies to MotionLab</summary><p>Candidate regional masses and skeletal attachment relationships can be inspected independently of the tracker. Later work can add internal XYZ, surface centerlines, projection, local frames, contact and calibration to these forms. No inference, live observations or tracking output is included.</p><p>Exact geometry: the head height is (1 + √2) cranial radii. The original basis uses half-diameter central forms. The new artistic bases retain the same construction roles but size the main regions from the proportional chart; the central masses remain tangent. Limb ovals use joint-relative positions. All remaining regional ratios, contours and joint locations are provisional artistic parameters, not anatomical measurements.</p></details></section></main><footer>Offline mathematical SVG · No photographs, model access, camera or network. Hands and feet are placeholders; detailed anatomy, spatial manipulation and tracking experiments remain future work.</footer><script>/* Shared display-only viewport and sticky drawing area; no anatomical state. */
+const DiagramView=(()=>{
+ const nominal=svg=>svg.getAttribute('viewBox').trim().split(/\s+/).map(Number);
+ function bounds(svg,{excludeBackground=false,pad=.06}={}){
+  const fallback=nominal(svg);if(!svg.getScreenCTM())return fallback;
+  const inv=svg.getScreenCTM().inverse(),points=[];
+  for(const el of svg.children){if(['title','desc','defs'].includes(el.localName)||(excludeBackground&&el.localName==='rect'))continue;
+   if(!el.getBBox||!el.getScreenCTM())continue;const b=el.getBBox();if(!b.width&&!b.height)continue;const m=inv.multiply(el.getScreenCTM());
+   for(const x of [b.x,b.x+b.width])for(const y of [b.y,b.y+b.height])points.push(new DOMPoint(x,y).matrixTransform(m));}
+  if(!points.length)return fallback;const xs=points.map(p=>p.x),ys=points.map(p=>p.y),x=Math.min(...xs),y=Math.min(...ys),w=Math.max(...xs)-x,h=Math.max(...ys)-y,margin=Math.max(w,h)*pad;
+  return [x-margin,y-margin,w+2*margin,h+2*margin];
+ }
+ function apply(svg,box,zoom=1){const [x,y,w,h]=box;svg.setAttribute('viewBox',[x+w*(1-1/zoom)/2,y+h*(1-1/zoom)/2,w/zoom,h/zoom].join(' '));}
+ function stage(root,firstAfter){const panel=root.querySelector('.view'),stop=root.getElementById(firstAfter),wrapper=document.createElement('div');wrapper.className='diagram-stage';while(panel.firstElementChild!==stop)wrapper.append(panel.firstElementChild);panel.prepend(wrapper);}
+ return {nominal,bounds,apply,stage};
+})();
+
+;
+/* Front-view feature construction in the resolved cranial frame. No SVG or UI state. */
+const FacialFeatures=(()=>{
+ const groups={Eyes:{eyeTilt:['Outer corner elevation (% eye width)',-25,25,0],upperLid:['Upper lid rise (%)',30,180,100],lowerLid:['Lower lid depth (%)',30,180,100],eyeSpacing:['Eye center spacing (%)',75,125,100],irisSize:['Iris diameter (% eye width)',20,95,45],pupilSize:['Pupil diameter (% iris)',15,75,40],browLift:['Brow clearance (% eye width)',10,70,25],browArch:['Brow arch (% eye width)',0,35,12]},Nose:{bridgeWidth:['Bridge width (% nose span)',15,85,35],bridgeLength:['Bridge start (% eye-to-nose span)',0,70,15],tipWidth:['Tip width (% nose span)',25,85,55],tipHeight:['Tip height (% nose span)',15,65,35],nostrilSize:['Nostril width (% nose span)',8,35,20],noseWing:['Wing fullness (%)',30,150,100]},Mouth:{upperLip:['Upper lip fullness (% mouth width)',0,30,10],lowerLip:['Lower lip fullness (% mouth width)',0,35,13],cupidBow:['Cupid bow depth (%)',0,100,45],lipCorner:['Corner elevation (% mouth width)',-15,15,0],lipOpening:['Lip separation (% mouth width)',0,25,0],chinDip:['Chin dip depth (% mouth width)',0,15,5]},Ears:{earRim:['Outer rim fullness (%)',50,160,100],earLobe:['Lobe fullness (%)',40,160,100],earHelix:['Helix inset (%)',10,45,23],earDetail:['Inner ear definition (%)',0,100,75]}};
+ const controls=Object.assign({},...Object.values(groups));const defaults={featureMode:'original',...Object.fromEntries(Object.entries(controls).map(([k,v])=>[k,v[3]]))};
+ const presets={natural:{label:'Naturalistic detail',patch:{}},anime:{label:'Anime eyes',patch:{eyeOpening:150,eyeWidth:4.2,irisSize:70,pupilSize:37,upperLid:115,lowerLid:90,eyeTilt:8,browArch:8,noseWidth:65,tipHeight:22,nostrilSize:10,upperLip:3,lowerLip:4}},soft:{label:'Soft rounded features',patch:{eyeOpening:120,irisSize:55,eyeTilt:0,upperLid:115,lowerLid:115,tipWidth:70,noseWing:125,upperLip:12,lowerLip:16,cupidBow:25,earLobe:130}},angular:{label:'Angular features',patch:{eyeOpening:80,eyeTilt:12,upperLid:80,lowerLid:65,browArch:5,bridgeWidth:25,tipWidth:40,noseWing:70,upperLip:7,lowerLip:8,cupidBow:70,earLobe:65}}};
+ const shapePresets={eyes:{almond:{label:'Almond',patch:{eyeOpening:105,upperLid:96,lowerLid:82,eyeTilt:4,irisSize:43,pupilSize:38,browArch:11}},round:{label:'Round',patch:{eyeOpening:145,upperLid:125,lowerLid:128,eyeTilt:0,irisSize:58,pupilSize:42,browLift:28}},hooded:{label:'Low upper lid (hooded study)',patch:{eyeOpening:92,upperLid:68,lowerLid:88,eyeTilt:2,irisSize:40,pupilSize:38,browLift:18}},angular:{label:'Angular',patch:{eyeOpening:82,upperLid:78,lowerLid:62,eyeTilt:10,irisSize:38,pupilSize:34,browArch:6}},anime:{label:'Anime wide',patch:{eyeOpening:168,upperLid:118,lowerLid:98,eyeTilt:6,irisSize:74,pupilSize:34,eyeSpacing:94,browLift:20}}},nose:{straight:{label:'Narrow bridge, balanced tip',patch:{bridgeWidth:30,bridgeLength:10,tipWidth:52,tipHeight:30,nostrilSize:16,noseWing:95}},button:{label:'Button',patch:{bridgeWidth:24,bridgeLength:24,tipWidth:66,tipHeight:42,nostrilSize:16,noseWing:118}},upturned:{label:'Visible nostrils',patch:{bridgeWidth:28,bridgeLength:16,tipWidth:56,tipHeight:28,nostrilSize:22,noseWing:100}},broad:{label:'Broad',patch:{bridgeWidth:42,bridgeLength:16,tipWidth:78,tipHeight:36,nostrilSize:28,noseWing:135}},narrow:{label:'Narrow',patch:{bridgeWidth:20,bridgeLength:12,tipWidth:40,tipHeight:30,nostrilSize:10,noseWing:70}}},mouth:{balanced:{label:'Balanced',patch:{}},bow:{label:'Cupid bow',patch:{upperLip:11,lowerLip:12,cupidBow:78,lipCorner:0,lipOpening:0,chinDip:5}},full:{label:'Full lips',patch:{upperLip:16,lowerLip:24,cupidBow:32,lipCorner:0,lipOpening:0,chinDip:6}},thin:{label:'Thin lips',patch:{upperLip:4,lowerLip:5,cupidBow:48,lipCorner:0,lipOpening:0,chinDip:4}},smile:{label:'Soft smile',patch:{upperLip:10,lowerLip:14,cupidBow:42,lipCorner:6,lipOpening:2,chinDip:5}},pout:{label:'Pout',patch:{upperLip:13,lowerLip:20,cupidBow:28,lipCorner:-2,lipOpening:4,chinDip:6}}},ears:{balanced:{label:'Balanced',patch:{}},round:{label:'Rounded',patch:{earRim:110,earLobe:120,earHelix:25,earDetail:70}},pointed:{label:'Tapered lobe',patch:{earRim:105,earLobe:70,earHelix:18,earDetail:85}},smallLobe:{label:'Small lobe',patch:{earRim:95,earLobe:55,earHelix:25,earDetail:75}},largeLobe:{label:'Large lobe',patch:{earRim:115,earLobe:145,earHelix:22,earDetail:70}},simple:{label:'Simplified',patch:{earRim:92,earLobe:90,earHelix:28,earDetail:35}}}};
+ function resolve(profile,v){const s={...defaults,...profile},w=2*v.halfWidth/s.eyeWidth,opening=w*s.eyeOpening/100,eye={cx:v.halfWidth/2*s.eyeSpacing/100,cy:v.eye,w,upper:opening*.195*s.upperLid/100,lower:opening*.135*s.lowerLid/100,tilt:w*s.eyeTilt/100,iris:w*s.irisSize/200,pupil:s.pupilSize/100,browGap:w*s.browLift/100,browArch:w*s.browArch/100};
+ const span=(v.halfWidth-w/2)*s.noseWidth/100,tip=span*s.tipWidth/100,tipH=span*s.tipHeight/100;
+ const nose={span,tip,tipH,base:v.nose,bridge:span*s.bridgeWidth/100,start:v.eye+(v.nose-v.eye)*s.bridgeLength/100,nostril:span*s.nostrilSize/100,wing:s.noseWing/100};
+ const mw=v.halfWidth*s.mouthWidth/100, mouth={w:mw,y:v.mouth,upper:mw*s.upperLip/100,lower:mw*s.lowerLip/100,bow:s.cupidBow/100,corner:mw*s.lipCorner/100,open:mw*s.lipOpening/100,dip:mw*s.chinDip/100,dipY:v.nose+v.lower*2/3};
+ return {eye,nose,mouth,metrics:{eyeWidth:w,eyeGap:2*eye.cx-w,noseWidth:span,mouthWidth:mw,eyeCenterSpan:2*eye.cx}};}
+ // Ear endpoints intentionally match legacy geometry; outer volume and interior can vary without moving the jaw anchor.
+ function ear(profile,a,R){const s={...defaults,...profile},b=(R-a)/2,r=s.earRim/100,l=s.earLobe/100,i=s.earHelix/100;return {start:[a+b-4,0],c1:[a+b+17*r,-6],c2:[a+b+16*r,a*.35],mid:[a+b+7*r,a*.65],c3:[a+b+3*l,a+4],end:[a-3,a],c4:[a+b-7,a*.48],helix:[[a+b+4,9],[a+b+17*r*(1-i),a*.22],[a+b+3,a*.55]],concha:[[a+b+1,a*.35],[a+b+9*r*(1-i),a*.44],[a+b-1,a*.66]],lobe:[[a+b-1,a*.66],[a+b+4*l,a*.79],[a-1,a*.86]],detail:s.earDetail/100};}
+ const regionGroups={eyes:'Eyes',nose:'Nose',mouth:'Mouth',ears:'Ears'};
+ function regionPatch(region,id,base){const group=regionGroups[region];if(!group)throw Error('Unknown feature region');const keys=Object.keys(groups[group]);if(region==='eyes')keys.push('eyeOpening');const patch=Object.fromEntries(keys.map(k=>[k,base[k]]));if(id!==null){const preset=shapePresets[region][id];if(!preset)throw Error('Unknown feature shape');for(const [k,v] of Object.entries(preset.patch)){if(!keys.includes(k))throw Error('Foreign region parameter '+k);patch[k]=v;}}return patch;}
+ return {groups,controls,defaults,presets,shapePresets,regionPatch,resolve,ear};
+})();
+
+;
+/* SVG presentation of resolved features. Guides and stages do not alter the profile. */
+const FeatureFigures=(()=>{
+ const k='#253646',t='#13858a',b='#456bd0',g='#b68b39',r='#d34a44';
+ const path=(d,c=k,w=1.15,extra='')=>`<path d="${d}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" ${extra}/>`;
+ const line=(x1,y1,x2,y2,c=b)=>path(`M${x1} ${y1} L${x2} ${y2}`,c,.7,'stroke-dasharray="3 2"');
+ const ellipse=(x,y,rx,ry,c=t,fill='none')=>`<ellipse cx="${x}" cy="${y}" rx="${rx}" ry="${ry}" fill="${fill}" stroke="${c}" stroke-width=".85"/>`;
+ const dot=(x,y)=>ellipse(x,y,1.4,1.4,g,g);
+ function eyes(e,stage=4,guides=false){return [-1,1].map(sign=>{
+ const {w,upper:u,lower:l,tilt,iris,pupil,browGap,browArch}=e,h=w/2,outer=-tilt/2,inner=tilt/2;
+ const d=`M${-h} ${inner} C${-h*.5} ${inner-2*u} ${h*.5} ${outer-2*u} ${h} ${outer} C${h*.5} ${outer+2*l} ${-h*.5} ${inner+2*l} ${-h} ${inner} Z`;
+ const id=`feature-iris-${sign<0?'l':'r'}`;
+ const guide=guides?`<rect x="${-h}" y="${-h}" width="${w}" height="${w}" fill="none" stroke="${b}" stroke-width=".65"/>`+ellipse(0,0,h,h)+line(-h,inner,h,outer)+line(0,-h,0,h)+line(-h,-h/3,h,-h/3)+line(-h,h/3,h,h/3)+dot(-h,inner)+dot(h,outer):'';
+ const brow=path(`M${-h*.93} ${-u-browGap+inner} Q0 ${-u-browGap-browArch} ${h*.93} ${-u-browGap+outer}`,k,1.4);
+ return `<g data-feature="eye" transform="translate(${sign*e.cx} ${e.cy}) scale(${sign} 1)">${guide}${stage>=2?path(d,k,1.35):''}${stage>=3?`<defs><clipPath id="${id}"><path d="${d}"/></clipPath></defs><g clip-path="url(#${id})">${ellipse(0,0,iris,iris,k)}${ellipse(0,0,iris*pupil,iris*pupil,k,k)}</g>`:''}${stage>=4?brow+path(`M${-h*.85} ${inner-u*.48} Q0 ${-u*1.9} ${h*.85} ${outer-u*.48}`,k,.65):''}</g>`;
+ }).join('');}
+ function nose(n,stage=4,guides=false){const {span:s,tip,tipH:h,base:y,bridge,start,nostril:q,wing}=n,half=s/2,cy=y-h*.43,side=half-q*.7;
+ const guide=guides?line(0,start-4,0,y+h)+line(-half,y,half,y,g)+ellipse(0,cy,tip/2,h/2)+[-1,1].map(a=>ellipse(a*side,y-h*.18,Math.max(q*.75,.1),h*.37)+dot(a*half,y)).join(''):'';
+ const bridgePath=path(`M${-bridge*.45} ${start} C${-bridge*.28} ${start+(cy-start)*.36} ${-bridge*.65} ${cy-h*.65} ${-tip*.32} ${cy-h*.25}`,k,1.15)+path(`M${bridge*.35} ${start+(cy-start)*.45} Q${bridge*.58} ${cy-h*.65} ${tip*.30} ${cy-h*.25}`,k,.65);
+ const base=path(`M${-half} ${y-h*.14} Q${-half-h*.12*wing} ${y-h*.7*wing} ${-tip*.36} ${cy-h*.1} M${half} ${y-h*.14} Q${half+h*.12*wing} ${y-h*.7*wing} ${tip*.36} ${cy-h*.1} M${-tip*.5} ${cy} Q0 ${y+h*.24} ${tip*.5} ${cy}`,k,1.1);
+ const nostrils=[-1,1].map(a=>path(`M${a*(side+q*.45)} ${y-h*.13} Q${a*side} ${y-h*.39} ${a*(side-q*.55)} ${y-h*.08}`,k,1.55)).join('');
+ return `<g data-feature="nose">${guide}${stage>=2?bridgePath:''}${stage>=3?base+nostrils:''}${stage>=4?path(`M0 ${y+h*.22} v${h*.23}`,k,.65):''}</g>`;}
+ function mouth(m,v,stage=4,guides=false){const {w,y,upper:u,lower:l,bow,corner,open,dip,dipY}=m,h=w/2,ey=y-corner;
+ const seam=`M${-h} ${ey} Q${-h*.48} ${y+u*.12} 0 ${y} Q${h*.48} ${y+u*.12} ${h} ${ey}`;
+ const upper=`M${-h} ${ey} C${-h*.75} ${y-u*.4} ${-h*.32} ${y-u*1.25} ${-h*.20} ${y-u} Q${-h*.08} ${y-u} 0 ${y-u*(1-bow)} Q${h*.08} ${y-u} ${h*.20} ${y-u} C${h*.32} ${y-u*1.25} ${h*.75} ${y-u*.4} ${h} ${ey}`;
+ const lower=`M${-h} ${ey} Q${-h*.5} ${y+l+open} 0 ${y+l+open} Q${h*.5} ${y+l+open} ${h} ${ey}`;
+ const gap=`${seam} Q${h*.5} ${y+open} 0 ${y+open} Q${-h*.5} ${y+open} ${-h} ${ey} Z`;
+ const guide=guides?ellipse(0,v.nose+v.lower/2,v.halfWidth/2,v.lower/2)+[1,2].map(i=>line(-v.halfWidth*.5,v.nose+v.lower*i/3,v.halfWidth*.5,v.nose+v.lower*i/3,i===1?r:g)).join('')+line(-h,y,h,y,g)+dot(-h,ey)+dot(h,ey):'';
+ return `<g data-feature="mouth">${guide}${stage>=2?path(seam,k,1.4):''}${stage>=3?(open?`<path d="${gap}" fill="${k}"/>`:'')+path(upper,k,1.15)+path(lower,k,1.15):''}${stage>=4&&dip>0?path(`M${-w*.2} ${dipY} Q0 ${dipY-dip} ${w*.2} ${dipY}`,k,.8):''}</g>`;}
+ function earPaths(profile,a,R,E,q){const e=FacialFeatures.ear(profile,a,R),p=v=>E(q,...v),curve=(v)=>`M${p(v[0])} Q${p(v[1])} ${p(v[2])}`;return {shape:`M${p(e.start)} C${p(e.c1)} ${p(e.c2)} ${p(e.mid)} Q${p(e.c3)} ${p(e.end)} Q${p(e.c4)} ${p(e.start)} Z`,detail:curve(e.helix),extra: e.detail>0?path(curve(e.concha),k,.8,`opacity="${e.detail}"`)+path(curve(e.lobe),k,.75,`opacity="${e.detail}"`):''};}
+ function face(s,v){const m=FacialFeatures.resolve(s,v);return eyes(m.eye)+nose(m.nose)+mouth(m.mouth,v);}
+ function study(s,region,stage,guides){const model=HeadGeometry.build(s),v=model.region,m=FacialFeatures.resolve(s,v),a=HeadGeometry.a,R=HeadGeometry.R;let content='';
+ if(region==='eyes')content=eyes(m.eye,stage,guides)+(guides?line(-v.halfWidth,v.brow,v.halfWidth,v.brow,g)+line(0,v.brow-5,0,v.eye+m.eye.w*.6,g):'');
+ if(region==='nose')content=nose(m.nose,stage,guides);
+ if(region==='mouth')content=mouth(m.mouth,v,stage,guides);
+ if(region==='ears'){const shift=(R-a)*(s.earOut/100-.5),dy=a*s.earHeight/100,E=(q,x,y)=>`${v.x(q*(x+shift))+q*(model.contour?.earOffset||0)} ${v.y(y+dy)}`;const e=earPaths(s,a,R,E,1),ear=FacialFeatures.ear(s,a,R),anchor=p=>dot(...E(1,...p).split(' ').map(Number));content=(guides?path(model.outline,t,.9)+line(0,v.brow,v.halfWidth*1.8,v.brow,g)+line(0,v.nose,v.halfWidth*1.8,v.nose,g)+anchor(ear.start)+anchor(ear.end):'')+(stage>=2?path(e.shape,k,1.5):'')+(stage>=3?path(e.detail,k,1):'')+(stage>=4?e.extra:'');}
+ const ex=region==='eyes'?m.eye.cx+m.eye.w*.65:region==='nose'?m.nose.span:region==='mouth'?Math.max(m.mouth.w*.7,v.halfWidth*.6):v.halfWidth*.9;
+ const y1=region==='eyes'?v.eye-m.eye.w*1.25:region==='nose'?Math.min(m.nose.start,v.nose)-m.nose.span*.3:region==='mouth'?v.nose-v.lower*.1:v.brow-v.middle*.3;
+ const y2=region==='eyes'?v.eye+m.eye.w*.8:region==='nose'?v.nose+m.nose.span*.65:region==='mouth'?v.chin+v.lower*.1:v.nose+v.middle*.4;
+ const x=region==='ears'?v.halfWidth*.6+(model.contour?.earOffset||0): -ex;
+ const width=region==='ears'?ex*1.6:2*ex;
+ // Fixed local view: the guides outside this crop are intentionally clipped.
+ return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x*model.sx} ${y1*model.sy} ${width*model.sx} ${(y2-y1)*model.sy}" role="img" aria-label="${region} construction stage ${stage}"><g transform="scale(${model.sx} ${model.sy})">${content}</g></svg>`;}
+ return {face,study,earPaths};
+})();
+
+;
+/* Front-view silhouette stations in the resolved head frame. These are visible contour references, not bone landmarks. */
+const FaceContour=(()=>{
+ const defaults={contourMode:'original',templeWidth:100,cheekWidth:112,jawWidth:88,chinWidth:38,cheekLevel:55,jawLevel:24,chinShoulder:12,jawAngle:55,chinRoundness:80};
+ const controls={templeWidth:['Forehead / temple width (% of facial half-width)',65,140],cheekWidth:['Cheek width (% of facial half-width)',70,150],jawWidth:['Jaw corner width (% of facial half-width)',35,140],chinWidth:['Chin width (% of facial half-width)',0,100],cheekLevel:['Cheek station (% brow → nose)',20,90],jawLevel:['Jaw station (% nose → chin)',5,65],chinShoulder:['Chin shoulder height above tip (% lower region)',3,28],jawAngle:['Jaw corner softness (%)',0,100],chinRoundness:['Chin tip roundness (%)',0,100]};
+ const make=(label,values)=>({label,patch:{...defaults,contourMode:'stations',...values}});
+ const presets={oval:make('Oval',{}),round:make('Round',{templeWidth:115,cheekWidth:135,jawWidth:110,chinWidth:65,jawAngle:95,chinRoundness:100}),square:make('Square',{templeWidth:115,cheekWidth:120,jawWidth:118,chinWidth:84,jawLevel:37,jawAngle:10,chinRoundness:85,chinShoulder:7}),oblong:make('Oblong',{templeWidth:85,cheekWidth:91,jawWidth:82,chinWidth:48,jawLevel:40}),heart:make('Heart',{templeWidth:130,cheekWidth:122,jawWidth:72,chinWidth:14,jawAngle:65,chinRoundness:45}),diamond:make('Diamond',{templeWidth:81,cheekWidth:136,jawWidth:75,chinWidth:22,jawAngle:40,chinRoundness:60}),pear:make('Pear / trapezoid',{templeWidth:83,cheekWidth:99,jawWidth:125,chinWidth:70,jawAngle:45}),anime:make('Anime V-shape',{templeWidth:110,cheekWidth:115,jawWidth:74,chinWidth:0,jawAngle:50,chinRoundness:0,chinShoulder:5})};
+ const clamp=(x,l,h)=>Math.max(l,Math.min(h,x));
+ const bez=(q,t)=>q[0].map((v,i)=>(1-t)**3*v+3*(1-t)**2*t*q[1][i]+3*(1-t)*t*t*q[2][i]+t**3*q[3][i]);
+ function build(s,v,a,R,sx,sy){
+  const w=v.halfWidth, coupling=s.jawFollow/100,earShift=(R-a)*(s.earOut/100-.5)*s.faceWidth/100;
+  const jawY=v.nose+v.lower*clamp(s.jawLevel/100+coupling*s.earHeight/200,.02,.69), shoulderY=v.chin-v.lower*s.chinShoulder/100;
+  const jawX=Math.max(w*.18,w*s.jawWidth/100+earShift*coupling);
+  const templeX=w*s.templeWidth/100,capX=templeX*.90;
+  const points=[[capX,-a],[templeX,v.hairline+v.upper*.65],[w*s.cheekWidth/100,v.brow+v.middle*s.cheekLevel/100],[jawX,jawY],[Math.min(w*s.chinWidth/100,jawX),shoulderY],[0,v.chin]];
+  // Each segment is monotone in y. Limit x controls to the endpoint interval, except the last
+  // segment's horizontal tip tangent. A zero-width chin is a single diagonal taper to the tip.
+  if(s.chinWidth===0) points[4]=[jawX*(1-(shoulderY-jawY)/(v.chin-jawY)),shoulderY];
+  const slopes=points.slice(1).map((p,i)=>(p[0]-points[i][0])/(p[1]-points[i][1]));
+  const tangents=points.map((_,i)=>i===0?slopes[0]:i===points.length-1?slopes.at(-1):slopes[i-1]*slopes[i]<=0?0:2*slopes[i-1]*slopes[i]/(slopes[i-1]+slopes[i]));
+  const curves=points.slice(1).map((end,i)=>{const start=points[i],dy=end[1]-start[1],lo=Math.min(start[0],end[0]),hi=Math.max(start[0],end[0]),d=slopes[i];
+   const mix=(t,k)=>d+(t-d)*k;
+   const u=i===3?s.jawAngle/100:1, z=i===2?s.jawAngle/100:1;
+   const c1=[clamp(start[0]+mix(tangents[i],u)*dy/3,lo,hi),start[1]+dy/3],c2=[clamp(end[0]-mix(tangents[i+1],z)*dy/3,lo,hi),end[1]-dy/3];
+   if(i===0){const rise=Math.min(dy/3,(end[0]-start[0])/(capX/a));c1[0]=start[0]+rise*capX/a;c1[1]=start[1]+rise;}
+   if(i===4){const round=s.chinRoundness/100;c2[0]=Math.max(0,c2[0]*(1-round)+start[0]*.38*round);c2[1]=end[1]-dy/3*(1-round);}
+   return [start,c1,c2,end];});
+  const atY=y=>{if(y>=v.chin)return 0;if(y<=points[0][1])return capX;const station=points.find(p=>p[1]===y);if(station)return station[0];const q=curves.find(q=>y<=q[3][1])||curves.at(-1);let lo=0,hi=1;for(let i=0;i<48;i++){const t=(lo+hi)/2;if(bez(q,t)[1]<y)lo=t;else hi=t;}return bez(q,(lo+hi)/2)[0];};
+  const fmt=p=>p.join(' '),mirror=p=>[-p[0],p[1]],C=q=>'C'+q.slice(1).map(fmt).join(' ');
+  const outline=`M${-capX} ${-a} A${capX*Math.SQRT2} ${R} 0 0 1 ${capX} ${-a} `+curves.map(C).join(' ')+' '+curves.slice().reverse().map(q=>C(q.slice().reverse().map(mirror))).join(' ')+' Z';
+  function neckRoot(halfWidth){const target=clamp(halfWidth/sx,0,jawX);if(target===0)return {x:0,y:v.chin*sy};if(target===jawX)return {x:jawX*sx,y:jawY*sy};let lo=jawY,hi=v.chin;for(let i=0;i<48;i++){const y=(lo+hi)/2;if(atY(y)>target)lo=y;else hi=y;}return {x:target*sx,y:(lo+hi)/2*sy};}
+  const stations=['Forehead','Cheek','Jaw','Chin shoulder'].map((name,i)=>({name,x:points[i+1][0],y:points[i+1][1]}));
+  // Width readouts are measured at the named stations (not skull widths or global extrema).
+  const chinWidth=2*Math.min(w*s.chinWidth/100,jawX)*sx;
+  const metrics={forehead:2*points[1][0]*sx,cheek:2*points[2][0]*sx,jaw:2*jawX*sx,chin:chinWidth,chinStation:2*points[4][0]*sx,faceHeight:(v.chin-v.hairline)*sy,headHeight:(v.chin+R)*sy};
+  // Offset ears as one rigid horizontal translation to the contour near the lower ear anchor.
+  const earOffset=atY(v.y(a+a*s.earHeight/100))-v.x(a-3);
+  return {outline,neckRoot,stations,metrics,atY,earOffset,hinge:{x:jawX*sx,y:jawY*sy}};
+ }
+ return {defaults,controls,presets,build};
+})();
+
+;
+/* V4 head geometry; planar coordinates in original cranial units, +x right, +y down. */
+const HeadGeometry=(()=>{
+ const R=82,a=R/Math.SQRT2;
+const defaults={upper:'2',middle:'3',lower:'3',fine:false,bulge:50,eyeY:'exact',eyeWidth:4.5,jaw:70,mouth:100/3,ear:true,earOut:50,earHeight:0,jawFollow:100,cranialArc:100,width:100,height:100,forehead:100,midface:100,lowerFace:100,faceWidth:100,eyeOpening:100,noseWidth:100,mouthWidth:100,...FaceContour.defaults,...FacialFeatures.defaults};
+
+ // Independent facial-region coordinates in the original cranial reference frame.
+ // The primary circle, tangent diamond and inscribed square remain exact reference geometry.
+ function regions(profile={}) {
+   const s={...defaults,...profile},upper=a*s.forehead/100,middle=a*s.midface/100,lower=a*s.lowerFace/100;
+   const hairline=-a,brow=hairline+upper,nose=brow+middle,chin=nose+lower;
+   const shapeActive=['forehead','midface','lowerFace','faceWidth'].some(k=>s[k]!==100),active=s.contourMode==='stations'||shapeActive||['eyeOpening','noseWidth','mouthWidth'].some(k=>s[k]!==100);
+   const y=v=>v<=-a?v:v<=0?hairline+(v+a)*s.forehead/100:v<=a?brow+v*s.midface/100:nose+(v-a)*s.lowerFace/100;
+   const x=v=>v*s.faceWidth/100;
+   // Cranial outline retains its exact circular cap. The facial width influence ramps into the side contour.
+   const side=(u,v)=>[u*(1+(s.faceWidth/100-1)*Math.max(0,Math.min(1,(v+a)/a))),y(v)];
+   const eye=s.eyeY==='exact'?(chin-R)/2:brow+middle*Number(s.eyeY);
+   return {active,shapeActive,hairline,brow,nose,chin,upper,middle,lower,halfWidth:x(a),eye,mouth:nose+lower*s.mouth/100,y,x,side};
+ }
+ function build(profile={}) {
+ const s={...defaults,...profile},bulge=(R-a)*s.bulge/100,earShift=(R-a)*(s.earOut/100-.5),earDy=a*s.earHeight/100;
+const attachment={x:a-3+earShift,y:a+earDy};
+const blend=s.jawFollow/100;
+const hinge={x:a+(attachment.x-a)*blend,y:a*.83+(attachment.y-a*.83)*blend};
+// Preserve the original upper side curve; subdivide it at t=.5 before adapting the lower segment.
+const sideMid=a+bulge,sideControl=a+bulge,sideMidY=-a*.0425,upperControlY=-a/2,lowerControlY=a*.415;
+const outline=`M${-a} ${-a} A${R} ${R} 0 0 1 ${a} ${-a} Q${sideControl} ${upperControlY} ${sideMid} ${sideMidY} Q${sideControl} ${lowerControlY} ${hinge.x} ${hinge.y} Q${a*s.jaw/100} ${a*1.7} ${a*.38} ${a*1.9} Q0 ${a*2.1} ${-a*.38} ${a*1.9} Q${-a*s.jaw/100} ${a*1.7} ${-hinge.x} ${hinge.y} Q${-sideControl} ${lowerControlY} ${-sideMid} ${sideMidY} Q${-sideControl} ${upperControlY} ${-a} ${-a} Z`;
+// At zero coupling retain the original V3 contour exactly.
+const originalOutline=`M${-a} ${-a} A${R} ${R} 0 0 1 ${a} ${-a} Q${a+2*bulge} 0 ${a} ${a*.83} Q${a*s.jaw/100} ${a*1.7} ${a*.38} ${a*1.9} Q0 ${a*2.1} ${-a*.38} ${a*1.9} Q${-a*s.jaw/100} ${a*1.7} ${-a} ${a*.83} Q${-(a+2*bulge)} 0 ${-a} ${-a} Z`;
+
+ const sx=s.width/100,sy=s.height/100,region=regions(s);
+ if(s.contourMode==='stations'){
+   const contour=FaceContour.build(s,region,a,R,sx,sy);
+   return {R,a,sx,sy,region,top:-R*sy,chin:region.chin*sy,height:(R+region.chin)*sy,...contour,contour};
+ }
+ if(region.shapeActive){
+   const f=(x,y)=>region.side(x,y), fmt=p=>p.join(' '),Q=(c,e)=>`Q${fmt(c)} ${fmt(e)}`;
+   const h=blend===0?{x:a,y:a*.83}:hinge;
+   const upper=blend===0?[[[a+2*bulge,0],[h.x,h.y]]]:[[[sideControl,upperControlY],[sideMid,sideMidY]],[[sideControl,lowerControlY],[h.x,h.y]]];
+   const jaw=[[h.x,h.y],[a*s.jaw/100,a*1.7],[a*.38,a*1.9]].map(p=>f(...p));
+   const chin=[[a*.38,a*1.9],[0,a*2.1],[-a*.38,a*1.9]].map(p=>f(...p));
+   // Preserve the precise chin landmark, including when the lower-face scale changes.
+   const mirror=p=>[-p[0],p[1]];
+   const segs=upper.map(([c,e])=>[f(...c),f(...e)]);
+   const left=segs.map(([c,e],i)=>[mirror(c),mirror(i===0?[a,-a]:segs[i-1][1])]).reverse();
+   const outline=`M${-a} ${-a} A${R} ${R} 0 0 1 ${a} ${-a} `+segs.map(([c,e])=>Q(c,e)).join(' ')+` ${Q(jaw[1],jaw[2])} ${Q(chin[1],chin[2])} ${Q(mirror(jaw[1]),mirror(jaw[0]))} `+left.map(([c,e])=>Q(c,e)).join(' ')+' Z';
+   function neckRoot(halfWidth){
+     const target=Math.min(Math.max(halfWidth/sx,0),jaw[0][0]);
+     const q=target>=jaw[2][0]?jaw:chin;let lo=0,hi=q===jaw?1:.5;
+     const at=t=>q[0].map((v,i)=>(1-t)**2*v+2*(1-t)*t*q[1][i]+t*t*q[2][i]);
+     for(let i=0;i<48;i++){const mid=(lo+hi)/2;if(at(mid)[0]>target)lo=mid;else hi=mid;}
+     const [x,y]=at((lo+hi)/2);return {x:x*sx,y:y*sy};
+   }
+   return {R,a,sx,sy,region,top:-R*sy,chin:region.chin*sy,height:(R+region.chin)*sy,hinge:{x:jaw[0][0]*sx,y:jaw[0][1]*sy},outline,neckRoot};
+ }
+
+ // Candidate visible neck roots: intersection of the lower jaw curve with the requested neck half-width.
+ // This is a front-view construction reference, not a cervical joint estimate.
+ function neckRoot(halfWidth) {
+   const target=Math.min(Math.max(halfWidth/sx,0),hinge.x);
+   const points=[[hinge.x,hinge.y],[a*s.jaw/100,a*1.7],[a*.38,a*1.9]];
+   // V4's final curve is symmetric and reaches y=2a at x=0; use its actual quadratic, not a substitute.
+   const q=target>=a*.38?points:[[a*.38,a*1.9],[0,a*2.1],[-a*.38,a*1.9]];
+   let lo=0,hi=target>=a*.38?1:.5;
+   const at=t=>q[0].map((v,i)=>(1-t)**2*v+2*(1-t)*t*q[1][i]+t*t*q[2][i]);
+   // Some jaw settings bulge slightly before tapering. The root is the last crossing on the descending branch.
+   for(let i=0;i<48;i++){const mid=(lo+hi)/2;if(at(mid)[0]>target)lo=mid;else hi=mid;}
+   const [x,y]=at((lo+hi)/2);return {x:x*sx,y:y*sy};
+ }
+ return {R,a,sx,sy,region,top:-R*sy,chin:2*a*sy,height:(R+2*a)*sy,hinge:{x:hinge.x*sx,y:hinge.y*sy},outline:blend===0?originalOutline:outline,neckRoot};
+ }
+ return {R,a,defaults,regions,build};
+})();
+
+;
+/* V4 SVG presentation, extracted without changing its paths. */
+const HeadFigures=(()=>{
+function renderBaselineParts(s){const {R,a}=HeadGeometry;const C={magenta:'#c34593',teal:'#13858a',blue:'#456bd0',gold:'#b68b39',red:'#d34a44',ink:'#253646'};const on=n=>s.step>=n&&s.layers[n-1],m=C.magenta,t=C.teal,g=C.gold,r=C.red,b=C.blue,k=C.ink;let parts=[];const add=(n,markup)=>{if(on(n))parts.push(`<g data-layer="${n}">${markup}</g>`)};const path=(d,c=k,w=1.2,other='')=>`<path d="${d}" stroke="${c}" stroke-width="${w}" fill="none" ${other}/>`;const line=(x1,y1,x2,y2,c=k,w=1.2,other='')=>path(`M${x1} ${y1} L${x2} ${y2}`,c,w,other);const circle=(x,y,rr,c=t,w=1.6,fill='none')=>`<circle cx="${x}" cy="${y}" r="${rr}" stroke="${c}" stroke-width="${w}" fill="${fill}"/>`;const rect=(x,y,w,h,c=t,sw=1.4,fill='none')=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" stroke="${c}" stroke-width="${sw}" fill="${fill}"/>`;const diamond=v=>`M0 ${-v} L${v} 0 L0 ${v} L${-v} 0 Z`;const both=fn=>[-1,1].map(fn).join('');const ey=s.eyeY==='exact'?a-R/2:a*Number(s.eyeY),ew=2*a/s.eyeWidth,my=a+a*s.mouth/100,bulge=(R-a)*s.bulge/100;
+add(15,both(q=>line(q*a/2,-a,q*a/2,2*a,b,.8)));add(16,[-.75,-.25,.25,.75].map(q=>line(q*a,-a,q*a,2*a,b,.75)).join(''));
+if(s.fine&&s.step>=16)parts.push(`<g data-layer="fine">${[-.875,-.625,-.375,-.125,.125,.375,.625,.875].map(q=>line(q*a,-a,q*a,2*a,b,.55,'stroke-dasharray="2 2" opacity=".5"')).join('')}</g>`);
+add(17,[s.upper,s.middle,s.lower].map((d,j)=>Array.from({length:Number(d)-1},(_,i)=>line(-a,-a+j*a+(i+1)*a/Number(d),a,-a+j*a+(i+1)*a/Number(d),b,.85)).join('')).join(''));
+add(1,rect(-R,-R,2*R,2*R,m));add(2,path(`M${-R} ${-R} L${R} ${R} M${R} ${-R} L${-R} ${R}`,m));add(3,path(`M${-R} 0 H${R} M0 ${-R} V${s.step>=14?2*a:R}`,m));add(4,path(diamond(R),m));add(5,path(`M${-2*R} 0 H${-R} M${R} 0 H${2*R} M0 ${-2*R} V${-R} M0 ${s.step>=14?2*a:R} V${2*R}`,m));add(6,path(diamond(2*R),m));add(7,path(diamond(1.5*R),m));// In the face-only presentation, retain only the upper cranial arc, never the arc crossing the face.
+const arcAngle=Math.PI/4*(1+s.cranialArc/100),arcX=R*Math.sin(arcAngle),arcY=-R*Math.cos(arcAngle);
+add(8,s.faceOnly?path(`M${-arcX} ${arcY} A${R} ${R} 0 0 1 ${arcX} ${arcY}`,t,1.6,(on(13)||s.embeddedEars)&&s.ear?'mask="url(#ear-overlap)"':''):circle(0,0,R));add(9,path(diamond(2*a),g,1.4));add(10,rect(-a,-a,2*a,2*a,r,1.5));add(11,both(q=>line(q*a,-a,q*a,a,m,2,'stroke-dasharray="4 2"')));add(12,both(q=>line(q*a,0,q*R,0,g,1.5)+circle(q*(a+(R-a)/2),0,3,g,1,g)));
+const side=q=>`M${q*a} ${-a} Q${q*(a+2*bulge)} 0 ${q*a} ${a}`;
+// Ear placement is anchored to the inscribed facial square, not the variable side curvature.
+// At 50% horizontal placement and zero vertical offset, preserve the original 50%-curvature ear shape.
+const earsVisible=(on(13)||s.embeddedEars)&&s.ear;
+const earBase=(R-a)/2, earShift=(R-a)*(s.earOut/100-.5), earDy=a*s.earHeight/100;
+const earX=(q,x)=>q*(x+earShift),earY=y=>y+earDy;
+const originalEarShape=q=>`M${earX(q,a+earBase-4)} ${earY(0)} C${earX(q,a+earBase+17)} ${earY(-6)} ${earX(q,a+earBase+16)} ${earY(a*.35)} ${earX(q,a+earBase+7)} ${earY(a*.65)} Q${earX(q,a+earBase+3)} ${earY(a+4)} ${earX(q,a-3)} ${earY(a)} Q${earX(q,a+earBase-7)} ${earY(a*.48)} ${earX(q,a+earBase-4)} ${earY(0)} Z`;
+const originalEarDetail=q=>`M${earX(q,a+earBase+4)} ${earY(9)} Q${earX(q,a+earBase+12)} ${earY(a*.22)} ${earX(q,a+earBase+3)} ${earY(a*.55)}`;
+const detailedEar=q=>FeatureFigures.earPaths(s,a,R,(sign,x,y)=>`${earX(sign,x)} ${earY(y)}`,q);
+const earShape=q=>s.featureMode==='detailed'?detailedEar(q).shape:originalEarShape(q);
+const earDetail=q=>s.featureMode==='detailed'?detailedEar(q).detail:originalEarDetail(q);
+const earMask=earsVisible?'mask="url(#ear-overlap)"':'';
+if(earsVisible)parts.push(`<defs><mask id="ear-overlap" maskUnits="userSpaceOnUse" x="-225" y="-225" width="450" height="450"><rect x="-225" y="-225" width="450" height="450" fill="white"/>${both(q=>`<path d="${earShape(q)}" fill="black" stroke="black" stroke-width=".8"/>`)}</mask></defs>`);
+add(13,both(q=>path(side(q),t,2,earMask)));
+add(14,path(`M${-a} ${a} V${2*a} H${a} V${a} M${-a} 0 H${a} M${-a} ${a} H${a}`,r,1.5)+(!on(10)?rect(-a,-a,2*a,2*a,r,1.1):''));
+add(18,rect(-a/2,0,a,a,t,s.step===18?2.5:1.2,'#13858a15'));add(19,circle(0,a/2,a/2));add(20,rect(-a/2,a,a,a,t,s.step===20?2.5:1.2,'#13858a10'));add(21,circle(0,1.5*a,a/2));add(22,[1,2].map(i=>line(-a*Math.SQRT2/3,a+i*a/3,a*Math.SQRT2/3,a+i*a/3,i===1?r:g,2.4,i===1?'':'stroke-dasharray="3 2"')+circle(0,a+i*a/3,2.2,i===1?r:g,1,i===1?r:g)).join(''));
+add(23,s.featureMode==='detailed'?FeatureFigures.face(s,HeadGeometry.regions(s)):both(q=>{let x=q*a/2;return path(`M${x-ew/2} ${ey} Q${x} ${ey-ew*.39} ${x+ew/2} ${ey} Q${x} ${ey+ew*.27} ${x-ew/2} ${ey} Z`,k,1.4)+circle(x,ey,ew*.19,k,1)+circle(x,ey,ew*.075,k,.8,k)+path(`M${x-ew*.46} ${ey-ew*.46} Q${x} ${ey-ew*.66} ${x+ew*.46} ${ey-ew*.4}`,k,1.3)+(s.embeddedFeatures?'':line(x,ey,x,my,g,.8,'stroke-dasharray="3 3"'))})+path(`M${-(a-ew)/2} ${a-4} Q${-a*.13} ${a+1} 0 ${a-1} Q${a*.13} ${a+1} ${(a-ew)/2} ${a-4} M0 ${ey+4} Q${-a*.07} ${a*.65} ${-a*.13} ${a*.82}`,k,1.3)+path(`M${-a/2} ${my} Q${-a*.16} ${my-a*.15} 0 ${my-a*.08} Q${a*.16} ${my-a*.15} ${a/2} ${my} Q0 ${my+a*.23} ${-a/2} ${my} Z`,k,1.3)+path(`M${-a/2} ${my} Q${-a*.24} ${my+a*.035} 0 ${my} Q${a*.24} ${my+a*.035} ${a/2} ${my}`,r,1.8)+path(`M${-a*.2} ${a*5/3} Q0 ${a*5/3-3} ${a*.2} ${a*5/3}`,k,.9));
+// Ear attachment owns the anchor. The jaw owns the local transition; the cranium and ear remain independent.
+const model=HeadGeometry.build(s);
+add(24,path(model.outline,k,2,earMask+` data-part="face-outline" data-hinge-x="${model.hinge.x/model.sx}" data-hinge-y="${model.hinge.y/model.sy}"`));
+// Draw ears last so overlapping contour lines cannot obscure the attachment.
+if(earsVisible)parts.push(`<g data-layer="13" data-part="ears">${both(q=>path(earShape(q),k,1.35)+path(earDetail(q),k,.9)+(s.featureMode==='detailed'?detailedEar(q).extra:''))}</g>`);
+// Labels are outside the transformed geometry. Expand the viewBox for all supported aspect ratios.
+const sx=s.width/100,sy=s.height/100;let labels=on(14)?[[-a,'Hairline'],[0,'Brow'],[a,'Nose base'],[2*a,'Chin']].map(([y,n])=>`<text x="${a*sx+40}" y="${y*sy+3}" font-size="10" fill="${k}">${n}</text>`).join(''):'';
+return {parts:parts.join(''),labels,sx,sy};}
+// Developmental renderer consumes resolved regions. Exact primary geometry remains a reference;
+// facial guides, feature forms and the outline use the varied regional coordinates.
+function renderDevelopmentParts(s){
+ const {R,a}=HeadGeometry,model=HeadGeometry.build(s),v=model.region,{x,y,side}=v;
+ const {sx,sy}=model,C={m:'#c34593',t:'#13858a',b:'#456bd0',g:'#b68b39',r:'#d34a44',k:'#253646'};
+ const {m,t,b,g,r,k}=C,on=n=>s.step>=n&&s.layers[n-1],parts=[];
+ const add=(n,markup)=>{if(on(n))parts.push(`<g data-layer="${n}">${markup}</g>`)};
+ const path=(d,c=k,w=1.2,extra='')=>`<path d="${d}" stroke="${c}" stroke-width="${w}" fill="none" ${extra}/>`;
+ const pt=(u,w)=>`${u} ${w}`,P=(u,w)=>pt(x(u),y(w)),S=(u,w)=>side(u,w).join(' ');
+ const line=(x1,y1,x2,y2,c=k,w=1.2,extra='')=>path(`M${pt(x1,y1)} L${pt(x2,y2)}`,c,w,extra);
+ const ellipse=(cx,cy,rx,ry,c=t,w=1.4,fill='none')=>`<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" stroke="${c}" stroke-width="${w}" fill="${fill}"/>`;
+ const rect=(x,y,w,h,c=t,sw=1.4,fill='none')=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" stroke="${c}" stroke-width="${sw}" fill="${fill}"/>`;
+ const both=fn=>[-1,1].map(fn).join('');
+ // Retain all original exact scaffolding as the construction basis, not as adjusted facial boundaries.
+ const original=renderBaselineParts({...s,ear:false,embeddedEars:false,fine:false,layers:s.layers.map((l,i)=>i<12&&l)}).parts;
+ const earVisible=(on(13)||s.embeddedEars)&&s.ear,earBase=(R-a)/2,earShift=(R-a)*(s.earOut/100-.5),earDy=a*s.earHeight/100;
+ const E=(q,u,w)=>pt(x(q*(u+earShift))+q*(model.contour?.earOffset||0),y(w+earDy));
+ const originalEarShape=q=>`M${E(q,a+earBase-4,0)} C${E(q,a+earBase+17,-6)} ${E(q,a+earBase+16,a*.35)} ${E(q,a+earBase+7,a*.65)} Q${E(q,a+earBase+3,a+4)} ${E(q,a-3,a)} Q${E(q,a+earBase-7,a*.48)} ${E(q,a+earBase-4,0)} Z`;
+ const originalEarDetail=q=>`M${E(q,a+earBase+4,9)} Q${E(q,a+earBase+12,a*.22)} ${E(q,a+earBase+3,a*.55)}`;
+ const detailedEar=q=>FeatureFigures.earPaths(s,a,R,E,q);
+ const earShape=q=>s.featureMode==='detailed'?detailedEar(q).shape:originalEarShape(q);
+ const earDetail=q=>s.featureMode==='detailed'?detailedEar(q).detail:originalEarDetail(q);
+ const mask=earVisible?'mask="url(#ear-overlap)"':'';
+ if(earVisible)parts.push(`<defs><mask id="ear-overlap" maskUnits="userSpaceOnUse" x="-300" y="-300" width="600" height="600"><rect x="-300" y="-300" width="600" height="600" fill="white"/>${both(q=>`<path d="${earShape(q)}" fill="black" stroke="black" stroke-width=".8"/>`)}</mask></defs>`);
+ parts.push(s.faceOnly&&earVisible?original.replace('<g data-layer="8">','<g data-layer="8" '+mask+'>'):original);
+ const bulge=(R-a)*s.bulge/100;
+ // The adjusted side guide and ear use the same region map as the anatomical outline.
+ add(13,both(q=>path(`M${S(q*a,-a)} Q${S(q*(a+2*bulge),0)} ${S(q*a,a)}`,t,2,mask)));
+ const half=v.halfWidth,span=2*half;
+ const gridline=(q)=>line(q*half,v.hairline,q*half,v.chin,b,.75);
+ add(15,both(q=>gridline(q/2)));add(16,[-.75,-.25,.25,.75].map(gridline).join(''));
+ if(s.fine&&s.step>=16)parts.push(`<g data-layer="fine">${[-.875,-.625,-.375,-.125,.125,.375,.625,.875].map(q=>line(q*half,v.hairline,q*half,v.chin,b,.55,'stroke-dasharray="2 2" opacity=".5"')).join('')}</g>`);
+ add(17,[s.upper,s.middle,s.lower].map((d,j)=>{const lo=[v.hairline,v.brow,v.nose][j],h=[v.upper,v.middle,v.lower][j];return Array.from({length:Number(d)-1},(_,i)=>line(-half,lo+(i+1)*h/Number(d),half,lo+(i+1)*h/Number(d),b,.85)).join('')}).join(''));
+ add(14,rect(-half,v.hairline,span,v.chin-v.hairline,r,1.5)+line(-half,v.brow,half,v.brow,r,1.5)+line(-half,v.nose,half,v.nose,r,1.5)+line(0,v.hairline,0,v.chin,m,.85));
+ add(18,rect(-half/2,v.brow,half,v.middle,t,s.step===18?2.5:1.2,'#13858a15'));
+ add(19,ellipse(0,v.brow+v.middle/2,half/2,v.middle/2));
+ add(20,rect(-half/2,v.nose,half,v.lower,t,s.step===20?2.5:1.2,'#13858a10'));
+ add(21,ellipse(0,v.nose+v.lower/2,half/2,v.lower/2));
+ add(22,[1,2].map(i=>line(-half*Math.SQRT2/3,v.nose+i*v.lower/3,half*Math.SQRT2/3,v.nose+i*v.lower/3,i===1?r:g,2.4,i===1?'':'stroke-dasharray="3 2"')+ellipse(0,v.nose+i*v.lower/3,2.2,2.2,i===1?r:g,1,i===1?r:g)).join(''));
+ const eye=v.eye,ew=span/s.eyeWidth,opening=ew*s.eyeOpening/100;
+ const eyeMarkup=both(q=>{const cx=q*half/2;return path(`M${cx-ew/2} ${eye} Q${cx} ${eye-opening*.39} ${cx+ew/2} ${eye} Q${cx} ${eye+opening*.27} ${cx-ew/2} ${eye} Z`,k,1.4)+ellipse(cx,eye,ew*.19,opening*.125,k,1)+ellipse(cx,eye,ew*.075,opening*.065,k,.8,k)+path(`M${cx-ew*.46} ${eye-opening*.46} Q${cx} ${eye-opening*.66} ${cx+ew*.46} ${eye-opening*.4}`,k,1.3)+(s.embeddedFeatures?'':line(cx,eye,cx,v.mouth,g,.8,'stroke-dasharray="3 3"'))});
+ const nx=u=>x(u)*s.noseWidth/100,ny=w=>v.brow+w*v.middle/a;
+ const N=(u,w)=>pt(nx(u),ny(w));const nw=(a-2*a/s.eyeWidth)/2;
+ const nose=path(`M${N(-nw,a-4)} Q${N(-a*.13,a+1)} ${N(0,a-1)} Q${N(a*.13,a+1)} ${N(nw,a-4)} M0 ${eye+4*v.middle/a} Q${N(-a*.07,a*.65)} ${N(-a*.13,a*.82)}`,k,1.3);
+ const mx=u=>x(u)*s.mouthWidth/100,M=(u,w)=>pt(mx(u),v.mouth+w*v.lower/a);
+ const mouth=path(`M${M(-a/2,0)} Q${M(-a*.16,-a*.15)} ${M(0,-a*.08)} Q${M(a*.16,-a*.15)} ${M(a/2,0)} Q${M(0,a*.23)} ${M(-a/2,0)} Z`,k,1.3)+path(`M${M(-a/2,0)} Q${M(-a*.24,a*.035)} ${M(0,0)} Q${M(a*.24,a*.035)} ${M(a/2,0)}`,r,1.8)+path(`M${P(-a*.2,a*5/3)} Q${P(0,a*5/3-3)} ${P(a*.2,a*5/3)}`,k,.9);
+ add(23,s.featureMode==='detailed'?FeatureFigures.face(s,v):eyeMarkup+nose+mouth);
+ add(24,path(model.outline,k,2,mask+` data-part="face-outline" data-hinge-x="${model.hinge.x/sx}" data-hinge-y="${model.hinge.y/sy}"`));
+ if(model.contour&&s.contourStations&&s.step>=24){
+   parts.push(`<g data-layer="face-stations">${model.contour.stations.map(q=>line(-q.x,q.y,q.x,q.y,g,.9,'stroke-dasharray="3 2"')+both(sign=>ellipse(sign*q.x,q.y,2.4,2.4,g,1,g))).join('')}</g>`);
+ }
+ if(earVisible)parts.push(`<g data-layer="13" data-part="ears">${both(q=>path(earShape(q),k,1.35)+path(earDetail(q),k,.9)+(s.featureMode==='detailed'?detailedEar(q).extra:''))}</g>`);
+ const labels=on(14)?[[v.hairline,'Hairline'],[v.brow,'Brow'],[v.nose,'Nose base'],[v.chin,'Chin']].map(([w,n])=>`<text x="${half*sx+40}" y="${w*sy+3}" font-size="10" fill="${k}">${n}</text>`).join(''):'';
+ return {parts:parts.join(''),labels,sx,sy};
+}
+function renderParts(s){return HeadGeometry.regions(s).active?renderDevelopmentParts({...HeadGeometry.defaults,...s}):renderBaselineParts(s);}
+function renderSvg(s){const {parts,labels,sx,sy}=renderParts(s);const adjusted=HeadGeometry.regions(s).active, bottom=adjusted?Math.max(225,HeadGeometry.build(s).chin+20):225;return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-225 -225 450 ${bottom+225}" role="img" aria-label="Interactive head construction, front view" font-family="Arial,sans-serif"><title>Head construction, step ${s.step}</title><rect x="-225" y="-225" width="450" height="${bottom+225}" fill="white"/><g transform="scale(${sx} ${sy})">${parts}</g>${labels}</svg>`;}
+
+// Compose only SVG geometry, without a nested viewport, background, labels or tutorial UI.
+function renderGroup(profile, options={}) {
+ const {guides=true,small=true,contours=true,features=false,ears=false}=options;
+ const ids=[...(guides?[1,2,3,4,6,7,9,10]:[]),...(guides||!contours?[8]:[]),...(small?[19,21]:[]),...(contours?[24]:[]),...(features?[23]:[])];
+ const s={...HeadGeometry.defaults,...profile,ear:ears&&profile.ear!==false,embeddedEars:ears,embeddedFeatures:features,fine:false,step:24,layers:Array.from({length:24},(_,i)=>ids.includes(i+1)),faceOnly:!guides};
+ const v=renderParts(s);return `<g data-part="shared-head" transform="scale(${v.sx/HeadGeometry.R} ${v.sy/HeadGeometry.R})">${v.parts}</g>`;
+}
+return {renderSvg,renderGroup};
+})();
+
+;
+/* Portable saved head parameters. No tutorial or visibility state. */
+const HeadProfile=(()=>{
+ const key='motionlab.artist.head.v1',limits={eyeWidth:[4,6],mouth:[20,50],bulge:[0,100],jaw:[35,100],width:[75,125],height:[75,125],earOut:[0,100],earHeight:[-20,20],jawFollow:[0,100],cranialArc:[0,100],forehead:[70,155],midface:[45,140],lowerFace:[45,140],faceWidth:[75,110],eyeOpening:[60,180],noseWidth:[50,150],mouthWidth:[50,140]};
+ // Explicit starting hypotheses, not measured age categories. Reset region fields per study.
+ for(const [key,[,lo,hi]] of Object.entries(FaceContour.controls))limits[key]=[lo,hi];
+ for(const [key,[,lo,hi]] of Object.entries(FacialFeatures.controls))limits[key]=[lo,hi];
+ const base={forehead:100,midface:100,lowerFace:100,faceWidth:100,eyeOpening:100,noseWidth:100,mouthWidth:100};
+ const studies={
+ adult:{label:'Original adult basis',patch:{...base,width:100,height:100,jaw:70,bulge:50,eyeY:'exact',eyeWidth:4.5,mouth:100/3}},
+ chibi:{label:'Round chibi',patch:{...base,width:120,height:100,jaw:95,bulge:85,forehead:135,midface:65,lowerFace:55,faceWidth:105,eyeY:'.25',eyeWidth:4,eyeOpening:165,noseWidth:55,mouthWidth:65,mouth:40}},
+ baby:{label:'Rounded infant study',patch:{...base,width:110,height:100,jaw:95,bulge:85,forehead:145,midface:65,lowerFace:65,faceWidth:90,eyeY:'.25',eyeWidth:4.4,eyeOpening:125,noseWidth:75,mouthWidth:75,mouth:40}},
+ child:{label:'Child shape study',patch:{...base,width:105,height:100,jaw:85,bulge:70,forehead:120,midface:85,lowerFace:80,faceWidth:95,eyeY:'.333333333',eyeWidth:4.5,eyeOpening:115,noseWidth:85,mouthWidth:90,mouth:35}},
+ anime:{label:'Anime shape study',patch:{...base,width:110,height:100,jaw:55,bulge:65,forehead:110,midface:80,lowerFace:85,faceWidth:95,eyeY:'.333333333',eyeWidth:4,eyeOpening:150,noseWidth:60,mouthWidth:85,mouth:35}}
+ };
+ function normalize(raw){if(!raw||typeof raw!=='object'||Array.isArray(raw))throw Error('Invalid head profile');const {ear,fine,...p}=HeadGeometry.defaults;for(const k of Object.keys(p)){if(!(k in raw))continue;const v=raw[k];if(limits[k]){if(typeof v!=='number'||!Number.isFinite(v)||v<limits[k][0]||v>limits[k][1])throw Error('Invalid '+k);}else if(k==='featureMode'){if(!['original','detailed'].includes(v))throw Error('Invalid '+k);}else if(k==='contourMode'){if(!['original','stations'].includes(v))throw Error('Invalid '+k);}else if(!(['upper','middle','lower'].includes(k)?['1','2','3','4']:['exact','.25','.333333333','.5']).includes(v))throw Error('Invalid '+k);p[k]=v;}return p;}
+ function encode(p){return JSON.stringify({schema:'motionlab.head-profile',version:1,head:normalize(p)},null,2);}
+ function decode(text){const v=JSON.parse(text);if(v.schema!=='motionlab.head-profile'||v.version!==1)throw Error('Unsupported profile');return normalize(v.head);}
+ function load(){try{const t=localStorage.getItem(key);return t?decode(t):null;}catch{return null;}}
+ function save(p){try{localStorage.setItem(key,encode(p));return true;}catch{return false;}}
+ function download(p){const url=URL.createObjectURL(new Blob([encode(p)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='motionlab-head-profile.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+ // One authoritative in-memory profile for all mounted lessons. Storage is best effort only.
+ function createStore(initial=load()||HeadGeometry.defaults,persist=save){
+   let current=normalize(initial),saved=false;const listeners=new Set();
+   function update(patch){const next=normalize({...current,...patch});if(JSON.stringify(next)===JSON.stringify(current))return current;current=next;saved=persist(current);for(const listener of listeners)listener({...current},saved);return current;}
+   return {get:()=>({...current}),update,subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn);},saved:()=>saved};
+ }
+ return {normalize,encode,decode,load,save,download,createStore,studies};
+})();
+
+;
+/* Proposed front-view artistic starting references in complete head units, +y down from cranial top.
+   Inspired by conventional head-unit charts, not a transcription or anatomical ground truth. */
+const BodyProportions=(()=>{
+ const bases={classical:{label:'Classical artistic',height:8,shoulder:1.4,neckPit:1.25,chest:2,lowerRib:2.75,waist:3,navel:3,upperPelvis:3.4,hip:3.75,crotch:4,elbow:3,wrist:4,fingertip:4.75,knee:5.9,ankle:7.7,shoulderSpan:2.33,thoraxWidth:1.6,waistWidth:1.15,pelvisWidth:1.5,neckWidth:.4,thighWidth:.60,calfWidth:.40,kneeWidth:.34,ankleWidth:.23},naturalistic:{label:'Naturalistic',height:7.5,shoulder:1.4,neckPit:1.25,chest:2,lowerRib:2.65,waist:3,navel:3,upperPelvis:3.3,hip:3.65,crotch:4,elbow:2.9,wrist:3.9,fingertip:4.65,knee:5.5,ankle:7.2,shoulderSpan:2,thoraxWidth:1.45,waistWidth:1.1,pelvisWidth:1.45,neckWidth:.4,thighWidth:.55,calfWidth:.38,kneeWidth:.32,ankleWidth:.22},compact:{label:"Balanced compact",height:6.4,shoulder:1.33,neckPit:1.20,chest:1.83,lowerRib:2.33,waist:2.55,navel:2.58,upperPelvis:2.78,pelvicCenter:3.03,hip:3.16,crotch:3.35,elbow:2.55,wrist:3.42,fingertip:4.03,knee:4.68,ankle:6.10,shoulderSpan:1.85,thoraxWidth:1.28,waistWidth:.94,pelvisWidth:1.30,neckWidth:.36,thighWidth:.49,calfWidth:.34,kneeWidth:.28,ankleWidth:.20},anime:{label:"Anime stylized",height:7,shoulder:1.32,neckPit:1.18,chest:1.82,lowerRib:2.35,waist:2.60,navel:2.66,upperPelvis:2.95,pelvicCenter:3.17,hip:3.33,crotch:3.50,elbow:2.60,wrist:3.55,fingertip:4.20,knee:5.12,ankle:6.72,shoulderSpan:1.78,thoraxWidth:1.25,waistWidth:.90,pelvisWidth:1.33,neckWidth:.32,thighWidth:.48,calfWidth:.32,kneeWidth:.27,ankleWidth:.19}};
+ Object.assign(bases,{
+  superChibi:{"label":"Super chibi","category":"style","height":2,"shoulder":1.1,"neckPit":1.04,"chest":1.19,"lowerRib":1.3,"waist":1.36,"navel":1.37,"upperPelvis":1.41,"pelvicCenter":1.48,"hip":1.5,"crotch":1.56,"elbow":1.36,"wrist":1.56,"fingertip":1.68,"knee":1.73,"ankle":1.9,"shoulderSpan":0.65,"thoraxWidth":0.49,"waistWidth":0.47,"pelvisWidth":0.56,"neckWidth":0.2,"thighWidth":0.24,"calfWidth":0.21,"kneeWidth":0.16,"ankleWidth":0.15,"detailScale":0.3,"neckDepth":0.1},
+  chibi:{"label":"Chibi","category":"style","height":3,"shoulder":1.13,"neckPit":1.06,"chest":1.35,"lowerRib":1.54,"waist":1.65,"navel":1.67,"upperPelvis":1.76,"pelvicCenter":1.88,"hip":1.94,"crotch":2.02,"elbow":1.69,"wrist":2.04,"fingertip":2.24,"knee":2.43,"ankle":2.85,"shoulderSpan":0.94,"thoraxWidth":0.7,"waistWidth":0.61,"pelvisWidth":0.77,"neckWidth":0.25,"thighWidth":0.34,"calfWidth":0.28,"kneeWidth":0.21,"ankleWidth":0.17,"detailScale":0.46,"neckDepth":0.13},
+  cartoon:{"label":"Cartoon","category":"style","height":4.5,"shoulder":1.22,"neckPit":1.11,"chest":1.52,"lowerRib":1.91,"waist":2.12,"navel":2.15,"upperPelvis":2.31,"pelvicCenter":2.53,"hip":2.61,"crotch":2.72,"elbow":2.12,"wrist":2.76,"fingertip":3.12,"knee":3.52,"ankle":4.27,"shoulderSpan":1.32,"thoraxWidth":1.02,"waistWidth":0.85,"pelvisWidth":1.05,"neckWidth":0.3,"thighWidth":0.43,"calfWidth":0.32,"kneeWidth":0.25,"ankleWidth":0.2,"detailScale":0.67,"neckDepth":0.22},
+  heroic:{"label":"Heroic","category":"style","height":9,"shoulder":1.45,"neckPit":1.25,"chest":2.08,"lowerRib":2.85,"waist":3.12,"navel":3.12,"upperPelvis":3.42,"pelvicCenter":3.75,"hip":3.93,"crotch":4.2,"elbow":3.2,"wrist":4.2,"fingertip":5.05,"knee":6.48,"ankle":8.65,"shoulderSpan":2.65,"thoraxWidth":1.83,"waistWidth":1.23,"pelvisWidth":1.6,"neckWidth":0.46,"thighWidth":0.66,"calfWidth":0.46,"kneeWidth":0.36,"ankleWidth":0.25,"detailScale":1.08,"neckDepth":0.32},
+  newborn:{"label":"Newborn","category":"development","height":3.5,"shoulder":1.14,"neckPit":1.05,"chest":1.35,"lowerRib":1.66,"waist":1.83,"navel":1.86,"upperPelvis":1.96,"pelvicCenter":2.13,"hip":2.2,"crotch":2.3,"elbow":1.82,"wrist":2.25,"fingertip":2.52,"knee":2.75,"ankle":3.28,"shoulderSpan":0.9,"thoraxWidth":0.75,"waistWidth":0.72,"pelvisWidth":0.8,"neckWidth":0.29,"thighWidth":0.37,"calfWidth":0.31,"kneeWidth":0.23,"ankleWidth":0.2,"detailScale":0.53,"neckDepth":0.14},
+  infant:{"label":"Infant","category":"development","height":4,"shoulder":1.18,"neckPit":1.07,"chest":1.44,"lowerRib":1.83,"waist":2.01,"navel":2.06,"upperPelvis":2.14,"pelvicCenter":2.32,"hip":2.39,"crotch":2.48,"elbow":2.0,"wrist":2.48,"fingertip":2.8,"knee":3.08,"ankle":3.78,"shoulderSpan":1.02,"thoraxWidth":0.86,"waistWidth":0.77,"pelvisWidth":0.91,"neckWidth":0.3,"thighWidth":0.39,"calfWidth":0.32,"kneeWidth":0.24,"ankleWidth":0.2,"detailScale":0.59,"neckDepth":0.18},
+  toddler:{"label":"Toddler","category":"development","height":5,"shoulder":1.24,"neckPit":1.1,"chest":1.6,"lowerRib":2.07,"waist":2.3,"navel":2.34,"upperPelvis":2.48,"pelvicCenter":2.67,"hip":2.76,"crotch":2.89,"elbow":2.3,"wrist":2.88,"fingertip":3.3,"knee":3.76,"ankle":4.74,"shoulderSpan":1.24,"thoraxWidth":1.02,"waistWidth":0.88,"pelvisWidth":1.06,"neckWidth":0.32,"thighWidth":0.43,"calfWidth":0.34,"kneeWidth":0.26,"ankleWidth":0.21,"detailScale":0.72,"neckDepth":0.23},
+  youngChild:{"label":"Young child","category":"development","height":6,"shoulder":1.3,"neckPit":1.14,"chest":1.72,"lowerRib":2.22,"waist":2.5,"navel":2.53,"upperPelvis":2.68,"pelvicCenter":2.94,"hip":3.06,"crotch":3.2,"elbow":2.5,"wrist":3.2,"fingertip":3.72,"knee":4.38,"ankle":5.72,"shoulderSpan":1.5,"thoraxWidth":1.16,"waistWidth":0.92,"pelvisWidth":1.16,"neckWidth":0.34,"thighWidth":0.46,"calfWidth":0.34,"kneeWidth":0.27,"ankleWidth":0.21,"detailScale":0.82,"neckDepth":0.27},
+  olderChild:{"label":"Older child","category":"development","height":6.75,"shoulder":1.34,"neckPit":1.18,"chest":1.83,"lowerRib":2.39,"waist":2.7,"navel":2.73,"upperPelvis":2.91,"pelvicCenter":3.17,"hip":3.3,"crotch":3.48,"elbow":2.7,"wrist":3.48,"fingertip":4.08,"knee":4.97,"ankle":6.46,"shoulderSpan":1.72,"thoraxWidth":1.28,"waistWidth":1.02,"pelvisWidth":1.27,"neckWidth":0.36,"thighWidth":0.5,"calfWidth":0.36,"kneeWidth":0.29,"ankleWidth":0.22,"detailScale":0.9,"neckDepth":0.29},
+  adolescent:{"label":"Adolescent","category":"development","height":7.25,"shoulder":1.37,"neckPit":1.22,"chest":1.91,"lowerRib":2.54,"waist":2.85,"navel":2.88,"upperPelvis":3.06,"pelvicCenter":3.38,"hip":3.53,"crotch":3.73,"elbow":2.85,"wrist":3.73,"fingertip":4.4,"knee":5.32,"ankle":6.95,"shoulderSpan":1.9,"thoraxWidth":1.4,"waistWidth":1.06,"pelvisWidth":1.38,"neckWidth":0.38,"thighWidth":0.53,"calfWidth":0.38,"kneeWidth":0.31,"ankleWidth":0.22,"detailScale":0.97,"neckDepth":0.31},
+  olderAdult:{"label":"Older adult \u00b7 upright study","category":"development","height":7.25,"shoulder":1.39,"neckPit":1.24,"chest":1.93,"lowerRib":2.56,"waist":2.82,"navel":2.85,"upperPelvis":3.12,"pelvicCenter":3.4,"hip":3.56,"crotch":3.79,"elbow":2.95,"wrist":3.93,"fingertip":4.64,"knee":5.34,"ankle":6.95,"shoulderSpan":1.95,"thoraxWidth":1.43,"waistWidth":1.18,"pelvisWidth":1.45,"neckWidth":0.39,"thighWidth":0.51,"calfWidth":0.35,"kneeWidth":0.31,"ankleWidth":0.22,"detailScale":1,"neckDepth":0.3}
+ });
+ const ids=[...Object.keys(bases),'original'];
+ function dimensions(p,headTop,H){
+  const q=bases[p.basis];if(!q)throw Error('Unknown proportional basis');
+  const y=n=>headTop+n*H, detail=q.detailScale??1, f=H/(1+Math.SQRT2)*detail, scale=p.thorax/1.35, neckDepth=q.neckDepth??.32;
+  const neckR=neckDepth/2*H*p.neck,neckHalfWidth=q.neckWidth*H/2*p.neckWidth,neckY=y(q.neckDepth?1+neckDepth*.43:1.13)+neckDepth/2*H*(p.neck-1);
+  // Adjacent central masses remain tangent. At baseline the lower rib, waist center and hip/crotch use the chart.
+  const top=q.shoulder-.02;
+  const chestTop=y(top)+neckDepth*H*(p.neck-1),chestRY=(q.lowerRib-top)*H/2*scale*p.thoraxHeight,chestY=chestTop+chestRY;
+  const waistRY=(q.waist-q.lowerRib)*H*scale*p.waistHeight,waistY=chestY+chestRY+waistRY;
+  const pelvicCenter=q.pelvicCenter??3.6, pelvisRY=(pelvicCenter-(2*q.waist-q.lowerRib))*H*scale*p.pelvisHeight,pelvisY=waistY+waistRY+pelvisRY;
+  const chestRX=q.thoraxWidth*H/2*scale*p.thoraxWidth,waistRX=q.waistWidth*H/2/1.14*scale*p.waistWidth,pelvisRX=pelvisRY;
+  const hipY=pelvisY+(q.hip-pelvicCenter)*H*p.pelvisHeight,crotchY=pelvisY+(q.crotch-pelvicCenter)*H*p.pelvisHeight;
+  const requestedFoot=y(p.height),footDepth=(q.height-q.ankle)*H,footY=Math.max(requestedFoot,hipY+1.6*detail+footDepth),ankleY=footY-footDepth;
+  const balance=(q.knee-q.hip)/(q.ankle-q.hip)+p.legBalance-.51,kneeY=hipY+(ankleY-hipY)*balance;
+  const shoulderY=y(q.shoulder)+neckDepth*H*(p.neck-1),elbowY=shoulderY+(q.elbow-q.shoulder)*H*p.armLength*p.upperArmLength,wristY=elbowY+(q.wrist-q.elbow)*H*p.armLength*p.forearmLength;
+  const shoulderHalf=Math.max(.3*detail,q.shoulderSpan*H/2*p.shoulders/1.53-.42*f),pelvisHalf=q.pelvisWidth*H/2*p.pelvis/1.55;
+  return {detailScale:detail,minLegSpan:1.6*detail,navelY:waistY+(q.navel-q.waist+p.navelOffset)*H,neckR,neckHalfWidth,neckY,chestTop,chestRX,chestRY,chestY,waistRX,waistRY,waistY,pelvisRX,pelvisRY,pelvisY,hipY,crotchY,footY,ankleY,kneeY,shoulderY,elbowY,wristY,shoulderHalf,pelvisHalf,pelvisShapeScale:(crotchY-pelvisY)/.76,handLength:(q.fingertip-q.wrist)*H,footDepth,scaleUnit:f,hipHalf:pelvisHalf*.72*p.hipJoint/.86,kneeHalf:pelvisHalf*.46*p.kneeSpan,ankleHalf:pelvisHalf*.45*p.ankleSpan,thighRadius:q.thighWidth*H/2,calfRadius:q.calfWidth*H/2,kneeRadius:q.kneeWidth*H/2,ankleRadius:q.ankleWidth*H/2,reference:q};
+ }
+ return {bases,ids,dimensions};
+})();
+
+;
+/* Experimental planar construction. Coordinates in primary cranial radii; +x right, +y down. No tracking or depth. */
+const BodyGeometry = (()=>{
+ const a=HeadGeometry.a/HeadGeometry.R,H=HeadGeometry.build().height/HeadGeometry.R;
+ const defaults={height:8,basis:"classical",neck:1,thorax:1.35,pelvis:1.55,shoulders:1.53,hipJoint:.86,glute:1,thigh:1,calf:1,arm:1,forearm:1,legBalance:.51,armLength:1,headWidth:1,headHeight:1,headJaw:70,headCurvature:50,neckWidth:1,thoraxWidth:1,thoraxHeight:1,waistWidth:1,waistHeight:1,navelOffset:0,pelvisHeight:1,upperArmLength:1,forearmLength:1,kneeSpan:1,ankleSpan:1,shoulderCurve:1,trapezius:1,ribTaper:1,waistCurve:1,hipCurve:1,jointSoftness:1,upperFullness:.28,upperContour:1,upperTaper:.65,foreFullness:.32,foreContour:1,foreTaper:.60,thighFullness:.35,thighContour:1,thighTaper:.60,calfFullness:.35,calfContour:1,calfTaper:.55};
+ const P=(x,y)=>({x,y}), add=(p,q)=>P(p.x+q.x,p.y+q.y), mul=(p,s)=>P(p.x*s,p.y*s);
+ function segment(p,q){const d=P(q.x-p.x,q.y-p.y),length=Math.hypot(d.x,d.y);if(length<=0)throw Error('Zero segment');const u=mul(d,1/length),n=P(u.y,-u.x);return {p,q,length,u,n,angle:Math.atan2(-u.x,u.y)*180/Math.PI,at:(t,w=0)=>add(p,add(mul(d,t),mul(n,w)))};}
+ function oval(seg,start,end,width){return {center:seg.at((start+end)/2),rx:width,ry:(end-start)*seg.length/2,angle:seg.angle,start,end};}
+ function build(o={}){
+  const p={...defaults,...o}; if(!BodyProportions.ids.includes(p.basis))throw Error('Invalid basis'); for(const k of Object.keys(defaults).filter(k=>k!=='basis'))if(!Number.isFinite(p[k])||(k==='navelOffset'?false:k==='headCurvature'?p[k]<0:p[k]<=0))throw Error('Invalid '+k);
+  const headProfile={...HeadGeometry.defaults,width:p.headWidth*100,height:p.headHeight*100,jaw:p.headJaw,bulge:p.headCurvature,...o.headProfile};
+  const head=HeadGeometry.build(headProfile),headTop=head.top/head.R,headChin=head.chin/head.R,headHeight=head.height/head.R;
+  let d;
+  if(p.basis==='original'){
+  const neckR=.43*p.neck,neckHalfWidth=.43*p.neckWidth,neckY=headChin+neckR-.035, chestTop=neckY+neckR+.16;
+  const chestRX=p.thorax*p.thoraxWidth,chestRY=p.thorax*p.thoraxHeight,waistRX=p.thorax/2*p.waistWidth,waistRY=p.thorax/2*p.waistHeight,pelvisRX=p.thorax/2,pelvisRY=p.thorax/2*p.pelvisHeight;
+  const chestY=chestTop+chestRY,waistY=chestY+chestRY+waistRY,pelvisY=waistY+waistRY+pelvisRY;
+  const hipY=pelvisY+.06*p.pelvisHeight, requestedFoot=p.height*headHeight+headTop,footY=Math.max(requestedFoot,hipY+1.6+.65),ankleY=footY-.65,kneeY=hipY+(ankleY-hipY)*p.legBalance;
+  const shoulderY=chestTop+.12,elbowY=shoulderY+2.65*p.armLength*p.upperArmLength,wristY=elbowY+2.12*p.armLength*p.forearmLength;
+   d={navelY:waistY+p.navelOffset*headHeight,neckR,neckHalfWidth,neckY,chestTop,chestRX,chestRY,chestY,waistRX,waistRY,waistY,pelvisRX,pelvisRY,pelvisY,hipY,kneeY,ankleY,footY,shoulderY,elbowY,wristY,crotchY:pelvisY+.76*p.pelvisHeight,shoulderHalf:p.shoulders,pelvisHalf:p.pelvis,pelvisShapeScale:p.pelvisHeight,hipHalf:p.pelvis*p.hipJoint,kneeHalf:p.pelvis*.57*p.kneeSpan,ankleHalf:p.pelvis*.55*p.ankleSpan,scaleUnit:1,thighRadius:.64,calfRadius:.37,kneeRadius:.23,ankleRadius:.13,footDepth:.65,handLength:null};
+  }else d=BodyProportions.dimensions(p,headTop,headHeight);
+  const {hipY,kneeY,ankleY,shoulderY,elbowY,wristY,footY,shoulderHalf,hipHalf,kneeHalf,ankleHalf,scaleUnit}=d;
+  const side=s=>{const hip=P(s*hipHalf,hipY),knee=P(s*kneeHalf,kneeY),ankle=P(s*ankleHalf,ankleY),shoulder=P(s*shoulderHalf,shoulderY),elbow=P(s*(shoulderHalf+.32*scaleUnit),elbowY),wrist=P(s*(shoulderHalf+.65*scaleUnit),wristY);return {s,hip,knee,ankle,shoulder,elbow,wrist,upper:segment(shoulder,elbow),fore:segment(elbow,wrist),femur:segment(hip,knee),shin:segment(knee,ankle)};};
+  return {detailScale:1,minLegSpan:1.6,p,a,H:headHeight,headProfile,head,headTop,headChin,...d,effectiveHeight:(footY-headTop)/headHeight,sides:[side(-1),side(1)]};
+ }
+ function armStudy(p=defaults){const m=build(p),standing=m.sides[1],shoulder=P(.55,0),elbow=add(shoulder,mul(P(-.87,2.65),p.basis==='original'?p.armLength*p.upperArmLength:standing.upper.length/Math.hypot(.87,2.65))),wrist=add(elbow,mul(P(1.82,1.11),p.basis==='original'?p.armLength*p.forearmLength:standing.fore.length/Math.hypot(1.82,1.11)));return {shoulder,elbow,wrist,upper:segment(shoulder,elbow),fore:segment(elbow,wrist)};}
+ function masses(l,p){const m=build(p);return {shoulder:oval(l.upper,-.18,.38,.42*p.arm*m.scaleUnit),forearm:oval(l.fore,-.13,.55,.32*p.forearm*m.scaleUnit),thigh:oval(l.femur,-.10,1.10,m.thighRadius*p.thigh),calf:oval(l.shin,-.10,.57,m.calfRadius*p.calf)};}
+ // Shared outline anchors are independent of which construction layers are displayed.
+ function outlineAnchors(m,l){const p=m.p,s=l.s,d=m.detailScale;return {shoulderTop:l.upper.at(-.12),underarm:l.upper.at(.32,-s*.29*p.arm*d),hipSide:P(s*Math.max(m.pelvisHalf,l.hip.x*s+.20*p.thigh*d),m.pelvisY+.04*m.pelvisShapeScale),waistSide:P(s*m.waistRX*1.14,m.waistY),groin:P(s*.13*d,m.crotchY)};}
+ // Local planar outline stations. Endpoints are supplied by the owning attachment geometry.
+ // Width is a contour offset, independent of the construction oval. Taper is the fraction at a distal station.
+ function contourStations(seg,start,end,side,width,fullness,taper,softness=1,compact=false){
+  const along=q=>((q.x-seg.p.x)*seg.u.x+(q.y-seg.p.y)*seg.u.y)/seg.length;
+  const from=along(start),to=along(end),span=to-from;
+  if(!(span>0))throw Error('Contour attachment order');
+  const t=[from,from+span*fullness,from+span*.82,to];
+  // In very short limbs, avoid adult-sized pinches at intermediate stations.
+  // Blend the desired contour widths into the local attachment envelope;
+  // the reference joints, ovals and endpoints remain unchanged.
+  const offset=q=>(q.x-seg.p.x)*seg.n.x+(q.y-seg.p.y)*seg.n.y;
+  const baseline=f=>offset(start)*(1-f)+offset(end)*f;
+  const envelope=(f,target)=>compact?baseline(f)*.65+target*.35:target;
+  const points=[start,seg.at(t[1],envelope(fullness,side*width)),seg.at(t[2],envelope(.82,side*width*taper)),end];
+  const curves=[];for(let i=0;i<3;i++){const d=seg.length*(t[i+1]-t[i]);const k=Math.min(.43,.26*softness);curves.push({c1:add(points[i],mul(seg.u,d*k)),c2:add(points[i+1],mul(seg.u,-d*k)),end:points[i+1]});}
+  return {start,curves,full:points[1],taper:points[2]};
+ }
+ return {a,H,defaults,P,segment,oval,build,armStudy,masses,outlineAnchors,contourStations};
+})();
+if(typeof module!=='undefined')module.exports=BodyGeometry;
+
+;
+/* SVG presentation only. Masses and contours use the same skeletal coordinates. */
+const BodyFigures=(()=>{
+ const G=BodyGeometry,C={teal:'#13858a',magenta:'#c34593',blue:'#456bd0',gold:'#b68b39',ink:'#253646'};
+ const fmt=v=>Number(v.toFixed(5)), pt=p=>`${fmt(p.x)} ${fmt(p.y)}`,path=(d,c=C.teal,w=.025,extra='')=>`<path d="${d}" fill="none" stroke="${c}" stroke-width="${w}" ${extra}/>`,line=(p,q,c=C.blue,w=.018)=>path(`M${pt(p)} L${pt(q)}`,c,w),circle=(p,r,c=C.teal,w=.025)=>`<circle cx="${p.x}" cy="${p.y}" r="${r}" fill="none" stroke="${c}" stroke-width="${w}"/>`,rect=(x,y,w,h,c=C.magenta)=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="none" stroke="${c}" stroke-width=".018"/>`,ell=(o,c=C.teal)=>`<ellipse cx="${o.center.x}" cy="${o.center.y}" rx="${o.rx}" ry="${o.ry}" transform="rotate(${o.angle||0} ${o.center.x} ${o.center.y})" fill="none" stroke="${c}" stroke-width=".027"/>`,grp=(id,v)=>`<g data-layer="${id}">${v}</g>`,both=fn=>[-1,1].map(fn).join('');
+ const cross=(x,y,r,ry=r)=>line(G.P(x-r,y-ry),G.P(x+r,y+ry),C.magenta,.014)+line(G.P(x+r,y-ry),G.P(x-r,y+ry),C.magenta,.014)+line(G.P(x-r,y),G.P(x+r,y),C.magenta,.014)+line(G.P(x,y-ry),G.P(x,y+ry),C.magenta,.014);
+ const regional=(y,rx,ry)=>rx===ry?circle(G.P(0,y),rx):ell({center:G.P(0,y),rx,ry});
+ const joint=(p,r)=>circle(p,r,C.blue,.025)+`<circle cx="${p.x}" cy="${p.y}" r=".035" fill="${C.blue}"/>`;
+ function head(m,guide,small,contours,features,ears){return HeadFigures.renderGroup(m.headProfile,{guides:guide,small,contours,features,ears});}
+ function neckContour(m){const root=m.head.neckRoot(m.neckHalfWidth*m.head.R),x=root.x/m.head.R,y=root.y/m.head.R;return m.sides.map(l=>{const s=l.s,p=m.p,d=m.detailScale,top=G.outlineAnchors(m,l).shoulderTop,base=m.neckY+m.neckR*.27;return path(`M${s*x} ${y} C${s*m.neckHalfWidth} ${m.neckY-.18*d} ${s*m.neckHalfWidth*.92} ${base} ${s*m.neckHalfWidth*1.12} ${base} C${s*m.neckHalfWidth*(1.3+.25*p.trapezius)} ${base-.13*p.trapezius*d} ${s*m.shoulderHalf*.62} ${top.y} ${pt(top)}`,C.ink,.035);}).join('');}
+ function pelvis(m){const w=m.pelvisHalf,y=m.pelvisY,r=m.p.basis==='original'?m.p.thorax/2:m.pelvisRX/m.pelvisShapeScale;return `<g transform="translate(0 ${y}) scale(1 ${m.pelvisShapeScale}) translate(0 ${-y})">`+(m.p.basis==='original'?circle(G.P(0,y),r):ell({center:G.P(0,y),rx:m.pelvisRX,ry:m.pelvisRY/m.pelvisShapeScale}))+path(`M0 ${y-r*.8} C${-w*.56} ${y-1.03} ${-w} ${y-.92} ${-w} ${y-.06} Q${-w*.96} ${y+.38} 0 ${y+.76} Q${w*.96} ${y+.38} ${w} ${y-.06} C${w} ${y-.92} ${w*.56} ${y-1.03} 0 ${y-r*.8} Z`)+line(G.P(0,y-r*.8),G.P(0,y+.76),C.magenta,.015)+`</g>`;}
+ function glutes(m){const w=m.pelvisHalf,y=m.pelvisY,g=m.p.glute;return both(s=>ell({center:G.P(s*w*.54,y+.19*(m.reference?.detailScale?m.pelvisShapeScale:m.p.pelvisHeight)),rx:w*.52*g,ry:.86*g*(m.reference?.detailScale?m.pelvisShapeScale:m.p.pelvisHeight),angle:-s*17}));}
+ function torsoContour(m,combined=false){const {p,chestY,waistY,pelvisY}=m;return m.sides.map(l=>{const s=l.s,d=m.detailScale,A=G.outlineAnchors(m,l),u=A.underarm,w=A.waistSide,h=A.hipSide,dy=w.y-u.y,dh=h.y-w.y,r=m.chestRX*p.ribTaper;const cap=combined?'':path(`M${pt(A.shoulderTop)} Q${pt(l.upper.at(-.16,s*.44*p.arm*p.shoulderCurve*d))} ${pt(l.upper.at(.18,s*.39*p.arm*d))} Q${pt(l.upper.at(.41,s*.12*p.arm*d))} ${pt(u)}`,C.ink,.035);return cap+path(`M${pt(u)} C${s*r} ${u.y+dy*.25} ${w.x+s*.12*p.waistCurve*d} ${w.y-dy*.22*p.waistCurve} ${pt(w)} C${w.x} ${w.y+dh*.30*p.waistCurve} ${h.x} ${h.y-dh*.40*p.hipCurve} ${pt(h)}`,C.ink,.035);}).join('');}
+ function body(m,step,L,combined=false){const g=[];const on=(n,id)=>step>=n&&L[id];if(step>=3&&L.contours)g.push(grp('neck-attachment',neckContour(m)));if(on(1,'head'))g.push(grp('head',head(m,L.guides,step>=2&&(!L.contours||L.guides),step>=2,L.face,L.ears)));if(on(3,'neck'))g.push(grp('neck',ell({center:G.P(0,m.neckY),rx:m.neckHalfWidth,ry:m.neckR})+ (L.guides?cross(0,m.neckY,m.neckR):'')));if(on(4,'thorax'))g.push(grp('thorax',regional(m.chestY,m.chestRX,m.chestRY)+(L.guides?rect(-m.chestRX,m.chestTop,2*m.chestRX,2*m.chestRY)+cross(0,m.chestY,m.chestRX,m.chestRY):'')+(step>=5?regional(m.chestY+m.chestRY/2,m.chestRX/2,m.chestRY/2):'')));if(on(6,'waist'))g.push(grp('waist',regional(m.waistY,m.waistRX,m.waistRY)+(L.guides?rect(-m.waistRX,m.waistY-m.waistRY,2*m.waistRX,2*m.waistRY)+cross(0,m.waistY,m.waistRX,m.waistRY):'')));if(on(7,'glutes'))g.push(grp('glutes',glutes(m)));if(on(7,'pelvis'))g.push(grp('pelvis',pelvis(m)));if(on(8,'joints'))g.push(grp('joints',m.sides.map(l=>joint(l.shoulder,.32*m.detailScale)+joint(l.hip,.23*m.detailScale)).join('')));if(on(9,'contours'))g.push(grp('contours',torsoContour(m,combined)));if(L.guides)g.push(grp('guides',path(`M0 ${m.headTop} V${step>=7?m.crotchY:step>=6?m.waistY+m.waistRY:step>=4?m.chestY+m.chestRY:step>=3?m.neckY+m.neckR:m.headChin}`,C.magenta,.015,'stroke-dasharray=".08 .05"')));return g.join('');}
+ // Join the two segment contours at a shared, offset elbow rather than at the joint center.
+ const curvePath=q=>q.curves.map(c=>`C${pt(c.c1)} ${pt(c.c2)} ${pt(c.end)}`).join(' ');
+ const stationMarks=q=>[q.full,q.taper].map(p=>`<circle cx="${p.x}" cy="${p.y}" r=".055" fill="${C.gold}"/>`).join('');
+ function arm(m,l,step,L,hand=false){let g='',p=m.p,d=m.detailScale,up=l.upper,fo=l.fore;if(L.skeleton)g+=grp('skeleton',line(l.shoulder,l.elbow)+line(l.elbow,l.wrist));if(L.joints)g+=grp('joints',joint(l.shoulder,.32*d)+joint(l.elbow,.20*d)+joint(l.wrist,.11*d));if(step>=2){if(L.upper)g+=grp('upper',ell(G.oval(up,-.18,.38,.42*p.arm*m.scaleUnit)));if(L.forearm)g+=grp('forearm',ell(G.oval(fo,-.13,.55,.32*p.forearm*m.scaleUnit)));}if(step>=3&&(L.contours||L.stations)){let marks="";const A=hand?G.outlineAnchors(m,l):{shoulderTop:up.at(-.12),underarm:up.at(.32,-.29*p.arm*d)},outer=hand?l.s:1,soft=p.jointSoftness,paths=both(s=>{const n=G.P(up.n.x+fo.n.x,up.n.y+fo.n.y),len=Math.hypot(n.x,n.y)||1,el=G.P(l.elbow.x+s*.17*d*n.x/len,l.elbow.y+s*.17*d*n.y/len),start=hand&&s!==outer?A.underarm:up.at(-.02,s*.38*p.arm*d),end=fo.at(1,s*.095*d),u=G.contourStations(up,start,el,s,.43*m.scaleUnit*p.arm*p.upperContour,p.upperFullness,p.upperTaper,soft,d<.75),f=G.contourStations(fo,el,end,s,.34*m.scaleUnit*p.forearm*p.foreContour,p.foreFullness,p.foreTaper,soft,d<.75);marks+=stationMarks(u)+stationMarks(f);return path(`M${pt(start)} ${curvePath(u)} ${curvePath(f)}`,C.ink,.033);});const cap=hand?path(`M${pt(A.shoulderTop)} C${pt(G.P(A.shoulderTop.x+outer*.24*p.arm*p.shoulderCurve*d,A.shoulderTop.y))} ${pt(up.at(-.10,outer*.44*p.arm*p.shoulderCurve*d))} ${pt(up.at(-.02,outer*.38*p.arm*d))}`,C.ink,.033):path(`M${pt(up.at(-.02,-.38*p.arm*d))} Q${pt(up.at(-.42*p.shoulderCurve*d))} ${pt(up.at(-.02,.38*p.arm*d))}`,C.ink,.033);if(L.contours)g+=grp('contours',cap+paths);if(L.stations)g+=grp('stations',marks);}if(hand&&L.feet){const handT=m.handLength?m.handLength/Math.abs(fo.q.y-fo.p.y):.43;g+=grp('feet',(!L.guides&&!L.joints&&!L.skeleton&&L.contours)?path(`M${pt(fo.at(1,-.095*d))} Q${pt(fo.at(1+handT*.21,-.24*d))} ${pt(fo.at(1+handT*.56,-.16*d))} Q${pt(fo.at(1+handT,0))} ${pt(fo.at(1+handT*.56,.16*d))} Q${pt(fo.at(1+handT*.21,.24*d))} ${pt(fo.at(1,.095*d))}`,C.ink,.033):ell({center:fo.at(m.handLength?1+handT/2:1.13),rx:.19*m.scaleUnit,ry:m.handLength?handT*fo.length/2:.31,angle:fo.angle}));}return g;}
+ function leg(m,l,step,L){let g='',p=m.p,d=m.detailScale,fe=l.femur,sh=l.shin;if(L.skeleton)g+=grp('skeleton',line(l.hip,l.knee)+line(l.knee,l.ankle));if(step>=2&&L.calf)g+=grp('calf',ell(G.oval(sh,-.10,.57,m.calfRadius*p.calf)));if(step>=3&&L.thigh)g+=grp('thigh',ell(G.oval(fe,-.10,1.10,m.thighRadius*p.thigh)));if(L.joints)g+=grp('joints',joint(l.hip,.23*d)+joint(l.knee,m.kneeRadius)+joint(l.ankle,m.ankleRadius));if(step>=2&&L.feet){const q=G.P(l.ankle.x,m.footY-.31*d);g+=grp('feet',(L.joints||L.skeleton||L.calf||L.thigh)?circle(q,.27*d)+ell({center:G.P(q.x,m.footY-.07*d),rx:.35*d,ry:m.reference?.07*d:.12}):path(`M${l.ankle.x-m.ankleRadius} ${l.ankle.y} Q${q.x-.27*d} ${q.y} ${q.x-.34*d} ${m.footY-.08*d} Q${q.x} ${m.footY+(m.reference?.08*d:.12)} ${q.x+.34*d} ${m.footY-.08*d} Q${q.x+.27*d} ${q.y} ${l.ankle.x+m.ankleRadius} ${l.ankle.y}`,C.ink,.033));}if(step>=3&&(L.contours||L.stations)){const s=l.s,A=G.outlineAnchors(m,l),soft=p.jointSoftness;let marks='',paths='';for(const side of [s,-s]){const start=side===s?A.hipSide:A.groin,kn=G.P(l.knee.x+side*(m.p.basis==='original'?.19:m.kneeRadius*.83),l.knee.y),ank=G.P(l.ankle.x+side*m.ankleRadius,l.ankle.y),t=G.contourStations(fe,start,kn,side,m.thighRadius*p.thigh*p.thighContour*(side===s?1:.87),p.thighFullness,p.thighTaper,soft,d<.75),c=G.contourStations(sh,kn,ank,side,m.calfRadius*p.calf*p.calfContour*(side===s?1:.92),p.calfFullness,p.calfTaper,soft,d<.75);paths+=path(`M${pt(start)} ${curvePath(t)} ${curvePath(c)}`,C.ink,.033);marks+=stationMarks(t)+stationMarks(c);}if(L.contours)g+=grp('contours',paths);if(L.stations)g+=grp('stations',marks);}return g;}
+ function groin(m){const [a,b]=m.sides.map(l=>G.outlineAnchors(m,l).groin);return path(`M${pt(a)} Q0 ${a.y-.10*m.detailScale} ${pt(b)}`,C.ink,.033);}
+ function ruler(m){let g='';for(let i=0;i<=Math.floor(m.effectiveHeight);i++){const y=i*m.H+m.headTop;g+=path(`M-3.5 ${y} H3.1`,'#c0cbd2',.012)+`<text x="-3.58" y="${y+.05}" text-anchor="end" font-size=".19" fill="${C.ink}">${i}H</text>`;}if(Math.abs(m.effectiveHeight-Math.round(m.effectiveHeight))>1e-8){g+=path(`M-3.5 ${m.footY} H3.1`,'#c0cbd2',.012)+`<text x="-3.58" y="${m.footY+.05}" text-anchor="end" font-size=".19" fill="${C.ink}">${m.effectiveHeight.toFixed(2)}H</text>`;}return grp('ruler',g);}
+ function landmarkGuides(m){const p=m.reference;const refs=[['Chin',m.headChin],['Shoulder joints',m.shoulderY],['Chest reference',p?m.chestY+(p.chest-(p.shoulder-.02+p.lowerRib)/2)*m.H:m.chestY],['Lower ribcage',m.chestY+m.chestRY],['Waist reference',m.waistY],['Navel',m.navelY],['Elbows',m.elbowY],['Hip joints',m.hipY],['Crotch',m.crotchY],['Wrists',m.wristY],['Knees',m.kneeY],['Ankles',m.ankleY],['Ground',m.footY]];return grp('landmarks',refs.map(([label,y])=>path(`M-3.3 ${y} H3.3`,C.gold,.012,'stroke-dasharray=".06 .06"')).join(''));}
+ function render(kind,step,L,params){const m=G.build(params);let contents='',vb='-3 -1.65 6 10.7';if(kind==='proportions'){if(L.ruler)contents+=ruler(m);if(step>=2&&L.landmarks)contents+=landmarkGuides(m);if(L.head)contents+=grp('head',head(m,false,false,true,false,false));if(step>=3)contents+=m.sides.map(l=>arm(m,l,1,{...L,feet:false},true)+leg(m,l,1,L)).join('');if(step>=4){contents+=body(m,9,{...L,head:false,joints:false},true);contents+=m.sides.map(l=>arm(m,l,2,{...L,skeleton:false,joints:false},true)+leg(m,l,3,{...L,skeleton:false,joints:false,contours:false})).join('');}vb=`-4.2 ${m.headTop-.6} 8.4 ${m.footY-m.headTop+1.2}`;}else if(kind==='central'){contents=body(m,step,L);vb=`-3 -1.9 6 ${m.pelvisY+3.2}`;}else if(kind==='arm'){contents=arm(m,G.armStudy(m.p),step,L);const l=G.armStudy(m.p);vb=`${Math.min(l.elbow.x-.9,-1.25)} -.8 ${Math.max(3.65,l.wrist.x-l.elbow.x+2)} ${Math.max(5.2,l.wrist.y+1.5)}`;}else if(kind==='legs'){if(L.glutes&&step>=2)contents+=grp('glutes',glutes(m));if(L.pelvis)contents+=grp('pelvis',pelvis(m));if(L.contours&&step>=3)contents+=grp('contours',path(`M${-m.pelvisHalf*.65} ${m.pelvisY-.7} Q0 ${m.pelvisY-.95} ${m.pelvisHalf*.65} ${m.pelvisY-.7}`,C.ink,.033));contents+=m.sides.map(l=>leg(m,l,step,L)).join('');if(L.contours&&step>=3)contents+=grp('contours',groin(m));vb=`-3.2 ${m.pelvisY-1.5} 6.4 ${m.footY-m.pelvisY+2.0}`;}else{if(L.ruler)contents+=ruler(m);if(L.landmarks)contents+=landmarkGuides(m);contents+=body(m,9,{...L,joints:false},true);contents+=m.sides.map(l=>arm(m,l,L.contours?3:2,L,true)+leg(m,l,3,L)).join('');if(L.contours)contents+=grp('contours',groin(m));vb=`-4.1 -1.9 8.2 ${Math.max(m.footY,m.wristY+.65)+2.3}`;}
+ return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}" role="img" aria-label="${kind} planar construction" stroke-linejoin="round" stroke-linecap="round"><title>${kind} construction</title>${contents}</svg>`;}
+ return {render};
+})();
+if(typeof module!=='undefined')module.exports=BodyFigures;
+
+;
+/* Lesson order and experimental controls; no dependency on application code. */
+const BodyCatalog={
+ proportions:{title:'Whole-figure proportions',steps:[['Head-unit ruler','One head unit is the full cranial-top-to-chin height of the shared head.'],['Landmark references','Compare the selected artistic basis with the actual constructed landmarks. Gold guides are calculated from the model, not fixed anatomy.'],['Skeletal attachments','Place joints using the proportional basis and individual adjustments.'],['Anatomical masses','Apply the existing circles, ovals and pelvic heart construction to the same references.']],layers:['ruler','landmarks','head','skeleton','joints','neck','thorax','waist','pelvis','glutes','upper','forearm','thigh','calf','feet'],controls:['height','neck','shoulders','thorax','thoraxWidth','thoraxHeight','waistWidth','waistHeight','navelOffset','pelvis','pelvisHeight','hipJoint','legBalance','armLength','upperArmLength','forearmLength']},
+ central:{title:'Central body forms',steps:[['Primary head','Compose the original V4 head renderer, retaining its actual contour and geometric references; no facial features.'],['Smaller head circles','Retain the two proportional circles and chin endpoint.'],['Neck','Continue the circular neck reference beneath the chin; connect the jaw-side roots into the shoulder line.'],['Thorax','Establish a larger primary circle and its reference square.'],['Lower thorax','Place a half-diameter circle in its lower half.'],['Waist','Repeat that circle immediately below; the waist has its own square and diagonals.'],['Pelvis','Continue the central circle chain; add the heart-shaped pelvic reference and overlapping buttocks behind it.'],['Attachments','Place shoulder and hip joint references; hip centers are inside the lateral contour.'],['Contours','Connect the neck, shoulders, thorax and waist into the pelvis. These are candidate artist contours.']],layers:['guides','head','neck','thorax','waist','glutes','pelvis','joints','contours'],controls:['headWidth','headHeight','headJaw','headCurvature','neck','neckWidth','thorax','pelvis','shoulders','hipJoint','glute','thoraxWidth','thoraxHeight','waistWidth','waistHeight','navelOffset','pelvisHeight','shoulderCurve','trapezius','ribTaper','waistCurve','hipCurve']},
+ arm:{title:'Arm forms',steps:[['Joint chain','Connect shoulder, elbow and wrist; the bend is a fixed reference pose.'],['Localized ovals','Place a shoulder oval around the shoulder and an elongated forearm oval overlapping the elbow.'],['Connecting contours','Connect the regional masses along the skeletal segments.'],['Contour study','Use Contour study to isolate the silhouette, or retain any guides with the layer controls.']],layers:['skeleton','joints','upper','forearm','contours','stations'],controls:['arm','forearm','armLength','upperArmLength','forearmLength','shoulderCurve','jointSoftness','upperFullness','upperContour','upperTaper','foreFullness','foreContour','foreTaper']},
+ legs:{title:'Pelvis and leg forms',steps:[['Pelvis and joints','Heart-shaped pelvis, hip, knee and ankle chain.'],['Buttocks and lower-leg masses','Add the paired rounded buttock masses behind the pelvis, calf ovals overlapping the knees, and simple foot masses.'],['Thighs and contours','Each thigh oval surrounds the hip-to-knee axis and extends beyond both joint centers. It overlaps the buttock and hip region instead of floating between joints.'],['Contour study','Use Contour study to isolate the leg contour, or overlay the guides. Detailed feet and anatomical landmarks are separate future lessons.']],layers:['pelvis','glutes','skeleton','joints','thigh','calf','feet','contours','stations'],controls:['height','thorax','pelvis','hipJoint','glute','thigh','calf','legBalance','pelvisHeight','kneeSpan','ankleSpan','hipCurve','jointSoftness','thighFullness','thighContour','thighTaper','calfFullness','calfContour','calfTaper']},
+ combined:{title:'Combined body construction',steps:[['Cumulative experiment','Use the same central, arm and leg models together. Compare head units and adjustable regional shapes. No spatial rotation or tracking yet.']],layers:['ruler','landmarks','guides','head','face','ears','neck','thorax','waist','pelvis','glutes','skeleton','joints','upper','forearm','thigh','calf','feet','contours','stations'],controls:Object.keys(BodyGeometry.defaults).filter(k=>k!=='basis')}
+};
+const BodyControls={height:['Height (head units)',2,9.5,.05],neck:['Neck mass scale',.75,1.2,.05],thorax:['Thorax size parameter',1.1,1.55,.05],pelvis:['Pelvis width parameter',1.2,1.9,.05],shoulders:['Shoulder span parameter',1.25,1.9,.05],hipJoint:['Hip center / pelvic half-width',.72,.94,.02],glute:['Buttock mass scale',.75,1.25,.05],thigh:['Thigh mass scale',.75,1.3,.05],calf:['Calf mass scale',.75,1.3,.05],arm:['Shoulder mass scale',.75,1.3,.05],forearm:['Forearm mass scale',.75,1.3,.05],legBalance:['Upper-leg share of hip–ankle span',.44,.58,.01],armLength:['Arm segment length scale',.85,1.15,.05],headWidth:['Head width scale',.75,1.25,.01],headHeight:['Head height scale',.75,1.25,.01],headJaw:['Head jaw contour (%)',35,100,5],headCurvature:['Head side curvature (%)',0,100,5],neckWidth:['Neck width scale',.65,1.35,.05],thoraxWidth:['Thorax width scale',.75,1.3,.05],thoraxHeight:['Thorax height scale',.8,1.2,.05],waistWidth:['Waist width scale',.7,1.4,.05],waistHeight:['Waist height scale',.7,1.3,.05],navelOffset:['Navel offset from basis (H)',-.25,.25,.01],pelvisHeight:['Pelvis height scale',.8,1.2,.05],upperArmLength:['Upper-arm length scale',.8,1.2,.05],forearmLength:['Forearm length scale',.8,1.2,.05],kneeSpan:['Knee spacing scale',.8,1.2,.05],ankleSpan:['Ankle spacing scale',.8,1.2,.05],shoulderCurve:['Shoulder roundness',.65,1.35,.05],trapezius:['Neck-to-shoulder slope',.65,1.35,.05],ribTaper:['Ribcage fullness',.75,1.25,.05],waistCurve:['Waist transition curvature',.5,1.5,.05],hipCurve:['Hip transition curvature',.65,1.35,.05],jointSoftness:['Joint transition softness',.5,1.5,.05]};
+for(const [key,label] of [['upper','Upper arm'],['fore','Forearm'],['thigh','Thigh'],['calf','Calf']]){BodyControls[key+'Fullness']=[label+' fullness position (segment fraction)',.20,.65,.01];BodyControls[key+'Contour']=[label+' contour width',.7,1.3,.05];BodyControls[key+'Taper']=[label+' distal taper (width fraction)',.35,.85,.05];}
+
+/* Artist-selected starting experiments, not anatomical sex classifications. */
+const BodyPresets={classical:{label:"Classical artistic (8H)",values:{basis:'classical',height:8}},naturalistic:{label:"Naturalistic (7.5H)",values:{basis:'naturalistic',height:7.5}},compact:{label:"Balanced compact (6.4H)",values:{basis:"compact",height:6.4}},masculine:{label:"Masculine study",values:{basis:'classical',height:8,navelOffset:-.05,shoulders:1.65,thoraxWidth:1.15,waistWidth:1.15,pelvis:1.4,neckWidth:1.15,arm:1.15,forearm:1.1}},feminine:{label:"Feminine study",values:{basis:'classical',height:8,navelOffset:.10,shoulders:1.35,thoraxWidth:.95,waistWidth:.85,pelvis:1.75,neckWidth:.9,glute:1.1,thigh:1.15,arm:.9}},stylized:{label:"Anime stylized (7H)",values:{basis:'anime',height:7,arm:.85,forearm:.85,upperTaper:.55,foreTaper:.50,thighTaper:.55,calfTaper:.45}}};
+
+// Presets are independent experiments, not a Cartesian product of age and style.
+for(const [id,q] of Object.entries(BodyProportions.bases))if(q.category)BodyPresets[id]={label:`${q.label} (${q.height}H)`,category:q.category,values:{basis:id,height:q.height,...(q.detailScale<.75?{upperTaper:.8,foreTaper:.8,thighTaper:.8,calfTaper:.8,jointSoftness:1.4}: {})}};
+const BodyPresetGroups=[['Adult starting studies',['classical','naturalistic','masculine','feminine']],['Artistic styles',['compact','stylized',...Object.keys(BodyPresets).filter(k=>BodyPresets[k].category==='style')]],['Developmental studies',Object.keys(BodyPresets).filter(k=>BodyPresets[k].category==='development')]];
+const BodyControlGroups=[['Overall',['height']],['Head',['headWidth','headHeight','headJaw','headCurvature']],['Neck & shoulders',['neck','neckWidth','shoulders','shoulderCurve','trapezius']],['Thorax & waist',['thorax','thoraxWidth','thoraxHeight','waistWidth','waistHeight','navelOffset','ribTaper','waistCurve']],['Pelvis & hips',['pelvis','pelvisHeight','hipJoint','glute','hipCurve']],['Arms',['arm','forearm','armLength','upperArmLength','forearmLength']],['Legs',['thigh','calf','legBalance','kneeSpan','ankleSpan']],['Joint transitions',['jointSoftness']],['Upper-arm contour',['upperContour','upperFullness','upperTaper']],['Forearm contour',['foreContour','foreFullness','foreTaper']],['Thigh contour',['thighContour','thighFullness','thighTaper']],['Calf contour',['calfContour','calfFullness','calfTaper']]];
+
+;
+/* Body-only parameter persistence and portable whole-character profiles. */
+const BodyProfile=(()=>{
+ const key='motionlab.artist.body.v1',headKeys=['headWidth','headHeight','headJaw','headCurvature'];
+ function normalize(raw){if(!raw||typeof raw!=='object'||Array.isArray(raw))throw Error('Invalid body profile');const p={basis:raw.basis??BodyGeometry.defaults.basis};if(!BodyProportions.ids.includes(p.basis))throw Error('Invalid basis');for(const [k,v] of Object.entries(BodyGeometry.defaults)){if(headKeys.includes(k)||k==='basis')continue;const n=Object.hasOwn(raw,k)?raw[k]:v;const [,min,max]=BodyControls[k];if(typeof n!=='number'||!Number.isFinite(n)||n<min||n>max)throw Error('Invalid '+k);p[k]=n;}return p;}
+ function encode(body,head){return JSON.stringify({schema:'motionlab.character-profile',version:1,body:normalize(body),head:HeadProfile.normalize(head)},null,2);}
+ function decode(text){const v=JSON.parse(text);if(v.schema!=='motionlab.character-profile'||v.version!==1)throw Error('Unsupported character profile');return {body:normalize({basis:'original',height:6.4,...v.body}),head:HeadProfile.normalize(v.head)};}
+ function load(){try{const raw=JSON.parse(localStorage.getItem(key));return raw?normalize({basis:'original',height:6.4,...raw}):normalize({});}catch{return normalize({});}}
+ function save(p){try{localStorage.setItem(key,JSON.stringify(normalize(p)));return true;}catch{return false;}}
+ function download(body,head){const url=URL.createObjectURL(new Blob([encode(body,head)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='motionlab-character-profile.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+ return {normalize,encode,decode,load,save,download};
+})();
+
+;
+/* Interactive lesson presentation. The controls never alter visibility-dependent geometry. */
+function mountBodyLesson(root=document,shared=HeadProfile.createStore()){
+ const $=id=>root.getElementById(id), G=BodyGeometry, F=BodyFigures, cat=BodyCatalog;
+ DiagramView.stage(root,'stepTitle');root.addEventListener('lesson-visible',()=>update());
+ let courseLesson=null;
+ let kind='combined',step=1,params={...G.defaults,...BodyProfile.load()},layers={},focus='whole',zoom=1,fullView='';
+ const applyHead=p=>{params={...params,headProfile:p,headWidth:p.width/100,headHeight:p.height/100,headJaw:p.jaw,headCurvature:p.bulge};};
+ applyHead(shared.get());
+ const currentHead=()=>shared.get();
+ const headKeys={headWidth:['width',100],headHeight:['height',100],headJaw:['jaw',1],headCurvature:['bulge',1]};
+ const names={guides:'Geometric guides',head:'Head construction',face:'Facial features',ears:'Ears',neck:'Neck',thorax:'Thorax',waist:'Waist',pelvis:'Pelvic reference',glutes:'Buttock masses',skeleton:'Skeletal connections',joints:'Joint references',upper:'Shoulder oval',forearm:'Forearm oval',thigh:'Thigh ovals',calf:'Calf ovals',feet:'Hand / foot masses',contours:'Connecting contours',ruler:'Head-unit ruler',landmarks:'Landmark guides',stations:'Contour fullness and taper points'};
+ function persistBody(){ $('character-status').textContent=BodyProfile.save(params)?'Body saved in this browser.':'Body retained in this session; export JSON for portability.';}
+ function applyBody(p){params={...G.defaults,...BodyProfile.normalize(p)};applyHead(currentHead());persistBody();build();update();}
+ function setPreset(p){for(const k of cat[kind].layers)layers[k]=p==='full'?!['face','ears','stations'].includes(k):(p==='forms'?!['guides','ruler','contours','face','ears','stations'].includes(k):p==='contour'?['head','contours','feet'].includes(k):false);if(p==='contour'&&kind!=='combined')step=cat[kind].steps.length;update();}
+ function select(k){kind=k;focus='whole';zoom=1;$('focus').value=focus;$('zoom').value=zoom;step=k==='combined'?1:cat[k].steps.length;layers=Object.fromEntries(cat[k].layers.map(x=>[x,!['contours','face','ears','stations','landmarks'].includes(x)]));if(k==='proportions'){layers.landmarks=true;step=1;}if(k==='arm'||k==='legs')step=3; if(k==='central')step=9;if(courseLesson)step=1; layers.contours=true;build();update();}
+ function build(){const l=cat[kind];$('tabs').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.kind===kind));const field=k=>{const [label,min,max,inc]=BodyControls[k];return `<label class="field"><span>${label}<output id="out-${k}"></output></span><input type="range" data-key="${k}" aria-label="${label}" min="${min}" max="${max}" step="${inc}" value="${params[k]}"></label>`};$('controls').innerHTML=BodyControlGroups.map(([name,keys])=>{const active=keys.filter(k=>l.controls.includes(k));return active.length?`<details class="control-group" ${name==='Overall'||kind!=='combined'?'open':''}><summary>${name}</summary>${active.map(field).join('')}</details>`:''}).join('');$('controls').querySelectorAll('input').forEach(i=>i.oninput=()=>{const k=i.dataset.key,v=Number(i.value);if(headKeys[k]){const [name,scale]=headKeys[k];shared.update({[name]:Number((v*scale).toFixed(6))});}else{params[k]=v;persistBody();update();}});$('layers').innerHTML=l.layers.map(k=>`<label class="check"><input type="checkbox" data-layer="${k}">${names[k]}</label>`).join('');$('layers').querySelectorAll('input').forEach(i=>i.onchange=()=>{layers[i.dataset.layer]=i.checked;update()});$('step').max=l.steps.length;}
+ function update(){const l=cat[kind];$('title').textContent=l.title;$('step').value=step;$('step').disabled=l.steps.length===1;$('step').parentElement.hidden=l.steps.length===1;$('restart').hidden=l.steps.length===1;$('focus').disabled=kind!=='combined';$('prev').disabled=step===1;$('next').disabled=step===l.steps.length;$('count').textContent=`${step} / ${l.steps.length}`;$('stepTitle').textContent=l.steps[step-1][0];$('note').textContent=l.steps[step-1][1];if(courseLesson){const keys=ArtistCourse.bodyKeys(courseLesson,step);for(const i of $('controls').querySelectorAll('input'))i.closest('.field').hidden=keys!==null&&!keys.includes(i.dataset.key);for(const d of $('controls').querySelectorAll('details'))d.hidden=![...d.querySelectorAll('.field')].some(el=>!el.hidden);$('body-practice').hidden=false;$('body-practice').textContent='Try it · '+ArtistCourse.task(courseLesson,step,step);$('body-bases-panel').hidden=!['proportions','combined'].includes(kind);for(const id of ['body-save-panel','body-head-panel','body-research-panel'])$(id).hidden=kind!=='combined';$('presets').hidden=kind!=='combined'&&step<l.steps.length;$('reset').hidden=kind!=='combined';}for(const i of $('controls').querySelectorAll('input')){$('out-'+i.dataset.key).textContent=params[i.dataset.key].toFixed(2)}for(const i of $('layers').querySelectorAll('input'))i.checked=!!layers[i.dataset.layer];try{$('drawing').innerHTML=F.render(kind,step,layers,params);const model=G.build(params);applyView(model);$('body-starts').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String((b.dataset.bodyPreset===params.basis&&!['masculine','feminine'].includes(b.dataset.bodyPreset))||(b.dataset.bodyPreset==='stylized'&&params.basis==='anime'))));$('basis-status').textContent=(model.reference?.label||'Legacy imported construction')+' basis · '+model.effectiveHeight.toFixed(2)+' head units';$('landmark-table').innerHTML=['shoulder','waist','navel','elbow','wrist','hip','crotch','knee','ankle','foot'].map(k=>`<tr><td>${k==='foot'?'Sole':k[0].toUpperCase()+k.slice(1)}</td><td>${((model[k+'Y']-model.headTop)/model.H).toFixed(2)} H</td></tr>`).join('')+`<tr><td>Waist contour anchor span</td><td>${(2*model.waistRX*1.14/model.H).toFixed(2)} H wide</td></tr>`;$('error').textContent=model.effectiveHeight>params.height+1e-8?`Requested ${params.height.toFixed(2)} heads; using ${model.effectiveHeight.toFixed(2)} to keep the hip–ankle span at least ${model.minLegSpan.toFixed(2)} cranial radii. Increase height or reduce torso dimensions to remove this constraint.`:'';}catch(e){$('drawing').innerHTML='';$('error').textContent=e.message+' — increase total height or reduce torso/neck size.';}}
+ function applyView(m){const svg=$('drawing').querySelector('svg');if(!svg)return;const nominal=DiagramView.nominal(svg),fit=DiagramView.bounds(svg,{pad:.06});let [x,y,w,h]=fit;const [nx,ny,nw,nh]=nominal;const fx=Math.min(x,nx),fy=Math.min(y,ny);fullView=[fx,fy,Math.max(x+w,nx+nw)-fx,Math.max(y+h,ny+nh)-fy].join(' ');if(kind==='combined'&&focus!=='whole'){const regions={head:[-2.3*m.head.sx,m.headTop-1.1,4.6*m.head.sx,m.chestTop-m.headTop+1.6],torso:[-m.shoulderHalf-1,m.neckY-.6,2*m.shoulderHalf+2,m.waistY-m.neckY+1.3],pelvis:[-m.pelvisHalf-1,m.waistY-.7,2*m.pelvisHalf+2,m.kneeY-m.waistY+1.4],arms:[-m.shoulderHalf-1.4,m.chestTop-.5,2*m.shoulderHalf+2.8,m.wristY-m.chestTop+1.4],legs:[-m.pelvisHalf-1,m.pelvisY-1.2,2*m.pelvisHalf+2,m.footY-m.pelvisY+1.5]};[x,y,w,h]=regions[focus];}DiagramView.apply(svg,[x,y,w,h],zoom);$('zoom-value').textContent=zoom.toFixed(1)+'×';}
+ $('focus').onchange=e=>{focus=e.target.value;zoom=1;$('zoom').value=1;update()};$('zoom').oninput=e=>{zoom=Number(e.target.value);update()};$('fit').onclick=()=>{focus='whole';zoom=1;$('focus').value=focus;$('zoom').value=1;update()};
+ $('tabs').innerHTML=Object.entries(cat).map(([k,l])=>`<button data-kind="${k}">${l.title}</button>`).join('');$('tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>select(b.dataset.kind));$('step').oninput=e=>{step=+e.target.value;update()};$('prev').onclick=()=>{step--;update()};$('next').onclick=()=>{step++;update()};$('restart').onclick=()=>{step=1;for(const k of cat[kind].layers)layers[k]=!['face','ears','stations'].includes(k);update()};$('reset').onclick=()=>{applyBody({})};$('presets').querySelectorAll('button').forEach(b=>b.onclick=()=>setPreset(b.dataset.preset));$('export').onclick=()=>{const svg=$('drawing').querySelector('svg');if(!svg)return;const copy=svg.cloneNode(true);if(fullView)copy.setAttribute('viewBox',fullView);const url=URL.createObjectURL(new Blob([copy.outerHTML],{type:'image/svg+xml'}));const a=document.createElement('a');a.href=url;a.download=`motionlab-${kind}.svg`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};$('load-head').onclick=()=>{const p=HeadProfile.load();if(p){shared.update(p);$('profile-status').textContent='Loaded saved head.';}else $('profile-status').textContent='No saved head available here. Import JSON instead.';};$('save-head').onclick=()=>{try{$('profile-status').textContent=HeadProfile.save(currentHead())?'Saved head profile.':'Browser storage unavailable; export JSON.';}catch(e){$('profile-status').textContent=e.message;}};$('export-head').onclick=()=>{try{HeadProfile.download(currentHead());}catch(e){$('profile-status').textContent=e.message;}};$('import-head').onchange=async e=>{const input=e.target;try{shared.update(HeadProfile.decode(await input.files[0].text()));$('profile-status').textContent='Imported head profile.';}catch(err){$('profile-status').textContent=err.message;}input.value='';};$('reset-head').onclick=()=>shared.update(HeadGeometry.defaults);
+ shared.subscribe((p,saved)=>{applyHead(p);for(const i of $('controls').querySelectorAll('input'))if(headKeys[i.dataset.key])i.value=params[i.dataset.key];update();$('profile-status').textContent=saved?'Synced · saved in this browser.':'Synced in this session · browser storage not confirmed.';});
+ $('body-starts').innerHTML=BodyPresetGroups.map(([label,keys])=>`<div style="width:100%"><h4 style="margin:.65em 0 .35em">${label}</h4><div class="buttons">${keys.map(k=>`<button data-body-preset="${k}">${BodyPresets[k].label}</button>`).join('')}</div></div>`).join('');$('body-starts').querySelectorAll('button').forEach(b=>b.onclick=()=>applyBody(BodyPresets[b.dataset.bodyPreset].values));
+ $('export-character').onclick=()=>BodyProfile.download(params,currentHead());$('import-character').onchange=async e=>{const input=e.target;try{const profile=BodyProfile.decode(await input.files[0].text());applyBody(profile.body);shared.update(profile.head);$('character-status').textContent='Character imported and synced.';}catch(err){$('character-status').textContent=err.message;}input.value='';};
+ select('combined');
+ return {selectLesson(lesson){courseLesson=lesson;const panel=root.querySelector('main>.panel:not(.view)');if($('note').parentElement!==panel){const h=document.createElement('h3');h.textContent='This step';panel.insertBefore(h,panel.firstChild.nextSibling);h.after($('note'),$('body-practice'));}$('tabs').hidden=true;select(lesson.kind);if(lesson.kind==='combined'){layers.face=true;layers.ears=true;update();}}};
+}
+
+;mountBodyLesson();</script></body></html>

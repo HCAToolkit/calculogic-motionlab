@@ -81,7 +81,7 @@ Three separate concerns, three owners:
 
 The idea comes from how artists build a 3D pose on paper. They don't place each joint on its own. They judge every part against reference lines and its neighbours: the horizon, the shoulder line, the length a limb should have, how short it looks, what overlaps what. MotionLab can make that reasoning explicit: measured relationships between body parts, checked against a body model, instead of trusting every landmark on its own.
 
-Conceptual figures for this section live in [`docs/diagrams/anatomical-spatial-reasoning/`](diagrams/anatomical-spatial-reasoning/README.md). This text stays authoritative; the figures' values are hypothetical. Overview: [enhanced skeleton](diagrams/anatomical-spatial-reasoning/enhanced-skeleton.svg). Interactive research companion (illustrative, open hypotheses): [`docs/diagrams/anatomical-construction-research/`](diagrams/anatomical-construction-research/README.md).
+Conceptual figures for this section live in [`docs/diagrams/anatomical-spatial-reasoning/`](diagrams/anatomical-spatial-reasoning/README.md). This text stays authoritative; the figures' values are hypothetical. Overview: [enhanced skeleton](diagrams/anatomical-spatial-reasoning/enhanced-skeleton.svg). Interactive research companion (illustrative, open hypotheses): [`docs/diagrams/anatomical-construction-research/`](diagrams/anatomical-construction-research/README.md). It includes a guided artist construction course ([`artist-tutorial/`](diagrams/anatomical-construction-research/artist-tutorial/README.md)).
 
 **Evidence vs. construction.** Reference lines, axes and regions are tools for measuring, not new observations. Every value keeps what kind it is:
 - *observed*: landmark positions a model reported;
@@ -172,6 +172,8 @@ Tree: two advisory `TREE_UNEXPECTED_TOP_LEVEL_FOLDER` findings, `bridge/` and `d
 **After the viewer privacy screen and the perception benchmark diagnostics (issue #15):** canonical 15 (two privacy files and five benchmark files named by the convention), allowed special case 34 (three new tests), legacy exception 63; Tree unchanged.
 
 **After the anatomical construction research figures:** canonical +5 (`geometry.logic.js`, `figures.results.js`, `catalog.knowledge.js`, `gallery.build.js`, `gallery.build-style.css`), allowed special case +2 (`research.test.mjs`, the folder's `README.md`), legacy exception +1 (`generate.mjs`, role unresolved); Tree unchanged.
+
+**After the artist construction course:** canonical +19 (the course's logic, results, build, knowledge and style modules), allowed special case +4 (three tests and the course `README.md`), legacy exception +3 (three `generate.mjs` scripts, role unresolved); HTML entry points and templates are not scanned; Tree unchanged.
 
 **Findings for the validator** (MotionLab is its second consumer; these are evidence, raised in the validator repository, not changed here):
 - `AGENTS.md` and `CLAUDE.md` are agent-tooling files with required names, like `README.md`, but are not special cases. Whether they should be, and how `docs/` documents are meant to be named, is the validator's convention to decide.
