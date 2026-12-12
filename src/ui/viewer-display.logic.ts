@@ -2,6 +2,7 @@ import type { PipelineDelivery, PipelineSnapshot, RunObserver } from "../applica
 import { frameInfoOf, type CapturedFrame } from "../capture/capturedFrame";
 import { drawBlank, drawSnapshot } from "../diagnostics/drawObservations";
 import { privacyCoverFor, type PrivacyCover, type ViewerPrivacyMode } from "../diagnostics/privacy-screen.logic";
+import type { OverlayVisibility } from "../diagnostics/viewer-overlays.logic";
 
 /** Where the viewer keeps its copy of the latest frame's pixels. */
 export interface PreviewStore {
@@ -16,7 +17,7 @@ export interface ViewerDraw {
   readonly snapshot: PipelineSnapshot;
   /** Whether the copied pixels belong to `snapshot` and may be drawn (subject to `cover`). */
   readonly image: boolean;
-  /** What to cover; null when nothing is covered. Computed for `snapshot` in the mode asked for. */
+  /** What to cover; null when nothing is covered. Computed for `snapshot` in the mode asked for, from all its observations, whatever overlays are drawn. */
   readonly cover: PrivacyCover | null;
 }
 
@@ -79,9 +80,9 @@ export class ViewerDisplay implements RunObserver {
   }
 }
 
-/** Overlay choices that are not about privacy. */
+/** Overlay choices that are not about privacy: they decide what is drawn over the image, never the image or its cover. */
 export interface ViewerOverlay {
-  readonly showFace: boolean;
+  readonly overlays: OverlayVisibility;
   readonly selectedKey: string | null;
 }
 

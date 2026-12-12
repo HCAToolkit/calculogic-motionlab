@@ -57,7 +57,8 @@ function setup() {
     if (!next) return null;
     const { ctx, calls } = recordingContext();
     drawSnapshot(ctx, next.image ? ({} as CanvasImageSource) : null, next.snapshot, {
-      showFace: true,
+      // The face mesh on throughout: privacy must hold whatever overlays are drawn.
+      overlays: { faceMesh: true },
       selectedKey: null,
       privacy: next.cover,
     });
@@ -177,7 +178,7 @@ function visibleSurface() {
 }
 
 describe("paintViewer on the visible surface", () => {
-  const overlay = { showFace: true, selectedKey: null };
+  const overlay = { overlays: { faceMesh: true }, selectedKey: null };
   const previewImage = {} as CanvasImageSource;
 
   function shownCamera() {
@@ -215,5 +216,81 @@ describe("paintViewer on the visible surface", () => {
     display.runEnded();
     paintViewer(ctx, display, previewImage, "off", overlay);
     expect(surface.shows).not.toBe("camera");
+  });
+});
+
+/**
+ * Camera-image privacy and the face mesh overlay are independent choices: every
+ * combination is painted, and only the mode decides camera pixels and the cover.
+ */
+describe("face mesh overlay with each camera image mode", () => {
+  const previewImage = {} as CanvasImageSource;
+  const FACE_POINT_RADIUS = 1; // drawObservations draws face points at radius 1, other points at 3
+
+  /** Paints one frame with a face and records the sequence: image, covers (with their rectangles) and face points. */
+  function paintCombination(mode: ViewerPrivacyMode, faceMesh: boolean) {
+    const display = new ViewerDisplay({ copy: () => {}, clear: () => {} });
+    display.runStarted();
+    display.delivered(delivery(0, [FACE]));
+    const sequence: string[] = [];
+    const covers: number[][] = [];
+    let facePoints = 0;
+    const ctx = {
+      canvas: { width: 1280, height: 720 },
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+      globalAlpha: 1,
+      drawImage: () => sequence.push("image"),
+      fillRect: (x: number, y: number, w: number, h: number) => {
+        covers.push([x, y, w, h]);
+        sequence.push(w === 1280 && h === 720 ? "cover:full" : "cover:region");
+      },
+      clearRect: () => sequence.push("clear"),
+      beginPath: () => {},
+      moveTo: () => {},
+      lineTo: () => {},
+      stroke: () => {},
+      arc: (_x: number, _y: number, radius: number) => {
+        if (radius !== FACE_POINT_RADIUS) return;
+        if (facePoints++ === 0) sequence.push("face mesh");
+      },
+      fill: () => {},
+    } as unknown as CanvasRenderingContext2D;
+    paintViewer(ctx, display, previewImage, mode, { overlays: { faceMesh }, selectedKey: null });
+    return { sequence, covers, facePoints };
+  }
+
+  const COMBINATIONS = [
+    ["landmarks-only", false, ["cover:full"]],
+    ["landmarks-only", true, ["cover:full", "face mesh"]],
+    ["face-cover", false, ["image", "cover:region"]],
+    ["face-cover", true, ["image", "cover:region", "face mesh"]],
+    ["off", false, ["image"]],
+    ["off", true, ["image", "face mesh"]],
+  ] as const;
+
+  it.each(COMBINATIONS)("%s with the face mesh %s paints %j", (mode, faceMesh, expected) => {
+    const { sequence, facePoints } = paintCombination(mode, faceMesh);
+    expect(sequence).toEqual(expected);
+    expect(facePoints).toBe(faceMesh ? MESH.length : 0);
+  });
+
+  it("never paints camera pixels in landmarks-only mode, with or without the face mesh", () => {
+    for (const faceMesh of [false, true]) {
+      expect(paintCombination("landmarks-only", faceMesh).sequence).not.toContain("image");
+    }
+  });
+
+  it("places the face cover from the face observation whether or not the face mesh is drawn", () => {
+    const hidden = paintCombination("face-cover", false);
+    const shown = paintCombination("face-cover", true);
+    expect(hidden.covers).toHaveLength(1);
+    expect(hidden.covers).toEqual(shown.covers);
+    // The display's cover is the face-basis region privacy-screen computes, independent of overlays.
+    const display = new ViewerDisplay({ copy: () => {}, clear: () => {} });
+    display.runStarted();
+    display.delivered(delivery(0, [FACE]));
+    expect(display.next("face-cover")!.cover).toMatchObject({ kind: "region", basis: "face" });
   });
 });

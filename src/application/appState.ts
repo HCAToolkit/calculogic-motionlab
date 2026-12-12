@@ -1,5 +1,6 @@
 import type { SessionEnd } from "../diagnostics/perception-benchmark.logic";
 import type { ViewerPrivacyMode } from "../diagnostics/privacy-screen.logic";
+import type { OverlayVisibility } from "../diagnostics/viewer-overlays.logic";
 import type { InferenceDelegate } from "../perception/providers/mediapipe/visionRuntime";
 import type { ReplayPacing } from "../recording/clipReplaySource";
 
@@ -68,8 +69,16 @@ export type BenchmarkState =
 
 /** What the landmark viewer shows (docs/ARCHITECTURE.md, "Viewer privacy screen"). Part of a benchmark's run configuration. */
 export interface ViewerOptions {
+  /** How camera pixels are shown. */
   readonly privacyMode: ViewerPrivacyMode;
-  readonly faceMesh: boolean;
+  /** Which diagnostic overlays are drawn, each independent of `privacyMode` and of the others. */
+  readonly overlays: OverlayVisibility;
+}
+
+/** A change to the viewer options: only the fields and overlays given change. */
+export interface ViewerOptionsChange {
+  readonly privacyMode?: ViewerPrivacyMode;
+  readonly overlays?: Partial<OverlayVisibility>;
 }
 
 export interface AppState {

@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type { ViewerPrivacyMode } from "../diagnostics/privacy-screen.logic";
+import type { OverlayVisibility } from "../diagnostics/viewer-overlays.logic";
 import { usePerceptionApp } from "./appContext";
 import { paintViewer, ViewerDisplay } from "./viewer-display.logic";
 
 interface Props {
-  readonly showFace: boolean;
+  /** Which diagnostic overlays are drawn; independent of `privacyMode`. */
+  readonly overlays: OverlayVisibility;
   readonly selectedKey: string | null;
   /** How camera pixels are shown (docs/ARCHITECTURE.md, "Viewer privacy screen"). */
   readonly privacyMode: ViewerPrivacyMode;
@@ -20,11 +22,11 @@ interface Props {
  * at each run boundary and each privacy mode change, so removing camera pixels
  * never waits for a later frame or callback.
  */
-export function LandmarkViewer({ showFace, selectedKey, privacyMode }: Props) {
+export function LandmarkViewer({ overlays, selectedKey, privacyMode }: Props) {
   const app = usePerceptionApp();
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const options = useRef({ showFace, selectedKey, privacyMode });
-  options.current = { showFace, selectedKey, privacyMode };
+  const options = useRef({ overlays, selectedKey, privacyMode });
+  options.current = { overlays, selectedKey, privacyMode };
   const paintNow = useRef<() => void>(() => {});
 
   useEffect(() => {
@@ -49,8 +51,8 @@ export function LandmarkViewer({ showFace, selectedKey, privacyMode }: Props) {
     const paint = () => {
       const ctx = canvasRef.current?.getContext("2d");
       if (!ctx) return;
-      const { showFace, selectedKey, privacyMode } = options.current;
-      paintViewer(ctx, display, preview, privacyMode, { showFace, selectedKey });
+      const { overlays, selectedKey, privacyMode } = options.current;
+      paintViewer(ctx, display, preview, privacyMode, { overlays, selectedKey });
     };
     paintNow.current = paint;
 

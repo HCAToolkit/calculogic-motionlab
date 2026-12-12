@@ -2,11 +2,13 @@ import type { PipelineSnapshot } from "../application/perceptionPipeline";
 import { observationKey, type LandmarkObservation } from "../perception/observations/landmarkObservations";
 import { LANDMARK_SCHEMAS } from "../perception/observations/landmarkSchemas";
 import type { PrivacyCover, ViewerPrivacyMode } from "./privacy-screen.logic";
+import { isObservationShown, type OverlayVisibility } from "./viewer-overlays.logic";
 
 export interface OverlayOptions {
-  readonly showFace: boolean;
+  /** Which diagnostic overlays are drawn (see viewer-overlays.logic.ts). Independent of `privacy`. */
+  readonly overlays: OverlayVisibility;
   readonly selectedKey: string | null;
-  /** What to cover (see privacy-screen.logic.ts); null when nothing is covered. While anything is covered, the face mesh is not drawn. */
+  /** What to cover (see privacy-screen.logic.ts); null when nothing is covered. */
   readonly privacy: PrivacyCover | null;
 }
 
@@ -66,7 +68,8 @@ export function drawSnapshot(
   }
 
   for (const observation of result.perception.observations) {
-    if (observation.kind === "face" && (!options.showFace || privacy)) continue;
+    // Overlays draw landmarks only: the camera image and its cover are already decided above.
+    if (!isObservationShown(observation, options.overlays)) continue;
     const key = observationKey(observation);
     const dimmed = options.selectedKey !== null && options.selectedKey !== key;
     drawObservation(ctx, observation, COLORS[key] ?? "#fff", dimmed, result.measurements.get(key)?.points);
