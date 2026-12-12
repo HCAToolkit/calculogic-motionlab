@@ -5,7 +5,6 @@ import { JOINT_NAMES, type SolvedFinger } from "../motion/hand/solvers/solvedHan
 import type { BodySide } from "../perception/observations/landmarkObservations";
 import {
   DEFAULT_MOTION_QUALITY_SETTINGS,
-  discontinuitiesOf,
   measureChannel,
   type ChannelMeasurements,
   type ChannelSample,
@@ -33,7 +32,10 @@ export interface HandChannel {
 
 /**
  * Fingers: MCP flexion and abduction, PIP and DIP flexion. Thumb: the bend of
- * each joint, an unsigned total rotation, because its swings have no flexion axis.
+ * each joint, because its swings have no flexion axis. Bend is an unsigned
+ * magnitude from the rest direction: it doesn't show the direction of a swing,
+ * a change of direction at the same magnitude is invisible, and near zero
+ * noise is folded upward, so its variation there is biased.
  */
 export const HAND_CHANNELS: readonly HandChannel[] = FINGER_NAMES.flatMap((finger): HandChannel[] => {
   const names = JOINT_NAMES[finger];
@@ -100,14 +102,30 @@ export function handFrameOf(side: HandMotionSnapshot["hands"][BodySide]): HandFr
   return { evaluation: "solved", output: output.status, anglesDeg, hingeResidualDeg };
 }
 
+/** The bound on what one session retains (docs/ARCHITECTURE.md, "Motion-quality diagnostics"). */
+export interface CollectionLimit {
+  readonly maxFrames: number;
+}
+
 /**
- * Collects one session's frames. Holds derived angles only (no landmarks, no
- * images), in memory, until the collector is discarded.
+ * About 6 minutes at 15 processed frames per second, 13.6 at 6.6. Measured
+ * (container, Node 22, both hands solved every frame): about 9 MB retained at
+ * the limit, and about 0.4 s to build the report from it; see the PR for #29.
+ */
+export const DEFAULT_COLLECTION_LIMIT: CollectionLimit = { maxFrames: 5_400 };
+
+/**
+ * Collects one session's frames, up to its limit. Holds derived angles only
+ * (no landmarks, no images), in memory, until the collector is discarded.
  */
 export class HandMotionQualityCollector {
   private readonly collected: CollectedFrame[] = [];
 
-  add(snapshot: HandMotionSnapshot, frame: { readonly basis: TimestampBasis; readonly missedSincePrevious: number }): void {
+  constructor(readonly limit: CollectionLimit = DEFAULT_COLLECTION_LIMIT) {}
+
+  /** False once the limit is reached: the frame is not kept. */
+  add(snapshot: HandMotionSnapshot, frame: { readonly basis: TimestampBasis; readonly missedSincePrevious: number }): boolean {
+    if (this.full) return false;
     this.collected.push({
       frameIndex: snapshot.frameIndex,
       timestampMs: snapshot.timestampMs,
@@ -115,6 +133,11 @@ export class HandMotionQualityCollector {
       missedSincePrevious: frame.missedSincePrevious,
       hands: { left: handFrameOf(snapshot.hands.left), right: handFrameOf(snapshot.hands.right) },
     });
+    return true;
+  }
+
+  get full(): boolean {
+    return this.collected.length >= this.limit.maxFrames;
   }
 
   get frames(): readonly CollectedFrame[] {
@@ -122,13 +145,35 @@ export class HandMotionQualityCollector {
   }
 }
 
-/** One channel's samples. Fresh only when the solver produced the value this frame. */
+/**
+ * One channel's samples. Fresh only when the solver produced a pose this frame;
+ * a solved hand without a finite value for this channel stays fresh with that
+ * value, and the channel metrics count it as an invalid value, not as tracking loss.
+ */
 export function channelSamples(frames: readonly CollectedFrame[], side: BodySide, key: string): ChannelSample[] {
   return frames.map((frame) => {
     const hand = frame.hands[side];
-    if (hand.evaluation === "solved") return { timestampMs: frame.timestampMs, state: "fresh", value: hand.anglesDeg?.[key] };
-    return { timestampMs: frame.timestampMs, state: hand.output === "held" ? "held" : "absent" };
+    const base = { timestampMs: frame.timestampMs, missedBefore: frame.missedSincePrevious };
+    if (hand.evaluation === "solved") return { ...base, state: "fresh", value: hand.anglesDeg?.[key] };
+    return { ...base, state: hand.output === "held" ? "held" : "absent" };
   });
+}
+
+/**
+ * A hand-level tracking gap: from the last solved frame before it to the first
+ * solved frame after it. Channel jumps are taken at exactly those two frames.
+ */
+export interface Reacquisition {
+  readonly lastSolvedMs: number;
+  readonly reacquiredMs: number;
+  readonly gapMs: number;
+  /** Whether the hand was released during the gap. */
+  readonly released: boolean;
+  /** Largest change of any channel with a finite value at both frames; null when none has. */
+  readonly maxJumpDeg: number | null;
+  readonly channelsMeasured: number;
+  /** Channels without a finite value at either frame: their jump is not measured. */
+  readonly channelsWithoutValue: number;
 }
 
 export interface HandTrackingMeasurements {
@@ -139,20 +184,19 @@ export interface HandTrackingMeasurements {
   readonly heldRunMs: readonly number[];
   /** Transitions into released. */
   readonly releases: number;
-  /** Fresh frames that follow a gap (any held or absent frame) after an earlier fresh frame. */
-  readonly reacquisitions: readonly {
-    readonly gapMs: number;
-    /** Largest change of any channel across the gap. */
-    readonly maxJumpDeg: number;
-    /** Whether the hand was released during the gap. */
-    readonly released: boolean;
-  }[];
+  /** Solved frames that follow a held or absent frame after an earlier solved frame. Skipped source frames are not gaps. */
+  readonly reacquisitions: readonly Reacquisition[];
 }
 
+/**
+ * Evidence about the solver's representation and the configured anatomical
+ * threshold, not verified solver error or anatomical impossibility.
+ */
 export interface HandFitMeasurements {
+  /** Departure from the hinge representation: the sideways bend the PIP and DIP hinges discard. */
   readonly hingeResidualDeg: Readonly<Partial<Record<FingerName, readonly number[]>>>;
-  /** Per joint (e.g. "index.PIP"): fresh frames, and those flexed below minus the threshold. */
-  readonly hyperextension: Readonly<Record<string, { readonly frames: number; readonly hyperextended: number }>>;
+  /** Per joint (e.g. "index.PIP"): fresh frames with a finite flexion, and those extended beyond the configured threshold. */
+  readonly extension: Readonly<Record<string, { readonly frames: number; readonly beyondThreshold: number }>>;
 }
 
 export interface HandQualityMeasurements {
@@ -163,13 +207,13 @@ export interface HandQualityMeasurements {
 
 export interface HandQualitySettings {
   readonly channel: MotionQualitySettings;
-  /** A finger joint counts as hyperextended when its flexion is below minus this, in degrees. */
-  readonly hyperextensionDeg: number;
+  /** A finger joint counts as extended beyond the threshold when its flexion is below minus this, in degrees. A configured threshold, not an anatomical limit. */
+  readonly extensionThresholdDeg: number;
 }
 
 export const DEFAULT_HAND_QUALITY_SETTINGS: HandQualitySettings = {
   channel: DEFAULT_MOTION_QUALITY_SETTINGS,
-  hyperextensionDeg: 10,
+  extensionThresholdDeg: 10,
 };
 
 function trackingOf(frames: readonly CollectedFrame[], side: BodySide): Omit<HandTrackingMeasurements, "reacquisitions"> {
@@ -199,25 +243,48 @@ function trackingOf(frames: readonly CollectedFrame[], side: BodySide): Omit<Han
   return { evaluations, outputs, degenerateReasons, heldRunMs, releases };
 }
 
-/** Gaps between fresh frames, with whether the hand was released during each. */
-function gapsOf(frames: readonly CollectedFrame[], side: BodySide): boolean[] {
-  const released: boolean[] = [];
-  let seenFresh = false;
+/** Hand-level gaps, from tracking transitions, with each channel's jump at the gap's two boundary frames. */
+function reacquisitionsOf(frames: readonly CollectedFrame[], side: BodySide): Reacquisition[] {
+  const result: Reacquisition[] = [];
+  let lastSolved: CollectedFrame | null = null;
   let inGap = false;
-  let releasedInGap = false;
+  let released = false;
   for (const frame of frames) {
     const hand = frame.hands[side];
-    if (hand.evaluation === "solved") {
-      if (inGap) released.push(releasedInGap);
-      seenFresh = true;
-      inGap = false;
-      releasedInGap = false;
-    } else if (seenFresh) {
-      inGap = true;
-      releasedInGap ||= hand.output === "released";
+    if (hand.evaluation !== "solved") {
+      if (lastSolved) {
+        inGap = true;
+        released ||= hand.output === "released";
+      }
+      continue;
     }
+    if (inGap && lastSolved) {
+      const before = lastSolved.hands[side].anglesDeg ?? {};
+      const after = hand.anglesDeg ?? {};
+      let maxJumpDeg: number | null = null;
+      let channelsMeasured = 0;
+      for (const channel of HAND_CHANNELS) {
+        const a = before[channel.key];
+        const b = after[channel.key];
+        if (a === undefined || b === undefined || !Number.isFinite(a) || !Number.isFinite(b)) continue;
+        channelsMeasured++;
+        maxJumpDeg = Math.max(maxJumpDeg ?? 0, Math.abs(b - a));
+      }
+      result.push({
+        lastSolvedMs: lastSolved.timestampMs,
+        reacquiredMs: frame.timestampMs,
+        gapMs: frame.timestampMs - lastSolved.timestampMs,
+        released,
+        maxJumpDeg,
+        channelsMeasured,
+        channelsWithoutValue: HAND_CHANNELS.length - channelsMeasured,
+      });
+    }
+    lastSolved = frame;
+    inGap = false;
+    released = false;
   }
-  return released;
+  return result;
 }
 
 export function measureHand(
@@ -226,21 +293,10 @@ export function measureHand(
   settings: HandQualitySettings = DEFAULT_HAND_QUALITY_SETTINGS,
 ): HandQualityMeasurements {
   const channels: Record<string, ChannelMeasurements> = {};
-  const jumps: { gapMs: number; maxJumpDeg: number }[] = [];
-  for (const channel of HAND_CHANNELS) {
-    const samples = channelSamples(frames, side, channel.key);
-    channels[channel.key] = measureChannel(samples, settings.channel);
-    // Every channel of a hand shares the hand's fresh frames, so their gaps line up.
-    discontinuitiesOf(samples).forEach((d, i) => {
-      const gap = (jumps[i] ??= { gapMs: d.gapMs, maxJumpDeg: 0 });
-      gap.maxJumpDeg = Math.max(gap.maxJumpDeg, d.jumpDeg);
-    });
-  }
-  const releasedInGaps = gapsOf(frames, side);
-  const reacquisitions = jumps.map((jump, i) => ({ ...jump, released: releasedInGaps[i] ?? false }));
+  for (const channel of HAND_CHANNELS) channels[channel.key] = measureChannel(channelSamples(frames, side, channel.key), settings.channel);
 
   const hingeResidualDeg: Partial<Record<FingerName, number[]>> = {};
-  const hyperextension: Record<string, { frames: number; hyperextended: number }> = {};
+  const extension: Record<string, { frames: number; beyondThreshold: number }> = {};
   for (const frame of frames) {
     const hand = frame.hands[side];
     if (hand.evaluation !== "solved") continue;
@@ -250,17 +306,17 @@ export function measureHand(
     for (const channel of HAND_CHANNELS) {
       if (channel.component !== "flexion") continue;
       const value = hand.anglesDeg?.[channel.key];
-      if (value === undefined) continue;
+      if (value === undefined || !Number.isFinite(value)) continue;
       const joint = `${channel.finger}.${JOINT_NAMES[channel.finger][channel.joint]}`;
-      const entry = (hyperextension[joint] ??= { frames: 0, hyperextended: 0 });
+      const entry = (extension[joint] ??= { frames: 0, beyondThreshold: 0 });
       entry.frames++;
-      if (value < -settings.hyperextensionDeg) entry.hyperextended++;
+      if (value < -settings.extensionThresholdDeg) entry.beyondThreshold++;
     }
   }
 
   return {
-    tracking: { ...trackingOf(frames, side), reacquisitions },
-    fit: { hingeResidualDeg, hyperextension },
+    tracking: { ...trackingOf(frames, side), reacquisitions: reacquisitionsOf(frames, side) },
+    fit: { hingeResidualDeg, extension },
     channels,
   };
 }

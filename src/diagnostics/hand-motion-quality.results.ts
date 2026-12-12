@@ -1,3 +1,4 @@
+import type { SourceConditions } from "../capture/capturedFrame";
 import type { FingerName } from "../motion/hand/anatomy/handAnatomy";
 import type { BodySide } from "../perception/observations/landmarkObservations";
 import { distribution, type Distribution } from "./distribution.logic";
@@ -7,6 +8,7 @@ import {
   HAND_SIDES,
   measureHand,
   type CollectedFrame,
+  type CollectionLimit,
   type HandQualitySettings,
 } from "./hand-motion-quality.logic";
 import { poolMeasurements, summarizeChannel, type ChannelSummary } from "./motion-quality.logic";
@@ -14,23 +16,61 @@ import { poolMeasurements, summarizeChannel, type ChannelSummary } from "./motio
 /**
  * The motion-quality session report (issue #29). Derived statistics only: no
  * landmarks, no per-frame angles, no images. Self-describing: it carries its
- * settings and says what its reference path is.
+ * settings, its provenance and what each measurement does and doesn't establish.
  */
 
 export const MOTION_QUALITY_REPORT_FORMAT = "calculogic-motionlab.motion-quality-report";
 export const MOTION_QUALITY_REPORT_VERSION = 1;
 
-export type MotionQualityEnd = "stopped" | "source-ended";
+/**
+ * - stopped: the owner stopped the session;
+ * - source-ended / source-failed: its source ended normally, or with an error;
+ * - frame-limit: it reached its collection limit; later frames were not kept.
+ */
+export type MotionQualityEnd = "stopped" | "source-ended" | "source-failed" | "frame-limit";
+
+/**
+ * What produced the measured frames, captured at the session's first collected
+ * frame and kept with the session. Provider options can only change while no
+ * source runs, and a session never spans two sources, so it holds for every frame.
+ */
+export interface MotionQualityProvenance {
+  readonly source: { readonly kind: "camera" | "replay"; readonly conditions: SourceConditions | null };
+  readonly provider: {
+    readonly model: string;
+    readonly runtimeVersion: string | null;
+    readonly modelSha256: string | null;
+    readonly modelVerification: string | null;
+  };
+  readonly delegate: string;
+  readonly faceBlendshapes: boolean;
+}
 
 export interface MotionQualityReportContext {
   readonly createdAt: string;
   readonly annotation: { readonly label: string; readonly note: string };
-  /** The source the session measured; null when no frame arrived. */
-  readonly source: "camera" | "replay" | null;
-  readonly provider: { readonly model: string; readonly delegate: string };
+  /** Null when no frame was collected. */
+  readonly provenance: MotionQualityProvenance | null;
   /** Null while the session is still collecting. */
   readonly endedBy: MotionQualityEnd | null;
+  readonly limit: CollectionLimit;
 }
+
+/** What each measurement establishes, and what it doesn't. Fixed text, part of every report. */
+export const MOTION_QUALITY_INTERPRETATION = {
+  referenceResidualDeg:
+    "Departure from a derived local reference path (see derivedReference). Not ground truth, and not necessarily tracking noise: fast deliberate movement also departs from a straight-line fit.",
+  estimatedLowMotion:
+    "Windows where the derived reference's slope stays under the configured speed for the configured time: estimated low motion, not verified stationary poses. channelTimeMs is per-channel elapsed time; in a pooled summary it is the sum over channels, not elapsed hand time.",
+  hingeResidualDeg:
+    "Departure from the solver's hinge representation (the sideways bend the PIP and DIP hinges discard). Not independently verified solver error.",
+  extensionBeyondThresholdShare:
+    "Share of fresh frames whose flexion is below minus the configured threshold. An excursion beyond a configured angle, not necessarily an anatomical impossibility.",
+  thumbBend:
+    "Unsigned rotation magnitude from the thumb's assumed rest direction. It doesn't show the swing's direction, a change of direction at the same magnitude is invisible, and near zero noise is folded upward.",
+  boundaries:
+    "Temporal measurements span skipped source frames and irregular intervals (counted in intervalsSpanningMissedFrames); they never span a held or absent hand (tracking discontinuity), an invalid channel value, an invalid timestamp, or a source boundary.",
+} as const;
 
 export interface HandQualityReport {
   readonly tracking: {
@@ -43,16 +83,16 @@ export interface HandQualityReport {
     readonly reacquisitions: number;
     readonly reacquisitionsAfterRelease: number;
     readonly reacquisitionGapMs: Distribution | null;
-    /** Largest change of any joint angle across each gap. */
+    /** Largest change of any joint angle across each gap, at its two boundary frames. */
     readonly reacquisitionJumpDeg: Distribution | null;
+    /** Reacquisitions where no channel had a finite value at both boundary frames. */
+    readonly reacquisitionsWithoutJump: number;
   };
   readonly fit: {
-    /** Per finger, PIP and DIP together: the sideways bend the hinge model discarded. */
     readonly hingeResidualDeg: Readonly<Partial<Record<FingerName, Distribution | null>>>;
-    /** Per joint: share of fresh frames hyperextended past the threshold. */
-    readonly hyperextendedShare: Readonly<Record<string, number | null>>;
+    readonly extensionBeyondThresholdShare: Readonly<Record<string, number | null>>;
   };
-  /** Every channel of the hand pooled. */
+  /** Every channel of the hand pooled. Counts and channel-time are sums over channels. */
   readonly pooled: ChannelSummary;
   readonly channels: Readonly<Record<string, ChannelSummary>>;
 }
@@ -64,17 +104,19 @@ export interface MotionQualityReport {
   readonly endedBy: MotionQualityEnd | null;
   readonly createdAt: string;
   readonly annotation: MotionQualityReportContext["annotation"];
-  readonly source: MotionQualityReportContext["source"];
-  readonly provider: MotionQualityReportContext["provider"];
+  readonly provenance: MotionQualityProvenance | null;
   readonly settings: HandQualitySettings;
+  readonly limit: CollectionLimit & { readonly reached: boolean };
   readonly derivedReference: {
     readonly method: string;
     readonly halfWindowMs: number;
     readonly note: string;
   };
+  readonly interpretation: typeof MOTION_QUALITY_INTERPRETATION;
   readonly frames: {
     readonly processed: number;
     readonly intervalMs: Distribution | null;
+    /** Missed observation opportunities the source reported; not evidence of tracking loss. */
     readonly sourceMissed: number;
     /** Frames by the basis of their session timestamp. */
     readonly timestampBases: Readonly<Record<string, number>>;
@@ -93,8 +135,9 @@ function handReport(frames: readonly CollectedFrame[], side: BodySide, settings:
   for (const [finger, residuals] of Object.entries(fit.hingeResidualDeg) as [FingerName, readonly number[]][]) {
     hingeResidualDeg[finger] = distribution(residuals);
   }
-  const hyperextendedShare: Record<string, number | null> = {};
-  for (const [joint, counts] of Object.entries(fit.hyperextension)) hyperextendedShare[joint] = share(counts.hyperextended, counts.frames);
+  const extensionBeyondThresholdShare: Record<string, number | null> = {};
+  for (const [joint, counts] of Object.entries(fit.extension)) extensionBeyondThresholdShare[joint] = share(counts.beyondThreshold, counts.frames);
+  const jumps = tracking.reacquisitions.flatMap((r) => (r.maxJumpDeg === null ? [] : [r.maxJumpDeg]));
   return {
     tracking: {
       evaluations: tracking.evaluations,
@@ -106,9 +149,10 @@ function handReport(frames: readonly CollectedFrame[], side: BodySide, settings:
       reacquisitions: tracking.reacquisitions.length,
       reacquisitionsAfterRelease: tracking.reacquisitions.filter((r) => r.released).length,
       reacquisitionGapMs: distribution(tracking.reacquisitions.map((r) => r.gapMs)),
-      reacquisitionJumpDeg: distribution(tracking.reacquisitions.map((r) => r.maxJumpDeg)),
+      reacquisitionJumpDeg: distribution(jumps),
+      reacquisitionsWithoutJump: tracking.reacquisitions.length - jumps.length,
     },
-    fit: { hingeResidualDeg, hyperextendedShare },
+    fit: { hingeResidualDeg, extensionBeyondThresholdShare },
     pooled: summarizeChannel(poolMeasurements(Object.values(measured.channels))),
     channels,
   };
@@ -130,14 +174,15 @@ export function motionQualityReport(
     endedBy: context.endedBy,
     createdAt: context.createdAt,
     annotation: context.annotation,
-    source: context.source,
-    provider: context.provider,
+    provenance: context.provenance,
     settings,
+    limit: { ...context.limit, reached: frames.length >= context.limit.maxFrames },
     derivedReference: {
       method: "straight-line least-squares fit through the other fresh samples of the segment, with at least one on each side",
       halfWindowMs: settings.channel.referenceHalfWindowMs,
       note: "Derived evidence, not ground truth: computed from the same observations it is compared with. A residual says how far a sample departs from its neighbours, not how far it is from the real joint angle.",
     },
+    interpretation: MOTION_QUALITY_INTERPRETATION,
     frames: {
       processed: frames.length,
       intervalMs: distribution(intervals),

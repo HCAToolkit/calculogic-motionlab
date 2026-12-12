@@ -1,9 +1,17 @@
 import { useCallback, useState } from "react";
+import type { MotionQualityEnd } from "../diagnostics/hand-motion-quality.results";
 import { useAppState, usePerceptionApp, useSampled } from "./appContext";
+
+const END_TEXT: Record<MotionQualityEnd, string> = {
+  stopped: "stopped",
+  "source-ended": "the source ended",
+  "source-failed": "the source failed",
+  "frame-limit": "collection limit reached; later frames were not measured",
+};
 
 /**
  * Controls for one motion-quality session (issue #29): start, stop, progress
- * and a report to copy. The report holds derived statistics only; the session
+ * and, once the session has ended, a report to copy. The report holds derived statistics only; the session
  * belongs to PerceptionApp, this panel only shows it.
  */
 export function MotionQualityPanel() {
@@ -19,7 +27,7 @@ export function MotionQualityPanel() {
     const report = app.motionQualityReport({ createdAt: new Date().toISOString(), annotation: { label, note } });
     if (!report) return;
     await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
-    setCopied(report.status === "complete");
+    setCopied(true);
   };
 
   const status = (() => {
@@ -27,9 +35,11 @@ export function MotionQualityPanel() {
       case "idle":
         return "No session yet.";
       case "active":
-        return frames ? `Collecting: ${frames} frames.` : "Armed. Collecting from the next processed frame.";
+        return frames
+          ? `Collecting: ${frames} of at most ${app.motionQuality?.limit.maxFrames ?? "?"} frames.`
+          : "Armed. Collecting from the next processed frame.";
       case "complete":
-        return `Ended (${motionQuality.endedBy === "stopped" ? "stopped" : "the source ended"}): ${frames ?? 0} frames.`;
+        return `Ended (${END_TEXT[motionQuality.endedBy]}): ${frames ?? 0} frames.`;
     }
   })();
 
@@ -54,8 +64,9 @@ export function MotionQualityPanel() {
           Start session
         </button>
       )}
-      <button disabled={motionQuality.status === "idle"} onClick={() => void copyReport()}>
-        {copied ? "Copied" : active ? "Copy report so far" : "Copy report"}
+      {/* Building the report is synchronous, so it is offered only once the session has ended: never while perception runs for it. */}
+      <button disabled={motionQuality.status !== "complete"} onClick={() => void copyReport()}>
+        {copied ? "Copied" : "Copy report"}
       </button>
       <span>{status}</span>
     </div>

@@ -1,4 +1,4 @@
-import { distribution, type Distribution } from "./distribution.logic";
+import { distribution, percentile, type Distribution } from "./distribution.logic";
 
 /**
  * Motion-quality measurements of one channel: one scalar angle over time
@@ -8,9 +8,17 @@ import { distribution, type Distribution } from "./distribution.logic";
  * filtered angle, another solver or another provider later. Pure and
  * timestamp-driven: the same samples always give the same measurements.
  *
- * Only fresh samples are measured. A held or absent sample ends the current
- * segment, so no measurement spans a gap; the jump across a gap is reported
- * separately, as a discontinuity.
+ * What ends a segment, and what doesn't:
+ * - a held or absent sample (a tracking discontinuity observed upstream) ends it;
+ * - an invalid value (a fresh sample without a finite value: a channel-level
+ *   discontinuity) ends it;
+ * - an invalid timestamp (not finite, or not after the last valid one) ends it,
+ *   and the sample is left out, so it never enters an interval, a derivative or
+ *   a reference fit;
+ * - skipped source frames and long intervals do NOT end it: they are missing
+ *   observation opportunities, not evidence that tracking was lost. They are
+ *   measured with their actual intervals and counted.
+ * A source boundary is outside this module: a measurement session never spans two sources.
  */
 
 /**
@@ -21,69 +29,105 @@ import { distribution, type Distribution } from "./distribution.logic";
 export type SampleState = "fresh" | "held" | "absent";
 
 export interface ChannelSample {
-  /** Session timeline, in ms. Strictly increasing within one channel. */
+  /** Session timeline, in ms. Must be finite and strictly increasing; a sample that isn't is left out. */
   readonly timestampMs: number;
   readonly state: SampleState;
-  /** Degrees. Read only for fresh samples; a fresh sample without a finite value counts as absent. */
+  /** Degrees. Read only for fresh samples; a fresh sample without a finite value is an invalid value. */
   readonly value?: number;
+  /** Source frames reported missing just before this sample (missed observation opportunities). */
+  readonly missedBefore?: number;
 }
 
 export interface MotionQualitySettings {
   /** The reference path at a sample is fitted through the other fresh samples of its segment within this distance. */
   readonly referenceHalfWindowMs: number;
-  /** A sample is stationary while the reference path's slope stays below this speed. */
-  readonly stationarySpeedDegPerS: number;
-  /** A stationary window must last at least this long to be measured. */
-  readonly stationaryMinMs: number;
+  /** A sample is in an estimated low-motion window while the reference path's slope stays below this speed. */
+  readonly lowMotionSpeedDegPerS: number;
+  /** A low-motion window must last at least this long to be measured. */
+  readonly lowMotionMinMs: number;
 }
 
 /** Starting values for the investigation, recorded in every report; not tuned conclusions. */
 export const DEFAULT_MOTION_QUALITY_SETTINGS: MotionQualitySettings = {
   referenceHalfWindowMs: 150,
-  stationarySpeedDegPerS: 30,
-  stationaryMinMs: 500,
+  lowMotionSpeedDegPerS: 30,
+  lowMotionMinMs: 500,
 };
 
-interface FreshPoint {
+export interface FreshPoint {
   readonly t: number;
   readonly v: number;
+  readonly missedBefore: number;
 }
 
-const isFresh = (sample: ChannelSample): sample is ChannelSample & { value: number } =>
-  sample.state === "fresh" && typeof sample.value === "number" && Number.isFinite(sample.value);
+export interface SampleCounts {
+  readonly fresh: number;
+  readonly held: number;
+  readonly absent: number;
+  /** Fresh samples without a finite value. */
+  readonly invalidValue: number;
+  /** Samples left out because their timestamp was not finite or not after the last valid one. */
+  readonly invalidTimestamp: number;
+}
 
-/** Runs of consecutive fresh samples. Any other sample ends a run. */
-export function segmentsOf(samples: readonly ChannelSample[]): FreshPoint[][] {
+export interface ChannelSegmentation {
+  readonly segments: readonly (readonly FreshPoint[])[];
+  readonly counts: SampleCounts;
+}
+
+export function segmentChannel(samples: readonly ChannelSample[]): ChannelSegmentation {
   const segments: FreshPoint[][] = [];
+  const counts = { fresh: 0, held: 0, absent: 0, invalidValue: 0, invalidTimestamp: 0 };
   let current: FreshPoint[] = [];
+  let lastTimestamp: number | null = null;
+  const close = () => {
+    if (current.length > 0) segments.push(current);
+    current = [];
+  };
   for (const sample of samples) {
-    if (isFresh(sample)) {
-      current.push({ t: sample.timestampMs, v: sample.value });
-    } else if (current.length > 0) {
-      segments.push(current);
-      current = [];
+    const t = sample.timestampMs;
+    if (!Number.isFinite(t) || (lastTimestamp !== null && t <= lastTimestamp)) {
+      counts.invalidTimestamp++;
+      close();
+      continue;
+    }
+    lastTimestamp = t;
+    if (sample.state !== "fresh") {
+      counts[sample.state]++;
+      close();
+    } else if (typeof sample.value === "number" && Number.isFinite(sample.value)) {
+      counts.fresh++;
+      current.push({ t, v: sample.value, missedBefore: sample.missedBefore ?? 0 });
+    } else {
+      counts.invalidValue++;
+      close();
     }
   }
-  if (current.length > 0) segments.push(current);
-  return segments;
+  close();
+  return { segments, counts };
 }
 
 /** The raw measurement samples of one channel, kept so that channels can be pooled before summarizing. */
 export interface ChannelMeasurements {
-  readonly freshSamples: number;
+  readonly samples: SampleCounts;
   readonly segments: number;
   readonly intervalsMs: readonly number[];
+  /** Intervals within a segment across which the source reported missing frames. */
+  readonly intervalsSpanningMissedFrames: number;
+  readonly missedFramesWithinSegments: number;
   readonly stepDeg: readonly number[];
   /** |θ₊ − 2θ + θ₋| per observation; not normalized by time. */
   readonly secondDifferenceDeg: readonly number[];
   readonly speedDegPerS: readonly number[];
   readonly accelerationDegPerS2: readonly number[];
-  /** Distance from the derived reference path: derived evidence, not ground truth. */
+  /** Departure from the derived local reference path: derived evidence, not ground truth, not necessarily noise. */
   readonly referenceResidualDeg: readonly number[];
-  readonly stationaryWindows: number;
-  readonly stationaryMs: number;
-  readonly stationaryStdDeg: readonly number[];
-  readonly stationaryRangeDeg: readonly number[];
+  /** Estimated low-motion windows: a threshold on the derived reference's slope, not verified stationary poses. */
+  readonly lowMotionWindows: number;
+  /** Channel-time: elapsed time for one channel; for pooled channels, the sum over channels (not elapsed hand time). */
+  readonly lowMotionChannelMs: number;
+  readonly lowMotionStdDeg: readonly number[];
+  readonly lowMotionRangeDeg: readonly number[];
 }
 
 interface ReferencePoint {
@@ -122,7 +166,8 @@ function referenceAt(segment: readonly FreshPoint[], index: number, halfWindowMs
     sxx += (xs[k]! - meanX) ** 2;
     sxy += (xs[k]! - meanX) * (ys[k]! - meanY);
   }
-  const slopePerMs = sxx > 0 ? sxy / sxx : 0;
+  // Points on both sides of the centre have distinct times, so sxx > 0.
+  const slopePerMs = sxy / sxx;
   return { value: meanY - slopePerMs * meanX, slopeDegPerS: slopePerMs * 1000 };
 }
 
@@ -135,33 +180,34 @@ export function measureChannel(
   samples: readonly ChannelSample[],
   settings: MotionQualitySettings = DEFAULT_MOTION_QUALITY_SETTINGS,
 ): ChannelMeasurements {
-  const segments = segmentsOf(samples);
+  const { segments, counts } = segmentChannel(samples);
   const intervalsMs: number[] = [];
   const stepDeg: number[] = [];
   const secondDifferenceDeg: number[] = [];
   const speedDegPerS: number[] = [];
   const accelerationDegPerS2: number[] = [];
   const referenceResidualDeg: number[] = [];
-  const stationaryStdDeg: number[] = [];
-  const stationaryRangeDeg: number[] = [];
-  let stationaryWindows = 0;
-  let stationaryMs = 0;
-  let freshSamples = 0;
+  const lowMotionStdDeg: number[] = [];
+  const lowMotionRangeDeg: number[] = [];
+  let intervalsSpanningMissedFrames = 0;
+  let missedFramesWithinSegments = 0;
+  let lowMotionWindows = 0;
+  let lowMotionChannelMs = 0;
 
   for (const segment of segments) {
-    freshSamples += segment.length;
     let previousVelocity: number | null = null;
     let previousInterval = 0;
     for (let i = 1; i < segment.length; i++) {
+      // Timestamps are strictly increasing within a segment (segmentChannel), so dt > 0.
       const dt = segment[i]!.t - segment[i - 1]!.t;
       const dv = segment[i]!.v - segment[i - 1]!.v;
       intervalsMs.push(dt);
+      if (segment[i]!.missedBefore > 0) {
+        intervalsSpanningMissedFrames++;
+        missedFramesWithinSegments += segment[i]!.missedBefore;
+      }
       stepDeg.push(Math.abs(dv));
       if (i >= 2) secondDifferenceDeg.push(Math.abs(segment[i]!.v - 2 * segment[i - 1]!.v + segment[i - 2]!.v));
-      if (dt <= 0) {
-        previousVelocity = null;
-        continue;
-      }
       const velocity = (dv / dt) * 1000;
       speedDegPerS.push(Math.abs(velocity));
       if (previousVelocity !== null) {
@@ -171,77 +217,91 @@ export function measureChannel(
       previousInterval = dt;
     }
 
-    // Stationary windows: consecutive samples whose reference slope stays under the threshold.
+    // Estimated low-motion windows: consecutive samples whose reference slope stays under the threshold.
     let run: FreshPoint[] = [];
     const closeRun = () => {
-      if (run.length >= 2 && run[run.length - 1]!.t - run[0]!.t >= settings.stationaryMinMs) {
+      if (run.length >= 2 && run[run.length - 1]!.t - run[0]!.t >= settings.lowMotionMinMs) {
         const values = run.map((p) => p.v);
-        stationaryWindows++;
-        stationaryMs += run[run.length - 1]!.t - run[0]!.t;
-        stationaryStdDeg.push(standardDeviation(values));
-        stationaryRangeDeg.push(Math.max(...values) - Math.min(...values));
+        lowMotionWindows++;
+        lowMotionChannelMs += run[run.length - 1]!.t - run[0]!.t;
+        lowMotionStdDeg.push(standardDeviation(values));
+        lowMotionRangeDeg.push(Math.max(...values) - Math.min(...values));
       }
       run = [];
     };
     for (let i = 0; i < segment.length; i++) {
       const reference = referenceAt(segment, i, settings.referenceHalfWindowMs);
       if (reference) referenceResidualDeg.push(Math.abs(segment[i]!.v - reference.value));
-      if (reference && Math.abs(reference.slopeDegPerS) < settings.stationarySpeedDegPerS) run.push(segment[i]!);
+      if (reference && Math.abs(reference.slopeDegPerS) < settings.lowMotionSpeedDegPerS) run.push(segment[i]!);
       else closeRun();
     }
     closeRun();
   }
 
   return {
-    freshSamples,
+    samples: counts,
     segments: segments.length,
     intervalsMs,
+    intervalsSpanningMissedFrames,
+    missedFramesWithinSegments,
     stepDeg,
     secondDifferenceDeg,
     speedDegPerS,
     accelerationDegPerS2,
     referenceResidualDeg,
-    stationaryWindows,
-    stationaryMs,
-    stationaryStdDeg,
-    stationaryRangeDeg,
+    lowMotionWindows,
+    lowMotionChannelMs,
+    lowMotionStdDeg,
+    lowMotionRangeDeg,
   };
 }
 
-/** Pools channels (for example every joint of one hand) before summarizing. */
+/** Pools channels (for example every joint of one hand) before summarizing. Counts and channel-time add up. */
 export function poolMeasurements(channels: readonly ChannelMeasurements[]): ChannelMeasurements {
-  const all = <K extends keyof ChannelMeasurements>(key: K) =>
-    channels.flatMap((c) => c[key] as readonly number[]);
-  const sum = (key: "freshSamples" | "segments" | "stationaryWindows" | "stationaryMs") =>
+  const all = (key: "intervalsMs" | "stepDeg" | "secondDifferenceDeg" | "speedDegPerS" | "accelerationDegPerS2" | "referenceResidualDeg" | "lowMotionStdDeg" | "lowMotionRangeDeg") =>
+    channels.flatMap((c) => c[key]);
+  const sum = (key: "segments" | "intervalsSpanningMissedFrames" | "missedFramesWithinSegments" | "lowMotionWindows" | "lowMotionChannelMs") =>
     channels.reduce((total, c) => total + c[key], 0);
+  const samples = (key: keyof SampleCounts) => channels.reduce((total, c) => total + c.samples[key], 0);
   return {
-    freshSamples: sum("freshSamples"),
+    samples: {
+      fresh: samples("fresh"),
+      held: samples("held"),
+      absent: samples("absent"),
+      invalidValue: samples("invalidValue"),
+      invalidTimestamp: samples("invalidTimestamp"),
+    },
     segments: sum("segments"),
     intervalsMs: all("intervalsMs"),
+    intervalsSpanningMissedFrames: sum("intervalsSpanningMissedFrames"),
+    missedFramesWithinSegments: sum("missedFramesWithinSegments"),
     stepDeg: all("stepDeg"),
     secondDifferenceDeg: all("secondDifferenceDeg"),
     speedDegPerS: all("speedDegPerS"),
     accelerationDegPerS2: all("accelerationDegPerS2"),
     referenceResidualDeg: all("referenceResidualDeg"),
-    stationaryWindows: sum("stationaryWindows"),
-    stationaryMs: sum("stationaryMs"),
-    stationaryStdDeg: all("stationaryStdDeg"),
-    stationaryRangeDeg: all("stationaryRangeDeg"),
+    lowMotionWindows: sum("lowMotionWindows"),
+    lowMotionChannelMs: sum("lowMotionChannelMs"),
+    lowMotionStdDeg: all("lowMotionStdDeg"),
+    lowMotionRangeDeg: all("lowMotionRangeDeg"),
   };
 }
 
 export interface ChannelSummary {
-  readonly freshSamples: number;
+  readonly samples: SampleCounts;
   readonly segments: number;
   readonly observationIntervalMs: Distribution | null;
+  readonly intervalsSpanningMissedFrames: number;
+  readonly missedFramesWithinSegments: number;
   readonly stepDeg: Distribution | null;
   readonly secondDifferenceDeg: Distribution | null;
   readonly speedDegPerS: Distribution | null;
   readonly accelerationDegPerS2: Distribution | null;
   readonly referenceResidualDeg: Distribution | null;
-  readonly stationary: {
+  readonly estimatedLowMotion: {
     readonly windows: number;
-    readonly totalMs: number;
+    /** Channel-time: for a pooled summary, the sum over its channels, not elapsed time. */
+    readonly channelTimeMs: number;
     readonly stdDeg: Distribution | null;
     readonly rangeDeg: Distribution | null;
   };
@@ -249,67 +309,98 @@ export interface ChannelSummary {
 
 export function summarizeChannel(m: ChannelMeasurements): ChannelSummary {
   return {
-    freshSamples: m.freshSamples,
+    samples: m.samples,
     segments: m.segments,
     observationIntervalMs: distribution(m.intervalsMs),
+    intervalsSpanningMissedFrames: m.intervalsSpanningMissedFrames,
+    missedFramesWithinSegments: m.missedFramesWithinSegments,
     stepDeg: distribution(m.stepDeg),
     secondDifferenceDeg: distribution(m.secondDifferenceDeg),
     speedDegPerS: distribution(m.speedDegPerS),
     accelerationDegPerS2: distribution(m.accelerationDegPerS2),
     referenceResidualDeg: distribution(m.referenceResidualDeg),
-    stationary: {
-      windows: m.stationaryWindows,
-      totalMs: Math.round(m.stationaryMs),
-      stdDeg: distribution(m.stationaryStdDeg),
-      rangeDeg: distribution(m.stationaryRangeDeg),
+    estimatedLowMotion: {
+      windows: m.lowMotionWindows,
+      channelTimeMs: Math.round(m.lowMotionChannelMs),
+      stdDeg: distribution(m.lowMotionStdDeg),
+      rangeDeg: distribution(m.lowMotionRangeDeg),
     },
   };
 }
 
-/** A gap in one channel: from the last fresh sample before it to the first fresh sample after it. */
-export interface Discontinuity {
-  readonly gapMs: number;
-  readonly jumpDeg: number;
-}
-
-export function discontinuitiesOf(samples: readonly ChannelSample[]): Discontinuity[] {
-  const segments = segmentsOf(samples);
-  const result: Discontinuity[] = [];
-  for (let i = 1; i < segments.length; i++) {
-    const last = segments[i - 1]![segments[i - 1]!.length - 1]!;
-    const first = segments[i]![0]!;
-    result.push({ gapMs: first.t - last.t, jumpDeg: Math.abs(first.v - last.v) });
-  }
-  return result;
-}
-
 // ---- comparison of two versions of one channel -------------------------------
 
+/**
+ * Settings for comparing a candidate (for example a filtered channel) with its
+ * baseline (the unfiltered channel).
+ *
+ * Assumptions and limits:
+ * - trailing only: lags 0..maxLagMs are tried, the candidate is assumed to
+ *   trail the baseline, never to lead it;
+ * - each lag pairs whichever candidate samples fall inside the baseline's
+ *   segments once shifted, so different lags can compare different sample
+ *   populations. The selected lag reports its own paired count and coverage;
+ * - a baseline with little motion cannot reveal a lag: any shift matches it
+ *   about equally, so the lag is reported unidentifiable, not zero.
+ */
 export interface ComparisonSettings {
-  /** Lags from 0 to this are tried: a candidate (e.g. a filter) is assumed to trail, never lead. */
   readonly maxLagMs: number;
+  /** Must be positive. */
   readonly lagStepMs: number;
-  /** A lag counts only if at least this share of the candidate's fresh samples can be paired. */
+  /** A lag counts only if at least this share (0..1] of the candidate's fresh samples can be paired. */
   readonly minCoverage: number;
+  /** Below this 95th-percentile baseline speed, a lag is unidentifiable. */
+  readonly minBaselineSpeedDegPerS: number;
 }
 
-export const DEFAULT_COMPARISON_SETTINGS: ComparisonSettings = { maxLagMs: 300, lagStepMs: 5, minCoverage: 0.5 };
+export const DEFAULT_COMPARISON_SETTINGS: ComparisonSettings = {
+  maxLagMs: 300,
+  lagStepMs: 5,
+  minCoverage: 0.5,
+  minBaselineSpeedDegPerS: 30,
+};
+
+/** Throws RangeError for settings that would make the comparison meaningless or never finish. */
+export function validateComparisonSettings(settings: ComparisonSettings): void {
+  if (!Number.isFinite(settings.maxLagMs) || settings.maxLagMs < 0) throw new RangeError("maxLagMs must be finite and not negative.");
+  if (!Number.isFinite(settings.lagStepMs) || settings.lagStepMs <= 0) throw new RangeError("lagStepMs must be finite and positive.");
+  if (!(settings.minCoverage > 0 && settings.minCoverage <= 1)) throw new RangeError("minCoverage must be in (0, 1].");
+  if (!Number.isFinite(settings.minBaselineSpeedDegPerS) || settings.minBaselineSpeedDegPerS < 0) {
+    throw new RangeError("minBaselineSpeedDegPerS must be finite and not negative.");
+  }
+}
+
+export interface PairedDifference {
+  readonly pairedSamples: number;
+  /** Paired samples over the candidate's fresh samples. */
+  readonly coverage: number;
+  readonly meanAbsDifferenceDeg: number | null;
+}
+
+export type LagEstimate =
+  | ({ readonly status: "measured"; readonly lagMs: number } & PairedDifference)
+  | {
+      readonly status: "unidentifiable";
+      /**
+       * - baseline-low-motion: the baseline barely moves, so no lag can show;
+       * - insufficient-coverage: no lag paired enough of the candidate;
+       * - at-search-limit: the best match is at maxLagMs, so the real lag may be larger.
+       */
+      readonly reason: "baseline-low-motion" | "insufficient-coverage" | "at-search-limit";
+    };
 
 export interface ChannelComparison {
-  /** Candidate fresh samples paired with the baseline at zero lag. */
-  readonly pairedSamples: number;
-  readonly meanAbsDifferenceDeg: number | null;
-  /** The lag at which the candidate best matches the baseline; null when no lag had enough coverage. */
-  readonly lagMs: number | null;
-  readonly meanAbsDifferenceAtLagDeg: number | null;
-  /** 95th-percentile angular speed of the candidate over the baseline's: how much fast movement survives. */
+  readonly candidateSamples: number;
+  readonly zeroLag: PairedDifference;
+  readonly lag: LagEstimate;
+  /** 95th-percentile speed of the candidate over the baseline's: how much fast movement survives. */
   readonly peakSpeedRatio: number | null;
 }
 
 /** The baseline, linearly interpolated within its segments; undefined outside them. */
-function interpolator(samples: readonly ChannelSample[]): (t: number) => number | undefined {
+function interpolator(segments: readonly (readonly FreshPoint[])[]): (t: number) => number | undefined {
   const points: { t: number; v: number; segment: number }[] = [];
-  segmentsOf(samples).forEach((segment, index) => segment.forEach((p) => points.push({ ...p, segment: index })));
+  segments.forEach((segment, index) => segment.forEach((p) => points.push({ t: p.t, v: p.v, segment: index })));
   return (t) => {
     let lo = 0;
     let hi = points.length - 1;
@@ -334,9 +425,11 @@ export function compareChannels(
   candidate: readonly ChannelSample[],
   settings: ComparisonSettings = DEFAULT_COMPARISON_SETTINGS,
 ): ChannelComparison {
-  const base = interpolator(baseline);
-  const points = segmentsOf(candidate).flat();
-  const differenceAt = (lagMs: number) => {
+  validateComparisonSettings(settings);
+  const baseSegments = segmentChannel(baseline).segments;
+  const base = interpolator(baseSegments);
+  const points = segmentChannel(candidate).segments.flat();
+  const differenceAt = (lagMs: number): { paired: number; total: number } => {
     let total = 0;
     let paired = 0;
     for (const p of points) {
@@ -345,24 +438,41 @@ export function compareChannels(
       total += Math.abs(p.v - b);
       paired++;
     }
-    return { paired, mean: paired > 0 ? total / paired : null };
+    return { paired, total };
   };
+  const reported = ({ paired, total }: { paired: number; total: number }): PairedDifference => ({
+    pairedSamples: paired,
+    coverage: points.length > 0 ? round(paired / points.length) : 0,
+    meanAbsDifferenceDeg: paired > 0 ? round(total / paired) : null,
+  });
 
-  const atZero = differenceAt(0);
-  let best: { lag: number; mean: number } | null = null;
-  for (let lag = 0; lag <= settings.maxLagMs; lag += settings.lagStepMs) {
-    const { paired, mean } = differenceAt(lag);
-    if (mean === null || points.length === 0 || paired / points.length < settings.minCoverage) continue;
-    if (!best || mean < best.mean) best = { lag, mean };
+  const speeds = (segments: readonly (readonly FreshPoint[])[]) =>
+    segments.flatMap((s) => s.slice(1).map((p, i) => (Math.abs(p.v - s[i]!.v) / (p.t - s[i]!.t)) * 1000));
+  const baseP95 = percentile(speeds(baseSegments), 0.95);
+  const candidateP95 = percentile(speeds(segmentChannel(candidate).segments), 0.95);
+
+  let lag: LagEstimate;
+  if (baseP95 === null || baseP95 < settings.minBaselineSpeedDegPerS) {
+    lag = { status: "unidentifiable", reason: "baseline-low-motion" };
+  } else {
+    let best: { lag: number; paired: number; total: number } | null = null;
+    // Integer step count, so floating-point accumulation never skips or repeats a lag.
+    const steps = Math.floor(settings.maxLagMs / settings.lagStepMs);
+    for (let k = 0; k <= steps; k++) {
+      const lagMs = k * settings.lagStepMs;
+      const d = differenceAt(lagMs);
+      if (points.length === 0 || d.paired / points.length < settings.minCoverage) continue;
+      if (!best || d.total / d.paired < best.total / best.paired) best = { lag: lagMs, ...d };
+    }
+    if (!best) lag = { status: "unidentifiable", reason: "insufficient-coverage" };
+    else if (steps > 0 && best.lag === steps * settings.lagStepMs) lag = { status: "unidentifiable", reason: "at-search-limit" };
+    else lag = { status: "measured", lagMs: best.lag, ...reported(best) };
   }
 
-  const baseP95 = distribution(measureChannel(baseline).speedDegPerS)?.p95 ?? null;
-  const candidateP95 = distribution(measureChannel(candidate).speedDegPerS)?.p95 ?? null;
   return {
-    pairedSamples: atZero.paired,
-    meanAbsDifferenceDeg: atZero.mean === null ? null : round(atZero.mean),
-    lagMs: best?.lag ?? null,
-    meanAbsDifferenceAtLagDeg: best ? round(best.mean) : null,
+    candidateSamples: points.length,
+    zeroLag: reported(differenceAt(0)),
+    lag,
     peakSpeedRatio: baseP95 && candidateP95 !== null ? round(candidateP95 / baseP95) : null,
   };
 }
