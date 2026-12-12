@@ -107,21 +107,21 @@ test('build refuses: a missing allowlisted file', () =>
 test('build refuses: an external resource in a published page', () =>
   refuses(r => edit(r, 'docs/diagrams/anatomical-construction-research/gallery.html', t => t.replace('</head>', '<script src="https://cdn.example/x.js"></script></head>')), /gallery\.html: loads "https:\/\/cdn\.example\/x\.js"/));
 
-test('output directory contract: decisions', () => {
-  const sitePaths = new Set(['gallery.html', 'artist-tutorial/index.html']), repo = '/w/repo';
-  const check = (out, existing = null, outIsDirectory = true) => findOutputDirectoryProblems({ out, repo, existing, outIsDirectory, sitePaths });
-  assert.deepEqual(check('/w/repo/_site'), []);
-  assert.deepEqual(check('/tmp/site'), []);
-  assert.deepEqual(check('/tmp/empty', []), []);
-  assert.deepEqual(check('/tmp/previous', ['gallery.html', 'artist-tutorial/index.html']), []);
-  assert.match(check('/w/repo')[0], /is the repository or contains it/);
-  assert.match(check('/w')[0], /contains it/);
-  assert.match(check('/')[0], /contains it/);
-  assert.match(check('/w/repo/docs')[0], /inside the repository/);
-  assert.match(check('/w/repo/_site/nested')[0], /inside the repository/);
-  assert.deepEqual(check('/w/repo-other'), [], 'a sibling whose name starts with the repository name is outside it');
-  assert.match(check('/tmp/mine', ['notes.txt', 'gallery.html'])[0], /did not create \(notes\.txt\)/);
-  assert.match(check('/tmp/file', [], false)[0], /not a directory/);
+test('output directory contract: decisions, and protected paths are never inspected', () => {
+  const repo = '/w/repo';
+  const check = (out, facts = { exists: false }) => { let inspected = false; const r = findOutputDirectoryProblems({ out, repo, inspect: () => { inspected = true; return { isDirectory: true, isEmpty: true, ...facts }; } }); return { ...r, inspected }; };
+  assert.deepEqual(check('/w/repo/_site'), { problems: [], reserved: true, inspected: false }, '_site is reserved: no ownership inference');
+  assert.deepEqual(check('/tmp/site'), { problems: [], reserved: false, inspected: true });
+  assert.deepEqual(check('/tmp/empty', { exists: true, isEmpty: true }).problems, []);
+  for (const protectedPath of ['/w/repo', '/w', '/', '/w/repo/docs', '/w/repo/_site/nested', '/w/repo/scripts/pages']) {
+    const r = check(protectedPath);
+    assert.equal(r.problems.length, 1, protectedPath);
+    assert.equal(r.inspected, false, `${protectedPath} is refused from its path alone`);
+  }
+  assert.deepEqual(check('/w/repo-other').problems, [], 'a sibling whose name starts with the repository name is outside it');
+  assert.match(check('/tmp/mine', { exists: true, isEmpty: false }).problems[0], /not empty/);
+  assert.match(check('/tmp/earlier-build', { exists: true, isEmpty: false }).problems[0], /not empty/, 'an earlier external build is not trusted: file names do not establish ownership');
+  assert.match(check('/tmp/file', { exists: true, isDirectory: false }).problems[0], /not a directory/);
 });
 
 // Runs the real build script from a copy of the repository files it reads, against a chosen destination.
@@ -134,43 +134,59 @@ const sandbox = () => {
   return { root, repo, run, snapshot, done: () => rmSync(root, { recursive: true, force: true }) };
 };
 
-test('rejected destinations are left untouched: repository, its parent, a source folder, a symlink into it, a foreign folder, a file', () => {
+test('rejected destinations are left untouched: repository, its parent, source folders, symlinks, non-empty folders (even with allowlisted names), a file', () => {
   const b = sandbox();
   try {
     mkdirSync(join(b.root, 'foreign')); writeFileSync(join(b.root, 'foreign', 'notes.txt'), 'mine'); writeFileSync(join(b.root, 'foreign', 'gallery.html'), 'mine too');
+    // Only allowlisted names, but not the builder's files: must be preserved.
+    mkdirSync(join(b.root, 'unrelated', 'artist-tutorial'), { recursive: true }); writeFileSync(join(b.root, 'unrelated', 'gallery.html'), 'my own gallery'); writeFileSync(join(b.root, 'unrelated', 'artist-tutorial', 'index.html'), 'my own index');
+    symlinkSync(join(b.root, 'nowhere'), join(b.root, 'dangling'));
+    mkdirSync(join(b.repo, 'truly-empty'));
     writeFileSync(join(b.root, 'a-file'), 'plain file');
     symlinkSync(join(b.repo, 'docs'), join(b.root, 'link-to-docs'));
     const before = b.snapshot(b.root);
-    for (const dest of [b.repo, '.', b.root, join(b.repo, 'docs'), join(b.repo, 'scripts', 'pages'), join(b.repo, 'docs', 'diagrams', 'anatomical-construction-research'), join(b.root, 'link-to-docs'), join(b.root, 'foreign'), join(b.root, 'a-file')]) {
+    for (const dest of [b.repo, '.', b.root, join(b.repo, 'docs'), join(b.repo, 'scripts', 'pages'), join(b.repo, 'docs', 'diagrams', 'anatomical-construction-research'), join(b.root, 'link-to-docs'), join(b.root, 'foreign'), join(b.root, 'unrelated'), join(b.root, 'dangling'), join(b.repo, 'truly-empty'), join(b.root, 'a-file')]) {
       const r = b.run(dest);
       assert.equal(r.status, 1, `${dest}: ${r.stdout}${r.stderr}`);
       assert.match(r.stderr, /output (directory|path)/, dest);
     }
     assert.deepEqual(b.snapshot(b.root), before, 'no file was written, changed or deleted');
+    assert.deepEqual(readdirSync(join(b.repo, 'truly-empty')), [], 'an empty folder inside the repository is not used');
   } finally { b.done(); }
 });
 
-test('accepted destinations: new folder, repository _site, an earlier build, an empty folder', () => {
+test('accepted destinations: a new folder, an empty folder, and the reserved _site (rebuilt in place)', () => {
   const b = sandbox();
   try {
-    for (const dest of [join(b.root, 'site'), '_site']) {
-      assert.equal(b.run(dest).status, 0, dest);
-      assert.equal(b.run(dest).status, 0, `${dest} again (rebuilding its own output)`);
-    }
+    assert.equal(b.run(join(b.root, 'site')).status, 0);
+    assert.equal(b.run(join(b.root, 'site')).status, 1, 'an earlier external build is not empty, so it is refused rather than inferred to be ours');
     mkdirSync(join(b.root, 'empty'));
     assert.equal(b.run(join(b.root, 'empty')).status, 0);
+    assert.equal(b.run('_site').status, 0);
+    writeFileSync(join(b.repo, '_site', 'stray.txt'), 'left in the reserved folder');
+    assert.equal(b.run('_site').status, 0, '_site is reserved: it is cleared and rebuilt');
+    assert.equal(existsSync(join(b.repo, '_site', 'stray.txt')), false);
     assert.equal(readFileSync(join(b.repo, 'keep.txt'), 'utf8'), 'repository file');
   } finally { b.done(); }
 });
 
-test('a failed build removes only what it wrote: an empty folder it was given stays, a new folder goes', () => {
+test('a failed build leaves no site: a new folder is removed, an empty folder is emptied, _site is removed even for a missing source', () => {
   const b = sandbox();
   try {
+    assert.equal(b.run('_site').status, 0);
     edit(b.repo, `${course}/LICENSING.md`, t => t + '\nAmended.\n');
     mkdirSync(join(b.root, 'empty'));
     assert.equal(b.run(join(b.root, 'empty')).status, 1);
     assert.deepEqual(readdirSync(join(b.root, 'empty')), []);
     assert.equal(b.run(join(b.root, 'new')).status, 1);
     assert.equal(existsSync(join(b.root, 'new')), false);
+    assert.equal(b.run('_site').status, 1);
+    assert.equal(existsSync(join(b.repo, '_site')), false, 'the earlier site is not left behind after a failed check');
+    edit(b.repo, `${course}/LICENSING.md`, t => t.replace('\nAmended.\n', ''));
+    assert.equal(b.run('_site').status, 0);
+    rmSync(join(b.repo, 'docs/diagrams/anatomical-construction-research/gallery.html'));
+    const r = b.run('_site');
+    assert.equal(r.status, 1); assert.match(r.stderr, /missing source file/);
+    assert.equal(existsSync(join(b.repo, '_site')), false, 'the earlier site is not left behind after a missing source');
   } finally { b.done(); }
 });

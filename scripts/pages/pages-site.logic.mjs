@@ -62,17 +62,21 @@ export const findExternalRequests = (sitePath, text) => {
   return findings;
 };
 
-/** Output directory contract: the builder writes to, and deletes from, only a directory it owns.
- * `out` and `repo` are real (symlink-resolved) absolute paths using '/' separators; `existing` is null when `out` does not exist,
- * otherwise the relative paths of everything under it (files, plus symlinks and other non-directories); `outIsDirectory` is false for an existing non-directory.
- * Allowed: a new directory outside the repository, an existing empty one, an earlier build's output (only allowlisted site files), and inside the repository only `<repo>/_site`. */
-export const findOutputDirectoryProblems = ({ out, repo, existing, outIsDirectory = true, sitePaths }) => {
+/** Output directory contract. File names never establish ownership, so the builder only uses destinations it owns by rule:
+ * - `<repo>/_site`, reserved for publication output: the builder clears and replaces it;
+ * - any other destination must be outside the repository and either not exist yet or be an empty folder.
+ * Protected locations (the repository, any folder containing it, any other path inside it) are rejected from their paths alone,
+ * before `inspect` is called, so their contents are never read. `out` and `repo` are real (symlink-resolved) absolute paths with '/' separators;
+ * `inspect()` returns { exists, isDirectory, isEmpty } for `out`. Returns { problems, reserved }. */
+export const findOutputDirectoryProblems = ({ out, repo, inspect }) => {
   const within = (child, parent) => child === parent || child.startsWith(parent.endsWith('/') ? parent : parent + '/');
-  if (within(repo, out)) return [`output directory ${out} is the repository or contains it`];
-  if (within(out, repo) && out !== `${repo}/_site`) return [`output directory ${out} is inside the repository; only ${repo}/_site is allowed there`];
-  if (existing === null) return [];
-  if (!outIsDirectory) return [`output path ${out} exists and is not a directory`];
-  const foreign = existing.filter(p => !sitePaths.has(p));
-  if (foreign.length) return [`output directory ${out} holds files the builder did not create (${foreign.slice(0, 3).join(', ')}${foreign.length > 3 ? ', …' : ''}); choose a new or empty directory`];
-  return [];
+  const reserved = `${repo}/_site`;
+  if (within(repo, out)) return { problems: [`output directory ${out} is the repository or contains it`], reserved: false };
+  if (out === reserved) return { problems: [], reserved: true };
+  if (within(out, repo)) return { problems: [`output directory ${out} is inside the repository; only ${reserved} is reserved for publication output`], reserved: false };
+  const { exists, isDirectory, isEmpty } = inspect();
+  if (!exists) return { problems: [], reserved: false };
+  if (!isDirectory) return { problems: [`output path ${out} exists and is not a directory`], reserved: false };
+  if (!isEmpty) return { problems: [`output directory ${out} is not empty; use a new or empty folder, or the default ${reserved}`], reserved: false };
+  return { problems: [], reserved: false };
 };
