@@ -39,7 +39,15 @@ Embedding example (the Pages address is set when the course is published, issue 
 <iframe src="https://…/artist-tutorial/index.html#eyes&embed" title="Eye construction" loading="lazy" style="width:100%;height:1000px;border:0"></iframe>
 ```
 
-In an embedded page the browser may block storage for a third-party frame. The course then keeps the character for the current session only, as it already does when storage is unavailable.
+In embed mode the course shows a short note under the lesson objective:
+
+- whether the browser lets the frame save changes (an embedding website's frame may be denied storage, or given storage kept separately for that website);
+- an **Export character JSON** button (head and body), which uses the combined lesson's existing export, so the character can be kept in every lesson;
+- a link that opens the same lesson in the full course in a new tab, for importing a character or continuing with other lessons.
+
+If the embedding page sandboxes the frame, it needs `allow-scripts` and `allow-downloads` for the course and its exports to work.
+
+A hash that names an element of the page itself rather than a lesson (for example the licensing terms appended to the generated page) is treated as an in-page link: the page scrolls there and opens it, and the current lesson is kept.
 
 ## Contour refinement and view controls
 
