@@ -314,9 +314,33 @@ return {renderSvg,renderGroup};
 })();
 
 ;
+/* Authoritative ranges and units for the core head parameters. Defaults stay in HeadGeometry.defaults.
+   Lessons may present a parameter with their own label, step or a narrower range, never a wider one.
+   Contour and feature parameters keep their own definitions (FaceContour.controls, FacialFeatures.controls). */
+const HeadParameters={
+ eyeWidth:{min:4,max:6,unit:'eye widths across the facial square'},
+ mouth:{min:20,max:50,unit:'% of the lower third'},
+ bulge:{min:0,max:100,unit:'% side curvature'},
+ jaw:{min:35,max:100,unit:'% jaw contour'},
+ width:{min:75,max:125,unit:'% of original head width'},
+ height:{min:75,max:125,unit:'% of original head height'},
+ earOut:{min:0,max:100,unit:'% horizontal ear placement'},
+ earHeight:{min:-20,max:20,unit:'% of a facial third, + = down'},
+ jawFollow:{min:0,max:100,unit:'% the jaw hinge follows the ear'},
+ cranialArc:{min:0,max:100,unit:'% of the upper cranial arc shown'},
+ forehead:{min:70,max:155,unit:'% of the original third'},
+ midface:{min:45,max:140,unit:'% of the original third'},
+ lowerFace:{min:45,max:140,unit:'% of the original third'},
+ faceWidth:{min:75,max:110,unit:'% of the original square'},
+ eyeOpening:{min:60,max:180,unit:'% of the original shape'},
+ noseWidth:{min:50,max:150,unit:'%'},
+ mouthWidth:{min:50,max:140,unit:'%'}
+};
+
+;
 /* Portable saved head parameters. No tutorial or visibility state. */
 const HeadProfile=(()=>{
- const key='motionlab.artist.head.v1',limits={eyeWidth:[4,6],mouth:[20,50],bulge:[0,100],jaw:[35,100],width:[75,125],height:[75,125],earOut:[0,100],earHeight:[-20,20],jawFollow:[0,100],cranialArc:[0,100],forehead:[70,155],midface:[45,140],lowerFace:[45,140],faceWidth:[75,110],eyeOpening:[60,180],noseWidth:[50,150],mouthWidth:[50,140]};
+ const key='motionlab.artist.head.v1',limits=Object.fromEntries(Object.entries(HeadParameters).map(([k,{min,max}])=>[k,[min,max]]));
  // Explicit starting hypotheses, not measured age categories. Reset region fields per study.
  for(const [key,[,lo,hi]] of Object.entries(FaceContour.controls))limits[key]=[lo,hi];
  for(const [key,[,lo,hi]] of Object.entries(FacialFeatures.controls))limits[key]=[lo,hi];
@@ -469,7 +493,9 @@ const BodyCatalog={
  legs:{title:'Pelvis and leg forms',steps:[['Pelvis and joints','Heart-shaped pelvis, hip, knee and ankle chain.'],['Buttocks and lower-leg masses','Add the paired rounded buttock masses behind the pelvis, calf ovals overlapping the knees, and simple foot masses.'],['Thighs and contours','Each thigh oval surrounds the hip-to-knee axis and extends beyond both joint centers. It overlaps the buttock and hip region instead of floating between joints.'],['Contour study','Use Contour study to isolate the leg contour, or overlay the guides. Detailed feet and anatomical landmarks are separate future lessons.']],layers:['pelvis','glutes','skeleton','joints','thigh','calf','feet','contours','stations'],controls:['height','thorax','pelvis','hipJoint','glute','thigh','calf','legBalance','pelvisHeight','kneeSpan','ankleSpan','hipCurve','jointSoftness','thighFullness','thighContour','thighTaper','calfFullness','calfContour','calfTaper']},
  combined:{title:'Combined body construction',steps:[['Cumulative experiment','Use the same central, arm and leg models together. Compare head units and adjustable regional shapes. No spatial rotation or tracking yet.']],layers:['ruler','landmarks','guides','head','face','ears','neck','thorax','waist','pelvis','glutes','skeleton','joints','upper','forearm','thigh','calf','feet','contours','stations'],controls:Object.keys(BodyGeometry.defaults).filter(k=>k!=='basis')}
 };
-const BodyControls={height:['Height (head units)',2,9.5,.05],neck:['Neck mass scale',.75,1.2,.05],thorax:['Thorax size parameter',1.1,1.55,.05],pelvis:['Pelvis width parameter',1.2,1.9,.05],shoulders:['Shoulder span parameter',1.25,1.9,.05],hipJoint:['Hip center / pelvic half-width',.72,.94,.02],glute:['Buttock mass scale',.75,1.25,.05],thigh:['Thigh mass scale',.75,1.3,.05],calf:['Calf mass scale',.75,1.3,.05],arm:['Shoulder mass scale',.75,1.3,.05],forearm:['Forearm mass scale',.75,1.3,.05],legBalance:['Upper-leg share of hip–ankle span',.44,.58,.01],armLength:['Arm segment length scale',.85,1.15,.05],headWidth:['Head width scale',.75,1.25,.01],headHeight:['Head height scale',.75,1.25,.01],headJaw:['Head jaw contour (%)',35,100,5],headCurvature:['Head side curvature (%)',0,100,5],neckWidth:['Neck width scale',.65,1.35,.05],thoraxWidth:['Thorax width scale',.75,1.3,.05],thoraxHeight:['Thorax height scale',.8,1.2,.05],waistWidth:['Waist width scale',.7,1.4,.05],waistHeight:['Waist height scale',.7,1.3,.05],navelOffset:['Navel offset from basis (H)',-.25,.25,.01],pelvisHeight:['Pelvis height scale',.8,1.2,.05],upperArmLength:['Upper-arm length scale',.8,1.2,.05],forearmLength:['Forearm length scale',.8,1.2,.05],kneeSpan:['Knee spacing scale',.8,1.2,.05],ankleSpan:['Ankle spacing scale',.8,1.2,.05],shoulderCurve:['Shoulder roundness',.65,1.35,.05],trapezius:['Neck-to-shoulder slope',.65,1.35,.05],ribTaper:['Ribcage fullness',.75,1.25,.05],waistCurve:['Waist transition curvature',.5,1.5,.05],hipCurve:['Hip transition curvature',.65,1.35,.05],jointSoftness:['Joint transition softness',.5,1.5,.05]};
+// Body controls that edit the shared head: body key -> [HeadParameters key, scale]. Body value = head value / scale.
+const BodyHeadProxies={headWidth:['width',100],headHeight:['height',100],headJaw:['jaw',1],headCurvature:['bulge',1]};
+const BodyControls={height:['Height (head units)',2,9.5,.05],neck:['Neck mass scale',.75,1.2,.05],thorax:['Thorax size parameter',1.1,1.55,.05],pelvis:['Pelvis width parameter',1.2,1.9,.05],shoulders:['Shoulder span parameter',1.25,1.9,.05],hipJoint:['Hip center / pelvic half-width',.72,.94,.02],glute:['Buttock mass scale',.75,1.25,.05],thigh:['Thigh mass scale',.75,1.3,.05],calf:['Calf mass scale',.75,1.3,.05],arm:['Shoulder mass scale',.75,1.3,.05],forearm:['Forearm mass scale',.75,1.3,.05],legBalance:['Upper-leg share of hip–ankle span',.44,.58,.01],armLength:['Arm segment length scale',.85,1.15,.05],headWidth:['Head width scale',HeadParameters.width.min/100,HeadParameters.width.max/100,.01],headHeight:['Head height scale',HeadParameters.height.min/100,HeadParameters.height.max/100,.01],headJaw:['Head jaw contour (%)',HeadParameters.jaw.min,HeadParameters.jaw.max,5],headCurvature:['Head side curvature (%)',HeadParameters.bulge.min,HeadParameters.bulge.max,5],neckWidth:['Neck width scale',.65,1.35,.05],thoraxWidth:['Thorax width scale',.75,1.3,.05],thoraxHeight:['Thorax height scale',.8,1.2,.05],waistWidth:['Waist width scale',.7,1.4,.05],waistHeight:['Waist height scale',.7,1.3,.05],navelOffset:['Navel offset from basis (H)',-.25,.25,.01],pelvisHeight:['Pelvis height scale',.8,1.2,.05],upperArmLength:['Upper-arm length scale',.8,1.2,.05],forearmLength:['Forearm length scale',.8,1.2,.05],kneeSpan:['Knee spacing scale',.8,1.2,.05],ankleSpan:['Ankle spacing scale',.8,1.2,.05],shoulderCurve:['Shoulder roundness',.65,1.35,.05],trapezius:['Neck-to-shoulder slope',.65,1.35,.05],ribTaper:['Ribcage fullness',.75,1.25,.05],waistCurve:['Waist transition curvature',.5,1.5,.05],hipCurve:['Hip transition curvature',.65,1.35,.05],jointSoftness:['Joint transition softness',.5,1.5,.05]};
 for(const [key,label] of [['upper','Upper arm'],['fore','Forearm'],['thigh','Thigh'],['calf','Calf']]){BodyControls[key+'Fullness']=[label+' fullness position (segment fraction)',.20,.65,.01];BodyControls[key+'Contour']=[label+' contour width',.7,1.3,.05];BodyControls[key+'Taper']=[label+' distal taper (width fraction)',.35,.85,.05];}
 
 /* Artist-selected starting experiments, not anatomical sex classifications. */
@@ -483,7 +509,7 @@ const BodyControlGroups=[['Overall',['height']],['Head',['headWidth','headHeight
 ;
 /* Body-only parameter persistence and portable whole-character profiles. */
 const BodyProfile=(()=>{
- const key='motionlab.artist.body.v1',headKeys=['headWidth','headHeight','headJaw','headCurvature'];
+ const key='motionlab.artist.body.v1',headKeys=Object.keys(BodyHeadProxies);
  function normalize(raw){if(!raw||typeof raw!=='object'||Array.isArray(raw))throw Error('Invalid body profile');const p={basis:raw.basis??BodyGeometry.defaults.basis};if(!BodyProportions.ids.includes(p.basis))throw Error('Invalid basis');for(const [k,v] of Object.entries(BodyGeometry.defaults)){if(headKeys.includes(k)||k==='basis')continue;const n=Object.hasOwn(raw,k)?raw[k]:v;const [,min,max]=BodyControls[k];if(typeof n!=='number'||!Number.isFinite(n)||n<min||n>max)throw Error('Invalid '+k);p[k]=n;}return p;}
  function encode(body,head){return JSON.stringify({schema:'motionlab.character-profile',version:1,body:normalize(body),head:HeadProfile.normalize(head)},null,2);}
  function decode(text){const v=JSON.parse(text);if(v.schema!=='motionlab.character-profile'||v.version!==1)throw Error('Unsupported character profile');return {body:normalize({basis:'original',height:6.4,...v.body}),head:HeadProfile.normalize(v.head)};}
@@ -500,10 +526,10 @@ function mountBodyLesson(root=document,shared=HeadProfile.createStore()){
  DiagramView.stage(root,'stepTitle');root.addEventListener('lesson-visible',()=>update());
  let courseLesson=null;
  let kind='combined',step=1,params={...G.defaults,...BodyProfile.load()},layers={},focus='whole',zoom=1,fullView='';
- const applyHead=p=>{params={...params,headProfile:p,headWidth:p.width/100,headHeight:p.height/100,headJaw:p.jaw,headCurvature:p.bulge};};
+ const applyHead=p=>{params={...params,headProfile:p,...Object.fromEntries(Object.entries(BodyHeadProxies).map(([k,[name,scale]])=>[k,p[name]/scale]))};};
  applyHead(shared.get());
  const currentHead=()=>shared.get();
- const headKeys={headWidth:['width',100],headHeight:['height',100],headJaw:['jaw',1],headCurvature:['bulge',1]};
+ const headKeys=BodyHeadProxies;
  const names={guides:'Geometric guides',head:'Head construction',face:'Facial features',ears:'Ears',neck:'Neck',thorax:'Thorax',waist:'Waist',pelvis:'Pelvic reference',glutes:'Buttock masses',skeleton:'Skeletal connections',joints:'Joint references',upper:'Shoulder oval',forearm:'Forearm oval',thigh:'Thigh ovals',calf:'Calf ovals',feet:'Hand / foot masses',contours:'Connecting contours',ruler:'Head-unit ruler',landmarks:'Landmark guides',stations:'Contour fullness and taper points'};
  function persistBody(){ $('character-status').textContent=BodyProfile.save(params)?'Body saved in this browser.':'Body retained in this session; export JSON for portability.';}
  function applyBody(p){params={...G.defaults,...BodyProfile.normalize(p)};applyHead(currentHead());persistBody();build();update();}

@@ -10,6 +10,13 @@
 - `head/head.build.js` and `body/body.build.js` mount their respective UI. `tutorial.build.js` owns navigation and mounting. Separate shadow roots isolate lesson IDs and CSS; geometry modules are loaded once in the combined page. Standalone lesson pages are also generated for independent use, but use the combined page for guaranteed live sync. A standalone HTML copied without the ZIP cannot open the linked original gallery.
 - The current body controls are retained, with head width, height, jaw, side curvature and independent neck width available in body views. Changes to these head controls update the shared head profile. Independent thorax width/height, waist width/height, pelvis height, upper-arm and forearm lengths, knee and ankle spacing extend the prior dimensions. An explicit experimental minimum hip–ankle span of 1.6 cranial radii preserves a valid construction when requested total height is too short. The view reports requested and effective head units; it does not overwrite the requested slider value. Body presets change only body parameters and are illustrative artistic starting points, not sex-specific anatomical models. The outline and neck are still front-view artistic approximations, not anatomical constants.
 
+## Parameter and lesson-knowledge ownership
+
+- **Core head parameters:** `head/parameters.knowledge.js` (`HeadParameters`) is the one definition of each core head parameter's permitted range and unit. Defaults stay in `HeadGeometry.defaults`. Profile validation (`head/profile.logic.js`), the head lesson's sliders (`head/head.build.js`) and the body's head controls all derive their ranges from it. Contour and feature parameters keep their existing single definitions in `FaceContour.controls` and `FacialFeatures.controls`.
+- **Presentation stays with the lesson:** a lesson chooses its own label and slider step, and may narrow a range for a study, but never widens it. The head lesson enforces this when it builds its fields.
+- **Body head controls:** `BodyHeadProxies` in `body/catalog.knowledge.js` maps each body control that edits the shared head (`headWidth`, `headHeight`, `headJaw`, `headCurvature`) to its head parameter and scale. The body's control ranges, its sync code and its persistence exclusions all read that one map.
+- **Head lesson knowledge:** `head/catalog.knowledge.js` (`HeadCatalog`) holds the 24 construction steps and their explanations, the part labels, the four feature-study step lists, the layer sets and the view presets, matching `body/catalog.knowledge.js`. `head/head.build.js` mounts and sequences it.
+
 ## Contour refinement and view controls
 
 The underlying 6.4-head baseline, regional circles and ovals, body presets, joint positions and shared V4 head remain intact. The connecting outline now consumes shared shoulder-top, underarm, waist, hip-side and groin anchors. Shoulder and neck curves meet at a shared endpoint; the torso and outer thigh meet at the same hip-side anchor. Arm curves join at an offset elbow reference rather than pinching into the joint center. Knee and calf transitions are built from relative segment distances. The small hand and foot silhouettes remain placeholders, not detailed anatomical construction. Six new experimental outline parameters adjust shoulder roundness, trapezius slope, rib fullness, waist transition, hip transition and joint softness. Default value 1 is a proposed starting basis; these controls do not change the skeletal or mass coordinates. Older version-1 JSON profiles acquire defaults for these new fields; no schema bump is required for additive optional parameters.
@@ -42,7 +49,7 @@ node body/generate.mjs
 node --test course.test.mjs head/profile.test.mjs body/body.test.mjs ../demos/research.test.mjs
 ```
 
-Current verification (on integration into the repository): 77 tests pass (68 artist tests, including 4 curriculum tests, and the 9 original spatial research tests), and the three generated pages (`index.html`, `head.html`, `body.html`) regenerate byte for byte. The verification counts in the dated sections below record each earlier slice when it was made; they are history, not the current result.
+Current verification: 81 tests pass (72 artist tests, including 4 curriculum tests, and the 9 original spatial research tests), and the three generated pages (`index.html`, `head.html`, `body.html`) regenerate byte for byte. The verification counts in the dated sections below record each earlier slice when it was made; they are history, not the current result.
 
 ## Development progression (proposed)
 
