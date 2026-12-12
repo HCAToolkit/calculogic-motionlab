@@ -11,6 +11,7 @@ import {
   type SessionTimer,
 } from "../diagnostics/perception-benchmark.logic";
 import { DEFAULT_PRIVACY_MODE } from "../diagnostics/privacy-screen.logic";
+import { DEFAULT_OVERLAY_VISIBILITY } from "../diagnostics/viewer-overlays.logic";
 import {
   perceptionBenchmarkReport,
   type PerceptionBenchmarkReport,
@@ -25,7 +26,7 @@ import { ClipReplaySource, type ReplayPacing } from "../recording/clipReplaySour
 import { isClipStorageSupported, pickDirectory } from "../recording/clipStorage";
 import { handPoseMessage } from "../integrations/vmc/handPoseMessage";
 import { VmcBridgeClient, type VmcBridgeStatus } from "../integrations/vmc/vmcBridgeClient";
-import type { AppState, ViewerOptions } from "./appState";
+import type { AppState, ViewerOptions, ViewerOptionsChange } from "./appState";
 import { HandMotionStage } from "./handMotionStage";
 import { PerceptionPipeline } from "./perceptionPipeline";
 import { StateStore } from "./stateStore";
@@ -140,7 +141,7 @@ export class PerceptionApp {
       replayPacing: "realtime",
       clipStorageSupported: deps.clipStorageSupported,
       vmcOutput: { status: "off" },
-      viewer: { privacyMode: DEFAULT_PRIVACY_MODE, faceMesh: true },
+      viewer: { privacyMode: DEFAULT_PRIVACY_MODE, overlays: DEFAULT_OVERLAY_VISIBILITY },
       benchmark: { status: "idle" },
       lastError: null,
     });
@@ -433,9 +434,18 @@ export class PerceptionApp {
 
   // ---- viewer ---------------------------------------------------------------
 
-  /** Changes what the landmark viewer shows. A benchmark session records the change. */
-  setViewerOptions(change: Partial<ViewerOptions>): void {
-    this.state.update({ viewer: { ...this.state.getState().viewer, ...change } });
+  /**
+   * Changes what the landmark viewer shows. Only what `change` names changes:
+   * a new privacy mode keeps the overlays, and an overlay change keeps the mode
+   * and the other overlays. A benchmark session records the change.
+   */
+  setViewerOptions(change: ViewerOptionsChange): void {
+    const viewer = this.state.getState().viewer;
+    const next: ViewerOptions = {
+      privacyMode: change.privacyMode ?? viewer.privacyMode,
+      overlays: { ...viewer.overlays, ...change.overlays },
+    };
+    this.state.update({ viewer: next });
   }
 
   // ---- benchmark ------------------------------------------------------------
@@ -572,7 +582,7 @@ export class PerceptionApp {
       recording: recording.status === "recording" ? recording.clipName : "off",
       vmcOutput: vmcOutput.status,
       viewerPrivacyMode: viewer.privacyMode,
-      viewerFaceMesh: viewer.faceMesh,
+      viewerFaceMesh: viewer.overlays.faceMesh,
     };
   }
 
@@ -587,7 +597,8 @@ export class PerceptionApp {
       faceBlendshapes,
       recording: recording.status === "recording",
       vmcOutput: vmcOutput.status,
-      viewer: { privacyMode: viewer.privacyMode, faceMesh: viewer.faceMesh },
+      // The report's viewer shape is unchanged: the face mesh overlay is still recorded as `faceMesh`.
+      viewer: { privacyMode: viewer.privacyMode, faceMesh: viewer.overlays.faceMesh },
       responsibilities: this.pipeline.responsibilities,
       provider: {
         model: ref.model,

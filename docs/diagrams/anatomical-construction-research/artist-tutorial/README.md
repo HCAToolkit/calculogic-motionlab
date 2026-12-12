@@ -19,6 +19,38 @@
 - **Body head controls:** `BodyHeadProxies` in `body/catalog.knowledge.js` maps each body control that edits the shared head (`headWidth`, `headHeight`, `headJaw`, `headCurvature`) to its head parameter and scale. The body's head-control ranges (each head parameter's range through the proxy scale, with the body lesson's own label and step), its sync code and its persistence exclusions all read that one map.
 - **Head lesson knowledge:** `head/catalog.knowledge.js` (`HeadCatalog`) holds the 24 construction steps and their explanations, the part labels, the four feature-study step lists, the layer sets and the view presets, matching `body/catalog.knowledge.js`. `head/head.build.js` mounts and sequences it.
 
+## Lesson links and embedding
+
+One generated page, `index.html`, serves three presentations, chosen by the URL hash:
+
+| URL | Presentation |
+|---|---|
+| `index.html` | full guided course, starting at the first lesson |
+| `index.html#eyes` | the full course, opened at that lesson |
+| `index.html#eyes&embed` | that lesson without the course navigation, for embedding in another page |
+
+- Lesson IDs are the `id` values in `course.knowledge.js` (`geometry`, `cranium`, `grid`, `placement`, `eyes`, `nose`, `mouth`, `ears`, `head-checkpoint`, `proportions`, `central`, `arm`, `legs`, `combined`). Renaming an ID breaks links to it.
+- Choosing a lesson in the course updates the hash, so the browser's back and forward buttons move between lessons, and the address can be copied as a link.
+- An unknown ID opens the first lesson with a short notice instead of a blank page, and the address is corrected.
+- `embed` hides only the course navigation bar and introduction. The lesson title, objective, controls, footer and licensing information stay visible.
+- `course-route.logic.js` owns reading and writing the hash; it has no DOM access and is tested in Node. `tutorial.build.js` applies it to the page.
+
+Embedding example (the Pages address is set when the course is published, issue #22):
+
+```html
+<iframe src="https://…/artist-tutorial/index.html#eyes&embed" title="Eye construction" loading="lazy" style="width:100%;height:1000px;border:0"></iframe>
+```
+
+In embed mode the course shows a short note under the lesson objective:
+
+- whether the browser lets the frame save changes (an embedding website's frame may be denied storage, or given storage kept separately for that website);
+- an **Export character JSON** button (head and body), which uses the combined lesson's existing export, so the character can be kept in every lesson;
+- a link that opens the same lesson in the full course in a new tab, for importing a character or continuing with other lessons.
+
+If the embedding page sandboxes the frame, it needs `allow-scripts` and `allow-downloads` for the course and its exports to work.
+
+A hash that names an element of the page itself rather than a lesson (for example the licensing terms appended to the generated page) is treated as an in-page link: the page scrolls there and opens it, and the current lesson is kept.
+
 ## Contour refinement and view controls
 
 The underlying 6.4-head baseline, regional circles and ovals, body presets, joint positions and shared V4 head remain intact. The connecting outline now consumes shared shoulder-top, underarm, waist, hip-side and groin anchors. Shoulder and neck curves meet at a shared endpoint; the torso and outer thigh meet at the same hip-side anchor. Arm curves join at an offset elbow reference rather than pinching into the joint center. Knee and calf transitions are built from relative segment distances. The small hand and foot silhouettes remain placeholders, not detailed anatomical construction. Six new experimental outline parameters adjust shoulder roundness, trapezius slope, rib fullness, waist transition, hip transition and joint softness. Default value 1 is a proposed starting basis; these controls do not change the skeletal or mass coordinates. Older version-1 JSON profiles acquire defaults for these new fields; no schema bump is required for additive optional parameters.
@@ -51,7 +83,7 @@ node body/generate.mjs
 node --test course.test.mjs head/profile.test.mjs body/body.test.mjs ../demos/research.test.mjs
 ```
 
-Current verification: 81 tests pass (72 artist tests, including 4 curriculum tests, and the 9 original spatial research tests), and the three generated pages (`index.html`, `head.html`, `body.html`) regenerate byte for byte. The verification counts in the dated sections below record each earlier slice when it was made; they are history, not the current result.
+Current verification: 84 tests pass (75 artist tests, including 4 curriculum tests, 2 lesson-link tests and 1 licensing test, and the 9 original spatial research tests), and the three generated pages (`index.html`, `head.html`, `body.html`) regenerate byte for byte. The verification counts in the dated sections below record each earlier slice when it was made; they are history, not the current result.
 
 ## Development progression (proposed)
 
