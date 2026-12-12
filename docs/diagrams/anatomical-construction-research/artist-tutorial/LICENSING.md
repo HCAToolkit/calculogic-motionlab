@@ -37,6 +37,10 @@ Each of those source files starts with a notice naming its reserved parts. Every
 
 Copyright protects this particular expression of the construction method, not the underlying ideas, methods or mathematical relationships. Anyone may use those.
 
+## Educational illustrations
+
+The course's diagrams are drawn at runtime by the code above; the folder holds no separate illustration files today. Original educational illustrations added to the course later (drawings, annotated figures or images) are all rights reserved unless their own notice says otherwise.
+
 ## Generated pages
 
 `index.html`, `head.html` and `body.html` are generated from the sources above and combine both kinds of material. Each part keeps its own terms: the code in them is MIT, and the reserved prose stays reserved. The generators copy the source files and templates as they are, so the notices are carried into every generated page automatically, and a test checks that they are present.
