@@ -1,5 +1,7 @@
 # Artist construction laboratory — candidate follow-up to #19
 
+> **Licensing:** the implementation in this folder is MIT; the original instructional prose, including this README, is all rights reserved; your own exports are free to use, including commercially. See [LICENSING.md](LICENSING.md) (draft, subject to legal review).
+
 **Status: illustrative research / experimental artist tool.** Open `index.html` after extracting. Head and body lessons are mounted inside one self-contained offline page. The head and body geometry from the previous research previews are the basis. The original `../gallery.html` and its figures remain unchanged.
 
 ## Shared construction and live profile
