@@ -12,6 +12,8 @@ import {
 } from "../diagnostics/perception-benchmark.logic";
 import { DEFAULT_PRIVACY_MODE } from "../diagnostics/privacy-screen.logic";
 import { DEFAULT_OVERLAY_VISIBILITY } from "../diagnostics/viewer-overlays.logic";
+import { motionSample, type MotionSample } from "../diagnostics/motion-quality.logic";
+import { motionQualityReport, type MotionQualityReport } from "../diagnostics/motion-quality.results";
 import {
   perceptionBenchmarkReport,
   type PerceptionBenchmarkReport,
@@ -124,6 +126,8 @@ export class PerceptionApp {
   private benchmarkRun: RunConfiguration | null = null;
   /** Releases the current session's observers and deadline. */
   private releaseBenchmark: (() => void) | null = null;
+  /** Hand motion samples from the current session's measurement window (issue #28). */
+  private benchmarkMotion: MotionSample[] = [];
   private readonly sessionTimer: SessionTimer;
 
   constructor(private readonly deps: PerceptionAppDependencies = browserDependencies()) {
@@ -471,6 +475,8 @@ export class PerceptionApp {
     const session = new BenchmarkSession(plan === "live" ? LIVE_SESSION_PLAN : REPLAY_SESSION_PLAN, () => this.sessionTimer.now());
     this.benchmarkSession = session;
     this.benchmarkRun = null;
+    const motion: MotionSample[] = [];
+    this.benchmarkMotion = motion;
 
     const deadline = new SessionDeadline(session, this.sessionTimer, () => this.settleBenchmark(session));
     const unobserveHandling = this.pipeline.observeHandling((handling) => {
@@ -491,6 +497,9 @@ export class PerceptionApp {
         recorder: this.recorder?.progress ?? null,
         submittedToRecorder: RECORDER_SUBMISSION in handling.responsibilitiesMs,
       });
+      // The motion-output responsibility has already processed this frame; sample it only if it is in the window.
+      const snapshot = this.handMotion.latest;
+      if (session.phase === "measuring" && snapshot?.frameIndex === handling.frame.index) motion.push(motionSample(snapshot));
       // Complete by this frame, or by the clock if the frame arrived late.
       if (session.expire()) this.settleBenchmark(session);
       else deadline.update();
@@ -526,11 +535,15 @@ export class PerceptionApp {
     return this.benchmarkSession;
   }
 
-  /** The current or last session's report, or null when no session has started. Preliminary until the session and its clip are settled. */
-  benchmarkReport(context: BenchmarkReportContext): PerceptionBenchmarkReport | null {
+  /**
+   * The current or last session's report, or null when no session has started. Preliminary until the session and its clip are settled.
+   * `motionQuality` measures the unfiltered solved hand poses of the same window's frames.
+   */
+  benchmarkReport(context: BenchmarkReportContext): (PerceptionBenchmarkReport & { readonly motionQuality: MotionQualityReport }) | null {
     const session = this.benchmarkSession;
     if (!session) return null;
-    return perceptionBenchmarkReport(session.record, { ...context, run: this.benchmarkRun ?? this.runConfiguration() });
+    const report = perceptionBenchmarkReport(session.record, { ...context, run: this.benchmarkRun ?? this.runConfiguration() });
+    return { ...report, motionQuality: motionQualityReport(this.benchmarkMotion) };
   }
 
   private endBenchmark(reason: Exclude<SessionEnd, "duration">): void {

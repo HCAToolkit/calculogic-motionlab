@@ -625,6 +625,30 @@ describe("PerceptionApp run options and benchmark sessions", () => {
       expect(report.frames.delivered).toBe(10);
     });
 
+    it("measures the unfiltered hand poses of the window's frames, held frames included as states only", async () => {
+      const source = new ManualReplaySource(40);
+      const { app, provider } = setup({ openReplay: async () => ({ source, clipName: "clip", frameCount: 40 }) });
+      // The left hand drops out for frame 35 (held by the hold policy); the right hand is never seen.
+      provider.observationsFor = (frame) =>
+        frame.index === 35 ? [] : [handObservation("left", POSES.fist, {}, { frameIndex: frame.index, timestampMs: frame.timestampMs })];
+      await app.initialize();
+      app.startBenchmark("replay");
+      await app.replayClip();
+      await flush();
+      for (let i = 0; i < 40; i++) await source.push(at(i, i * 64));
+      source.stop();
+      await flush();
+      await flush();
+      const { motionQuality } = app.benchmarkReport(context("D"))!;
+      expect(motionQuality.frames).toBe(10); // the 30 warm-up frames are excluded, as for every other measurement
+      expect(motionQuality.reference).toMatch(/^Derived, not ground truth/);
+      expect(motionQuality.hands.left.evaluations).toEqual({ solved: 9, missing: 1, degenerate: 0 });
+      expect(motionQuality.hands.left.outputs).toEqual({ solved: 9, held: 1, released: 0 });
+      expect(motionQuality.hands.left.discontinuities.byCause["not-solved"]).toBe(1);
+      expect(motionQuality.hands.left.channels["index.PIP.flexion"]!.perObservationDeg?.max).toBeCloseTo(0, 6); // a still fist
+      expect(motionQuality.hands.right.outputs).toEqual({ solved: 0, held: 0, released: 10 });
+    });
+
     it("reports a replay stopped by the user before its end as ended early", async () => {
       const { app, source } = await replaySession(40);
       for (let i = 0; i < 35; i++) await source.push(at(i, i * 64));
