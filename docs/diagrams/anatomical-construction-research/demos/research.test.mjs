@@ -1,0 +1,17 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {dirname,resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import vm from 'node:vm';
+const here=dirname(fileURLToPath(import.meta.url));const ctx=vm.createContext({});vm.runInContext(['geometry.logic.js','figures.results.js','catalog.knowledge.js'].map(n=>readFileSync(resolve(here,n),'utf8')).join('\n;\n'),ctx);const G=vm.runInContext('ResearchGeometry',ctx),F=vm.runInContext('ResearchFigures',ctx),catalog=vm.runInContext('ResearchCatalog',ctx);
+const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-8,`${a} != ${b}`);
+test('rotation preserves norm; inverse restores 3D point',()=>{let p=[.3,.9,-1.1],q=G.rotate(p,40,-25,12);close(G.norm(p),G.norm(q));G.inverseRotate(q,40,-25,12).forEach((x,i)=>close(x,p[i]));});
+test('front view hides depth axis; front surface and origin project together',()=>{let a=G.project([0,0,0],100,100,1,0),b=G.project([0,0,1],100,100,1,0);close(a[0],b[0]);close(a[1],b[1]);});
+test('side reference and origin align in orthographic side view',()=>{let a=G.rotate([1,0,0],90,0,0);close(a[0],0);close(a[1],0);});
+test('equal-thirds candidate has tangent lower circle and exact midpoint',()=>{const g=G.faceConstruction(20);close(g.s,20/Math.SQRT2);close(g.nose,g.s/2);close(g.lowerCenter-g.lowerRadius,g.s/2);close(g.lowerRadius*2,g.s/2);close(g.eye-g.top,g.chin-g.eye);close(g.brow-g.hair,g.nose-g.brow);close(g.nose-g.brow,g.chin-g.nose);});
+test('calibrated thirds do not force ideal equality',()=>{const g=G.faceConstruction(20,[.8,1.1,1.2]);close(g.eye-g.top,g.chin-g.eye);assert.notEqual(g.nose,g.s/2);});
+test('normalized mapping, invalid dimensions and perspective clipping',()=>{close(G.mapNormalized(3,6,9),4.5);assert.throws(()=>G.mapNormalized(1,0,3));assert.throws(()=>G.project([0,0,4],0,0,1,4));assert.throws(()=>G.faceConstruction(-1));});
+test('ellipsoid surface points satisfy its equation and normals are unit length',()=>{const rs=[.85,1,.78],v=G.surfacePoint(.5,-.2,rs);close(v.p.reduce((a,x,i)=>a+x*x/rs[i]**2,0),1);close(G.norm(v.n),1);});
+test('perspective enlarges equally sized nearer intervals',()=>{const a=G.project([1,0,1],0,0,1,4),b=G.project([1,0,-1],0,0,1,4);assert.ok(a[0]>b[0]);});
+test('all figures render finite SVG for defaults and control extremes',()=>{for(const item of catalog){const base=Object.fromEntries(item.controls.map(c=>[c.key,c.value]));const render=s=>item.flow?F.flows[item.renderer]():F.diagrams[item.renderer](s);const check=s=>{const svg=render(s);assert.match(svg,/^<svg /,item.id);assert.doesNotMatch(svg,/\b(?:NaN|Infinity|undefined)\b/,item.id);assert.match(svg,/<\/svg>$/);};check(base);for(const c of item.controls){for(const v of c.type==='range'?[c.min,c.max]:[!c.value])check({...base,[c.key]:v});}}});
