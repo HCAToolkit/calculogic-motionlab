@@ -1,5 +1,7 @@
 # Artist construction laboratory — candidate follow-up to #19
 
+> **Licensing:** the implementation in this folder is MIT; the original instructional prose, including this README, is all rights reserved; your own exports are free to use, including commercially. See [LICENSING.md](LICENSING.md).
+
 **Status: illustrative research / experimental artist tool.** Open `index.html` after extracting. Head and body lessons are mounted inside one self-contained offline page. The head and body geometry from the previous research previews are the basis. The original `../gallery.html` and its figures remain unchanged.
 
 ## Shared construction and live profile
@@ -81,7 +83,7 @@ node body/generate.mjs
 node --test course.test.mjs head/profile.test.mjs body/body.test.mjs ../demos/research.test.mjs
 ```
 
-Current verification: 83 tests pass (74 artist tests, including 4 curriculum tests and 2 lesson-link tests, and the 9 original spatial research tests), and the three generated pages (`index.html`, `head.html`, `body.html`) regenerate byte for byte. The verification counts in the dated sections below record each earlier slice when it was made; they are history, not the current result.
+Current verification: 84 tests pass (75 artist tests, including 4 curriculum tests, 2 lesson-link tests and 1 licensing test, and the 9 original spatial research tests), and the three generated pages (`index.html`, `head.html`, `body.html`) regenerate byte for byte. The verification counts in the dated sections below record each earlier slice when it was made; they are history, not the current result.
 
 ## Development progression (proposed)
 

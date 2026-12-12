@@ -1,3 +1,4 @@
+/* Licensing: code and functional configuration in this file are MIT (see LICENSE). Reserved, all rights reserved: chapter and lesson titles, learning objectives and practice prompts. See LICENSING.md. */
 /* Curriculum owns order, learning objectives and practice prompts, never geometry. */
 const ArtistCourse=(()=>{
  const head=(id,title,range,objective,practice,controls=[],extras=[])=>({id,title,area:'head',range,objective,practice,controls,extras});
