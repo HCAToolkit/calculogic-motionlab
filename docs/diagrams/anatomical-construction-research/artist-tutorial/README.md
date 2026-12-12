@@ -41,11 +41,11 @@ Embedding example (the Pages address is set when the course is published, issue 
 
 In embed mode the course shows a short note under the lesson objective:
 
-- whether the browser lets the frame save changes (an embedding website's frame may be denied storage, or given storage kept separately for that website);
+- whether the browser lets the frame save changes (an embedding website's frame may be denied storage; where it is allowed, some browsers keep it separately for each embedding website and others do not);
 - an **Export character JSON** button (head and body), which uses the combined lesson's existing export, so the character can be kept in every lesson;
 - a link that opens the same lesson in the full course in a new tab, for importing a character or continuing with other lessons.
 
-If the embedding page sandboxes the frame, it needs `allow-scripts` and `allow-downloads` for the course and its exports to work.
+If the embedding page sandboxes the frame, it needs `allow-scripts` and `allow-downloads` for the course and its exports, and `allow-popups` for the full-course link, which opens a new tab.
 
 A hash that names an element of the page itself rather than a lesson (for example the licensing terms appended to the generated page) is treated as an in-page link: the page scrolls there and opens it, and the current lesson is kept.
 
