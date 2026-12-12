@@ -282,7 +282,7 @@ Revised after the first hardware test (Holistic GPU about 125 ms per frame, abou
 7. Small read-only MCP diagnostics: configuration, timing, frame counts, hand states and joint diagnostics, recording metadata, VMC status. No camera frames
 8. Selectable perception configurations (Holistic stays a first-class option)
 9. Spatial diagnostics: the first, diagnostic-only slice of anatomical spatial reasoning
-10. Data-driven: alternative hand solvers, observation and anatomical calibration, smoothing
+10. Data-driven: alternative hand solvers, observation and anatomical calibration, smoothing. Measurement comes first: see "Motion-quality diagnostics"
 11. Semantic gestures and contact
 12. SlimeVR into the app (comparison against the anatomical model, then fusion)
 13. Optical full-body reconstruction (webcam-only mode, without SlimeVR)
@@ -517,6 +517,65 @@ A result is associated with a session only for a clip that one of its frames was
 **Viewer workload.** The viewer's privacy mode changes what it draws each animation frame (no image, image plus cover, or image), so it is part of the run configuration. The preview copy itself runs in the pipeline as the `preview` responsibility in every mode.
 
 **Not in this slice:** optimization, clip format changes, changes to replay pacing, an inference-only replay path, alternative providers, a general benchmark framework and MCP. Sessions are bounded: nothing keeps a performance history across sessions. The session report is the shape a later read-only MCP diagnostic (roadmap item 7) could return.
+
+## Motion-quality diagnostics
+
+Issue #29. These diagnostics measure hand motion quality before any smoothing is built, so that each later stage (a filter, a new solver, a constraint) is judged on measurements, not assumed to help. They read the motion representations and never change them. No filtering is part of production motion output.
+
+**Representations, each kept and inspectable on its own.** A derived representation never overwrites its source:
+
+| Representation | Owner | Status |
+|---|---|---|
+| Observed landmarks, as the provider reported them | `perception/` | built |
+| Anatomical reconstruction (`HandAnatomy`) | `motion/hand/anatomy/` | built |
+| Solved pose, unfiltered (`SolvedHandPose`): the baseline for any filter | `motion/hand/solvers/` | built |
+| Filtered pose: a separate result beside the unfiltered pose, never in its place | future filtering slice | not built |
+| Motion-quality evaluation: derived statistics about the above | `diagnostics/` | this section |
+| Retargeted output (`RetargetedPose`) | `motion/retargeting/` | built |
+
+**Problems kept apart.** Perceived motion quality is several problems (see "Field observations: first Warudo test"). The report keeps their evidence separate, so that smoothing is not used to hide a solver or tracking problem:
+
+| Problem | Evidence in the report | Possible remedy (not built) |
+|---|---|---|
+| Stationary jitter | variation of each joint angle while it is stationary | temporal filtering |
+| Vibration during movement | residual from the reference path; acceleration | adaptive filtering, better reconstruction |
+| Stepped motion | observation intervals and update rate | interpolation, faster inference |
+| Solver inaccuracy | hinge residual: the sideways bend the hinge model discards | solver models, chain-aware reconstruction |
+| Anatomical inconsistency | hyperextension past a threshold; degenerate reconstructions by reason | anatomical constraints |
+| Tracking discontinuity | held and released runs, gaps, the angle jump at reacquisition | reliability and hold policies |
+
+**Channels.** A channel is one scalar joint angle of one hand over time, in degrees: for each finger, MCP flexion and abduction, PIP flexion and DIP flexion; for the thumb, the CMC, MCP and IP bend (an unsigned total rotation, because the thumb's swings have no flexion axis). Each sample is one processed frame on the session timeline:
+- *fresh:* the solver produced a pose this frame;
+- *held:* the hold policy repeated an earlier pose. A held pose is never a fresh observation;
+- *absent:* nothing was solved and nothing held (missing, degenerate or released).
+
+A *segment* is a run of consecutive fresh samples. Any held or absent sample ends it, so no temporal measurement spans a gap; the jump across the gap is reported as a discontinuity instead.
+
+**Channel measurements** (`diagnostics/motion-quality.logic.ts`, independent of the hand, the solver and the provider):
+- *Observation intervals:* time between consecutive fresh samples in a segment.
+- *Per observation:* |Δθ| in degrees, and the second difference |θ₊ − 2θ + θ₋| (the measurement in "first recording session", kept for continuity; it is not normalized by time).
+- *Per second:* angular speed |Δθ/Δt| in degrees per second, and acceleration |Δv/Δt| in degrees per second squared, from the actual intervals.
+- *Residual from the reference path:* |θ − r|. The reference r at a sample is a straight-line least-squares fit through the *other* fresh samples of its segment within ±150 ms. It needs at least one sample on each side of the sample, so it is never extrapolated.
+- *Stationary variation:* where the reference path's slope stays below 30°/s for at least 500 ms, the standard deviation and range of the angle in that window.
+
+**The reference path is derived evidence, not ground truth.** It is computed from the same observations it is compared with, under the assumption that motion is close to linear over ±150 ms. A residual says how far a sample departs from its neighbours, not how far it is from the real joint angle. Fast deliberate movement can leave a residual too. A stronger reference would be recordings with manually corrected angles; there are none yet.
+
+**Comparison of two versions of one channel** (same module): the estimated lag of a candidate (for example a filtered channel) behind a baseline (the unfiltered channel), the mean absolute difference at zero lag and at that lag, and the ratio of their 95th-percentile angular speeds (how much fast movement survives). This is what a future filter, solver or provider is evaluated with. Nothing produces a filtered channel yet, so the session report does not use it.
+
+**Hand report** (`diagnostics/hand-motion-quality.logic.ts`, `.results.ts`). For each hand:
+- *tracking:* frames by evaluation (solved, degenerate, missing) and by output (solved, held, released); held runs; releases; reacquisitions with the gap's duration and the largest joint-angle jump across it;
+- *fit and anatomy:* hinge residual per finger, the share of fresh frames with each joint hyperextended past 10°, degenerate reconstructions by reason;
+- *channels:* the measurements above, per channel and pooled over the hand.
+
+Distributions (count, min, median, 95th percentile, max, mean) come from `diagnostics/distribution.logic.ts`, shared with the perception benchmark report.
+
+The session also reports all frame intervals, frames the source reported missing, and the timestamp basis of the frames (camera capture, callback arrival or recorded).
+
+**Time and determinism.** Every measurement uses the session timeline (`timestampMs`): camera capture time live, where the camera reports it, and the recorded timestamps on replay. The measurements are a pure function of the snapshot sequence, so the same sequence always gives the same report. Frame replay feeds identical inputs, but inference can still differ between GPUs; CPU is the repeatable baseline. Replaying recorded raw observations directly, the clip format's second boundary, would remove inference from the comparison; it is not built.
+
+**Session.** The owner starts a session from the Motion quality panel. It collects from the next processed frame until it is stopped or its source ends, so it never spans two sources. Its report holds derived statistics only: no landmarks, no per-frame angles and no images. The per-frame angles stay in memory until the next session starts.
+
+**Not in this slice:** the One Euro filter and its parameters, interpolation, landmark filtering, rotation-aware filtering, raw-observation replay, body and face channels, report persistence and clip format changes. The defaults above (±150 ms, 30°/s, 500 ms, 10°) are starting values for the investigation, recorded in every report, not tuned conclusions.
 
 ## Deferred on purpose
 

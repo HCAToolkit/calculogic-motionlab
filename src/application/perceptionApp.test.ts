@@ -666,3 +666,74 @@ describe("PerceptionApp run options and benchmark sessions", () => {
     expect(app.state.getState().lastError).toMatch(/already running/);
   });
 });
+
+describe("PerceptionApp motion-quality session", () => {
+  const withLeftFist = (provider: FakeProvider) => {
+    provider.observationsFor = (frame) => [handObservation("left", POSES.fist, {}, { frameIndex: frame.index, timestampMs: frame.timestampMs })];
+  };
+
+  it("collects from the next processed frame until stopped", async () => {
+    const { app, cameras, provider } = setup();
+    withLeftFist(provider);
+    const camera = await startCamera(app, cameras);
+    expect(app.motionQualityReport({ createdAt: "t", annotation: { label: "", note: "" } })).toBeNull();
+
+    app.startMotionQuality();
+    expect(app.state.getState().motionQuality).toEqual({ status: "active" });
+    await camera.push(makeFrame(1));
+    await camera.push(makeFrame(2, { missedSincePrevious: 3 }));
+    const inProgress = app.motionQualityReport({ createdAt: "t", annotation: { label: "", note: "" } })!;
+    expect(inProgress).toMatchObject({ status: "in-progress", source: "camera", frames: { processed: 2, sourceMissed: 3 } });
+
+    app.stopMotionQuality();
+    await camera.push(makeFrame(3));
+    const report = app.motionQualityReport({ createdAt: "t", annotation: { label: "case", note: "" } })!;
+    expect(app.state.getState().motionQuality).toEqual({ status: "complete", endedBy: "stopped" });
+    expect(report).toMatchObject({ status: "complete", endedBy: "stopped", frames: { processed: 2, timestampBases: { "source-capture": 2 } } });
+    expect(report.provider).toEqual({ model: "fake model", delegate: "GPU" });
+    expect(report.hands.left.tracking.evaluations.solved).toBe(2);
+    await app.stopSource();
+  });
+
+  it("ends when its source ends, so it never spans two sources", async () => {
+    const { app, cameras, provider } = setup();
+    withLeftFist(provider);
+    const first = await startCamera(app, cameras);
+    app.startMotionQuality();
+    await first.push(makeFrame(1));
+    await app.stopSource();
+    await flush();
+    expect(app.state.getState().motionQuality).toEqual({ status: "complete", endedBy: "source-ended" });
+
+    await app.startCamera();
+    await flush();
+    await cameras[1]!.push(makeFrame(0));
+    expect(app.motionQuality!.frames).toHaveLength(1);
+  });
+
+  it("refuses a second session while one runs", async () => {
+    const { app } = setup();
+    app.startMotionQuality();
+    app.startMotionQuality();
+    expect(app.state.getState().lastError).toMatch(/already running/);
+  });
+
+  it("does not change motion output", async () => {
+    const run = async (measure: boolean) => {
+      const { app, cameras, provider, bridges } = setup();
+      withLeftFist(provider);
+      const camera = await startCamera(app, cameras);
+      app.enableVmcOutput();
+      bridges[0]!.report({ status: "connected" });
+      if (measure) app.startMotionQuality();
+      for (const index of [1, 2, 3]) await camera.push(makeFrame(index));
+      provider.observationsFor = () => [];
+      await camera.push(makeFrame(4)); // held
+      return { sent: bridges[0]!.sent, latest: app.handMotion.latest };
+    };
+    const plain = await run(false);
+    const measured = await run(true);
+    expect(measured.sent).toEqual(plain.sent);
+    expect(measured.latest).toEqual(plain.latest);
+  });
+});

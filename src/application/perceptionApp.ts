@@ -28,6 +28,12 @@ import { handPoseMessage } from "../integrations/vmc/handPoseMessage";
 import { VmcBridgeClient, type VmcBridgeStatus } from "../integrations/vmc/vmcBridgeClient";
 import type { AppState, ViewerOptions, ViewerOptionsChange } from "./appState";
 import { HandMotionStage } from "./handMotionStage";
+import { HandMotionQualityCollector } from "../diagnostics/hand-motion-quality.logic";
+import {
+  motionQualityReport,
+  type MotionQualityReport,
+  type MotionQualityReportContext,
+} from "../diagnostics/hand-motion-quality.results";
 import { PerceptionPipeline } from "./perceptionPipeline";
 import { StateStore } from "./stateStore";
 
@@ -125,6 +131,9 @@ export class PerceptionApp {
   /** Releases the current session's observers and deadline. */
   private releaseBenchmark: (() => void) | null = null;
   private readonly sessionTimer: SessionTimer;
+  /** The current or last motion-quality session's frames, and the source it measured. */
+  private motionQualityCollector: HandMotionQualityCollector | null = null;
+  private motionQualitySource: "camera" | "replay" | null = null;
 
   constructor(private readonly deps: PerceptionAppDependencies = browserDependencies()) {
     this.sessionTimer = deps.sessionTimer ?? browserSessionTimer;
@@ -143,10 +152,16 @@ export class PerceptionApp {
       vmcOutput: { status: "off" },
       viewer: { privacyMode: DEFAULT_PRIVACY_MODE, overlays: DEFAULT_OVERLAY_VISIBILITY },
       benchmark: { status: "idle" },
+      motionQuality: { status: "idle" },
       lastError: null,
     });
-    this.pipeline.subscribe("motion-output", ({ perception }) => {
+    this.pipeline.subscribe("motion-output", ({ frame, perception }) => {
       const snapshot = this.handMotion.process(perception);
+      if (this.state.getState().motionQuality.status === "active" && this.motionQualityCollector) {
+        const { source } = this.state.getState();
+        this.motionQualitySource ??= source.status === "idle" || source.status === "selecting" ? null : source.kind;
+        this.motionQualityCollector.add(snapshot, { basis: frame.timing.basis, missedSincePrevious: frame.missedSincePrevious });
+      }
       if (this.state.getState().vmcOutput.status !== "connected") return;
       const message = handPoseMessage([snapshot.hands.left.output, snapshot.hands.right.output]);
       if (message) this.vmcBridge?.send(message);
@@ -304,6 +319,7 @@ export class PerceptionApp {
         unsubscribe();
         this.activeSource = null;
         this.endBenchmark(failed ? "source-failed" : "source-ended");
+        this.endMotionQuality("source-ended");
         // No frames, no fresh hand state: don't leave the last solve looking current.
         this.handMotion.reset();
         await this.stopRecording("source-stopped");
@@ -446,6 +462,49 @@ export class PerceptionApp {
       overlays: { ...viewer.overlays, ...change.overlays },
     };
     this.state.update({ viewer: next });
+  }
+
+  // ---- motion quality -------------------------------------------------------
+
+  /**
+   * Starts a motion-quality session (issue #29): collects the hand motion of
+   * every processed frame, from the next one, until stopped or until the
+   * source ends. Diagnostic only: motion output is unchanged.
+   */
+  startMotionQuality(): void {
+    if (this.state.getState().motionQuality.status === "active") return this.fail("A motion-quality session is already running.");
+    this.motionQualityCollector = new HandMotionQualityCollector();
+    this.motionQualitySource = null;
+    this.state.update({ motionQuality: { status: "active" }, lastError: null });
+  }
+
+  stopMotionQuality(): void {
+    this.endMotionQuality("stopped");
+  }
+
+  /** The current or last session's collected frames; null before the first session. */
+  get motionQuality(): HandMotionQualityCollector | null {
+    return this.motionQualityCollector;
+  }
+
+  /** The current or last session's report; null before the first session. */
+  motionQualityReport(context: Pick<MotionQualityReportContext, "createdAt" | "annotation">): MotionQualityReport | null {
+    const collector = this.motionQualityCollector;
+    if (!collector) return null;
+    const { motionQuality, delegate } = this.state.getState();
+    return motionQualityReport(collector.frames, {
+      ...context,
+      source: this.motionQualitySource,
+      provider: { model: this.pipeline.activeProvider.ref.model, delegate },
+      endedBy: motionQuality.status === "complete" ? motionQuality.endedBy : null,
+    });
+  }
+
+  private endMotionQuality(endedBy: "stopped" | "source-ended"): void {
+    if (this.state.getState().motionQuality.status !== "active") return;
+    // A session armed before any frame arrived doesn't end with a source it never saw.
+    if (endedBy === "source-ended" && (this.motionQualityCollector?.frames.length ?? 0) === 0) return;
+    this.state.update({ motionQuality: { status: "complete", endedBy } });
   }
 
   // ---- benchmark ------------------------------------------------------------

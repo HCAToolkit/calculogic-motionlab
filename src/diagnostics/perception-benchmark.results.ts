@@ -1,15 +1,9 @@
 import type { SourceConditions } from "../capture/capturedFrame";
+import { distribution, type Distribution } from "./distribution.logic";
 import type { SessionRecord } from "./perception-benchmark.logic";
 
-/** Summary of a set of samples in milliseconds. Percentiles use the nearest rank. */
-export interface Distribution {
-  readonly count: number;
-  readonly min: number;
-  readonly p50: number;
-  readonly p95: number;
-  readonly max: number;
-  readonly mean: number;
-}
+/** Re-exported: the benchmark's distributions are in milliseconds. */
+export { distribution, type Distribution };
 
 /** What the session ran on and with, as the app saw it at the session's first frame. */
 export interface RunConfiguration {
@@ -152,20 +146,6 @@ export interface PerceptionBenchmarkReport {
 }
 
 const round = (value: number) => Math.round(value * 100) / 100;
-
-export function distribution(samples: readonly number[]): Distribution | null {
-  if (samples.length === 0) return null;
-  const sorted = [...samples].sort((a, b) => a - b);
-  const rank = (p: number) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(p * sorted.length) - 1))]!;
-  return {
-    count: sorted.length,
-    min: round(sorted[0]!),
-    p50: round(rank(0.5)),
-    p95: round(rank(0.95)),
-    max: round(sorted[sorted.length - 1]!),
-    mean: round(sorted.reduce((sum, value) => sum + value, 0) / sorted.length),
-  };
-}
 
 /** The window's duration: never negative, zero when it never opened. */
 export function measuredDurationMs(record: SessionRecord): number {
