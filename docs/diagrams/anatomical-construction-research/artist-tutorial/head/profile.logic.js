@@ -1,6 +1,6 @@
 /* Portable saved head parameters. No tutorial or visibility state. */
 const HeadProfile=(()=>{
- const key='motionlab.artist.head.v1',limits={eyeWidth:[4,6],mouth:[20,50],bulge:[0,100],jaw:[35,100],width:[75,125],height:[75,125],earOut:[0,100],earHeight:[-20,20],jawFollow:[0,100],cranialArc:[0,100],forehead:[70,155],midface:[45,140],lowerFace:[45,140],faceWidth:[75,110],eyeOpening:[60,180],noseWidth:[50,150],mouthWidth:[50,140]};
+ const key='motionlab.artist.head.v1',limits=Object.fromEntries(Object.entries(HeadParameters).map(([k,{min,max}])=>[k,[min,max]]));
  // Explicit starting hypotheses, not measured age categories. Reset region fields per study.
  for(const [key,[,lo,hi]] of Object.entries(FaceContour.controls))limits[key]=[lo,hi];
  for(const [key,[,lo,hi]] of Object.entries(FacialFeatures.controls))limits[key]=[lo,hi];

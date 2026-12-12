@@ -4,10 +4,10 @@ function mountBodyLesson(root=document,shared=HeadProfile.createStore()){
  DiagramView.stage(root,'stepTitle');root.addEventListener('lesson-visible',()=>update());
  let courseLesson=null;
  let kind='combined',step=1,params={...G.defaults,...BodyProfile.load()},layers={},focus='whole',zoom=1,fullView='';
- const applyHead=p=>{params={...params,headProfile:p,headWidth:p.width/100,headHeight:p.height/100,headJaw:p.jaw,headCurvature:p.bulge};};
+ const applyHead=p=>{params={...params,headProfile:p,...Object.fromEntries(Object.entries(BodyHeadProxies).map(([k,[name,scale]])=>[k,p[name]/scale]))};};
  applyHead(shared.get());
  const currentHead=()=>shared.get();
- const headKeys={headWidth:['width',100],headHeight:['height',100],headJaw:['jaw',1],headCurvature:['bulge',1]};
+ const headKeys=BodyHeadProxies;
  const names={guides:'Geometric guides',head:'Head construction',face:'Facial features',ears:'Ears',neck:'Neck',thorax:'Thorax',waist:'Waist',pelvis:'Pelvic reference',glutes:'Buttock masses',skeleton:'Skeletal connections',joints:'Joint references',upper:'Shoulder oval',forearm:'Forearm oval',thigh:'Thigh ovals',calf:'Calf ovals',feet:'Hand / foot masses',contours:'Connecting contours',ruler:'Head-unit ruler',landmarks:'Landmark guides',stations:'Contour fullness and taper points'};
  function persistBody(){ $('character-status').textContent=BodyProfile.save(params)?'Body saved in this browser.':'Body retained in this session; export JSON for portability.';}
  function applyBody(p){params={...G.defaults,...BodyProfile.normalize(p)};applyHead(currentHead());persistBody();build();update();}
