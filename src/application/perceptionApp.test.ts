@@ -417,7 +417,7 @@ describe("PerceptionApp run options and benchmark sessions", () => {
       delegate: "GPU",
       faceBlendshapes: true,
       recording: true,
-      viewer: { privacyMode: "landmarks-only", faceMesh: true },
+      viewer: { privacyMode: "landmarks-only", faceMesh: false },
     });
     expect(report.configurationChanges).toEqual([]);
     expect(report.run.responsibilities).toEqual(["motion-output", "source-start", "recorder-submission"]);
@@ -562,10 +562,10 @@ describe("PerceptionApp run options and benchmark sessions", () => {
     const camera = await startCamera(app, cameras);
     app.startBenchmark("live");
     await camera.push(at(1, 1000));
-    expect(app.benchmarkReport(context("A"))!.run.viewer).toEqual({ privacyMode: "face-cover", faceMesh: true });
+    expect(app.benchmarkReport(context("A"))!.run.viewer).toEqual({ privacyMode: "face-cover", faceMesh: false });
     app.setViewerOptions({ privacyMode: "off" });
     await camera.push(at(2, 7000));
-    app.setViewerOptions({ faceMesh: false });
+    app.setViewerOptions({ overlays: { faceMesh: true } });
     app.cancelBenchmark();
     app.setViewerOptions({ privacyMode: "landmarks-only" }); // after the session: not recorded
     const report = app.benchmarkReport(context("A"))!;
@@ -573,7 +573,20 @@ describe("PerceptionApp run options and benchmark sessions", () => {
       { setting: "viewerPrivacyMode", phase: "warm-up" },
       { setting: "viewerFaceMesh", phase: "measuring" },
     ]);
-    expect(report.run.viewer).toEqual({ privacyMode: "face-cover", faceMesh: true });
+    expect(report.run.viewer).toEqual({ privacyMode: "face-cover", faceMesh: false });
+  });
+
+  it("defaults to the camera image hidden with the face mesh off, and keeps the two choices independent", () => {
+    const { app } = setup();
+    expect(app.state.getState().viewer).toEqual({ privacyMode: "landmarks-only", overlays: { faceMesh: false } });
+    app.setViewerOptions({ overlays: { faceMesh: true } });
+    expect(app.state.getState().viewer).toEqual({ privacyMode: "landmarks-only", overlays: { faceMesh: true } });
+    for (const privacyMode of ["face-cover", "off", "landmarks-only"] as const) {
+      app.setViewerOptions({ privacyMode });
+      expect(app.state.getState().viewer).toEqual({ privacyMode, overlays: { faceMesh: true } });
+    }
+    app.setViewerOptions({ overlays: { faceMesh: false } });
+    expect(app.state.getState().viewer).toEqual({ privacyMode: "landmarks-only", overlays: { faceMesh: false } });
   });
 
   it("cancels a session without stopping the source", async () => {

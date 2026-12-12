@@ -205,11 +205,21 @@ For streaming or screen sharing while working, the landmark viewer can hide came
 | Face covered | the camera image with an opaque rectangle over the detected face; the whole image covered when the face can't be placed reliably | **best effort**: only as good as the detection in that frame |
 | Shown | the uncovered image | none |
 
-The face mesh is not drawn in either covering mode, since it outlines facial features.
+**Diagnostic overlays** are a separate choice from the camera image. They decide which observations are drawn, never which camera pixels are. Each overlay is shown or hidden on its own, in any camera-image mode, and changing the mode leaves them as they are. One overlay is controlled today:
 
-**Ownership:**
+| Overlay | Control | Default |
+|---|---|---|
+| Face mesh (the facial landmarks) | "Face mesh" checkbox under the viewer | off |
+
+So the default is the camera image hidden and the face mesh off. The mesh outlines facial features. Turning it on in a covering mode draws those outlines over the screen colour or the cover, but never camera pixels.
+
+Hiding an overlay hides only its drawing. The face cover is still placed from every observation of the displayed frame, the face mesh included, whatever overlays are shown.
+
+**Ownership:** camera-image privacy, overlay visibility and the observations themselves are owned apart.
+- `diagnostics/viewer-overlays.logic.ts` owns overlay visibility: the closed set of overlays the viewer can show or hide independently (one record, `OverlayVisibility`, with one entry per overlay), its default and which overlay an observation belongs to. Observations that belong to no overlay are always drawn. A new overlay is a new entry in that record. It needs no settings framework, and none is added.
 - `diagnostics/privacy-screen.logic.ts` decides the cover for one displayed frame. It is stateless: a cover is placed only from that frame's own observations. There is no hold of a last-known position, since the face can move outside it while detection is lost.
 - `ui/viewer-display.logic.ts` owns what the viewer retains (the copied pixels and the snapshot they belong to) and when it is discarded, and `paintViewer`, which replaces the whole visible canvas on every paint: with the current snapshot, or, when there is none to draw, with a blank (`drawBlank`: the screen colour in the covering modes, cleared when the image is shown). Old camera pixels therefore never stay on the visible canvas because nothing new arrived. `LandmarkViewer.tsx` wires it to the pipeline and the canvas.
+- The selected mode and overlay visibility are viewer options in the application state (`ViewerOptions`), so a benchmark records them. A benchmark report still records the face mesh as `faceMesh`.
 - `drawObservations.ts` paints the cover in the same call as the image: the image is not drawn at all for a full cover, and a region is filled immediately after it. A frame is therefore never painted before its cover is decided. Whether a region actually hides the face depends on detection.
 
 **Face-cover geometry** (conservative; anything else covers the whole image):

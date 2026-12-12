@@ -12,7 +12,7 @@ export function App() {
   const [frozen, setFrozen] = useState(false);
   // Viewer options live in the app state, so a benchmark records them.
   const app = usePerceptionApp();
-  const { privacyMode, faceMesh: showFace } = useAppState().viewer;
+  const { privacyMode, overlays } = useAppState().viewer;
 
   return (
     <div className="app">
@@ -21,7 +21,7 @@ export function App() {
       <PerceptionBenchmarkPanel />
       <main>
         <section className="viewer-column">
-          <LandmarkViewer showFace={showFace} selectedKey={selectedKey} privacyMode={privacyMode} />
+          <LandmarkViewer overlays={overlays} selectedKey={selectedKey} privacyMode={privacyMode} />
           <div className="viewer-options">
             <label title="What this view shows of the camera image, for streaming. Recordings are not changed.">
               Camera image{" "}
@@ -31,7 +31,9 @@ export function App() {
                 <option value="off">Shown</option>
               </select>
             </label>
-            <label><input type="checkbox" checked={showFace} disabled={privacyMode !== "off"} onChange={(e) => app.setViewerOptions({ faceMesh: e.target.checked })} /> Face mesh</label>
+            <label title="Draws the facial landmarks, in any camera image mode. Never draws camera pixels; the mesh outlines facial features.">
+              <input type="checkbox" checked={overlays.faceMesh} onChange={(e) => app.setViewerOptions({ overlays: { faceMesh: e.target.checked } })} /> Face mesh
+            </label>
             <label><input type="checkbox" checked={frozen} onChange={(e) => setFrozen(e.target.checked)} /> Freeze inspector</label>
             <span className="legend">Faded = low model visibility · Hollow = calculated off-image</span>
           </div>
