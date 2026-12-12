@@ -2,6 +2,8 @@
 
 Conceptual figures for [Direction: anatomical spatial reasoning](../../ARCHITECTURE.md#direction-anatomical-spatial-reasoning-documented-not-built). They illustrate a direction, not implemented features or measured results, and every value in them is hypothetical. Where a figure and the architecture text disagree, the text wins.
 
+Interactive companion: [anatomical construction research](../anatomical-construction-research/README.md) covers artistic head construction, moving local frames and surface centerlines, contact calibration, silhouettes, surface mapping and hand occlusion, with an offline gallery of adjustable demonstrations. It is illustrative research, not authority.
+
 The SVG files are the source. To share a figure where SVG isn't accepted (for example in a chat), render a PNG from the SVG locally; PNGs are not kept in the repository.
 
 | Figure | Shows |
