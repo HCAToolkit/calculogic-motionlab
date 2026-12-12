@@ -1,6 +1,6 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>MotionLab · Artist construction laboratory</title><style>
 :root{font:15px/1.5 system-ui,sans-serif;color:#253646;background:#f5f7f8}*{box-sizing:border-box}body{margin:0}.top{background:#fff;border-bottom:1px solid #d5dde2;position:sticky;top:0;z-index:5;padding:12px clamp(14px,4vw,48px);display:flex;gap:12px;flex-wrap:wrap;align-items:center}.brand{font-weight:750;color:#087e83;margin-right:8px}button{font:inherit;border:1px solid #a8b8c1;border-radius:6px;background:white;color:#253646;padding:7px 12px;cursor:pointer}button[aria-pressed=true]{border-color:#087e83;background:#e4f4f1;font-weight:650}#sync-status{font-size:12px;color:#56697a;flex:1;text-align:right}.lesson[hidden]{display:none}.lesson{display:block}.intro{max-width:1280px;margin:16px auto 0;padding:0 24px;color:#56697a;font-size:13px}.intro a{color:#087e83}@media(max-width:600px){#sync-status{text-align:left;flex-basis:100%}}
-select{font:inherit;border:1px solid #a8b8c1;border-radius:6px;background:white;color:#253646;padding:7px;max-width:min(100%,380px)}.objective{max-width:1280px;margin:18px auto 0;padding:0 24px}.objective strong{color:#087e83;font-size:13px}.objective h1{margin:4px 0;font-size:26px}.objective p{margin:0;color:#56697a}button:disabled{opacity:.45}#course-count{font-size:12px;color:#56697a}</style></head><body><nav class="top" aria-label="Tutorial sections"><span class="brand">MotionLab · Artist construction</span><label for="course-select">Lesson</label><select id="course-select" aria-label="Choose lesson"></select><button id="course-prev" aria-label="Previous lesson">‹</button><button id="course-next" aria-label="Next lesson">Next lesson →</button><span id="course-count"></span><span id="sync-status" role="status">One shared character · live sync</span></nav><p class="intro">One shared character. Lessons expose only the controls needed for the current construction; use the combined studies to experiment freely. <a href="../gallery.html">Original spatial research gallery (in the full ZIP)</a>.</p><section class="objective" aria-live="polite"><strong id="course-chapter"></strong><h1 id="course-title"></h1><p id="course-objective"></p></section><div id="head-view" class="lesson"></div><div id="body-view" class="lesson" hidden></div><script>/* Shared display-only viewport and sticky drawing area; no anatomical state. */
+select{font:inherit;border:1px solid #a8b8c1;border-radius:6px;background:white;color:#253646;padding:7px;max-width:min(100%,380px)}.objective{max-width:1280px;margin:18px auto 0;padding:0 24px}.objective strong{color:#087e83;font-size:13px}.objective h1{margin:4px 0;font-size:26px}.objective p{margin:0;color:#56697a}button:disabled{opacity:.45}#course-count{font-size:12px;color:#56697a}.objective .notice{margin-top:8px;border-left:3px solid #b68b39;background:#fbf6ec;padding:6px 10px;color:#253646}html.embed .top,html.embed .intro{display:none}html.embed .objective{margin-top:8px}</style></head><body><nav class="top" aria-label="Tutorial sections"><span class="brand">MotionLab · Artist construction</span><label for="course-select">Lesson</label><select id="course-select" aria-label="Choose lesson"></select><button id="course-prev" aria-label="Previous lesson">‹</button><button id="course-next" aria-label="Next lesson">Next lesson →</button><span id="course-count"></span><span id="sync-status" role="status">One shared character · live sync</span></nav><p class="intro">One shared character. Lessons expose only the controls needed for the current construction; use the combined studies to experiment freely. <a href="../gallery.html">Original spatial research gallery (in the full ZIP)</a>.</p><section class="objective" aria-live="polite"><strong id="course-chapter"></strong><h1 id="course-title"></h1><p id="course-objective"></p><p id="course-notice" class="notice" role="status" hidden></p></section><div id="head-view" class="lesson"></div><div id="body-view" class="lesson" hidden></div><script>/* Shared display-only viewport and sticky drawing area; no anatomical state. */
 const DiagramView=(()=>{
  const nominal=svg=>svg.getAttribute('viewBox').trim().split(/\s+/).map(Number);
  function bounds(svg,{excludeBackground=false,pad=.06}={}){
@@ -571,6 +571,20 @@ const ArtistCourse=(()=>{
 })();
 
 ;
+/* Course URL state: which lesson the hash names and whether the course shell is hidden for embedding. Pure; tutorial.build.js applies it to the page. */
+const CourseRoute=(()=>{
+ const embedFlag='embed';
+ const decode=part=>{try{return decodeURIComponent(part);}catch{return part;}};
+ const parse=(hash,ids)=>{
+  const parts=String(hash||'').replace(/^#/,'').split('&').map(decode).filter(Boolean);
+  const embed=parts.includes(embedFlag),requested=parts.find(p=>p!==embedFlag)??null,known=requested===null||ids.includes(requested);
+  return {id:known&&requested!==null?requested:ids[0],embed,requested,known};
+ };
+ const format=({id,embed})=>'#'+encodeURIComponent(id)+(embed?'&'+embedFlag:'');
+ return {embedFlag,parse,format};
+})();
+
+;
 /* Head lesson knowledge: construction steps, part labels, feature-study steps, layer sets and view presets.
    Content only; no geometry, state or UI. The head build mounts and sequences it. */
 const HeadCatalog={
@@ -708,15 +722,22 @@ headRoot.innerHTML=markup.head;bodyRoot.innerHTML=markup.body;
 const views={head:mountHeadLesson(headRoot,shared),body:mountBodyLesson(bodyRoot,shared)};
 const roots={head:headRoot,body:bodyRoot};
 const select=document.getElementById('course-select'),lessons=ArtistCourse.lessons;
-let index=0;
+let index=0,shown=false,embed=false;
+const ids=lessons.map(l=>l.id),notice=document.getElementById('course-notice');
 for(const c of ArtistCourse.chapters){const group=document.createElement('optgroup');group.label=c.title;for(const lesson of c.lessons){const option=document.createElement('option');option.value=lesson.id;option.textContent=lesson.title;group.append(option);}select.append(group);}
-function show(i){index=Math.max(0,Math.min(lessons.length-1,i));const lesson=lessons[index];for(const name of ['head','body'])document.getElementById(name+'-view').hidden=name!==lesson.area;
+function show(i,{record=true}={}){index=Math.max(0,Math.min(lessons.length-1,i));shown=true;const lesson=lessons[index];for(const name of ['head','body'])document.getElementById(name+'-view').hidden=name!==lesson.area;
  select.value=lesson.id;document.getElementById('course-chapter').textContent=ArtistCourse.chapters.find(c=>c.lessons.includes(lesson)).title;document.getElementById('course-title').textContent=lesson.title;document.getElementById('course-objective').textContent=lesson.objective;document.getElementById('course-count').textContent=`${index+1} / ${lessons.length}`;document.getElementById('course-prev').disabled=index===0;document.getElementById('course-next').disabled=index===lessons.length-1;
- views[lesson.area].selectLesson(lesson);window.scrollTo(0,0);roots[lesson.area].dispatchEvent(new Event('lesson-visible'));}
+ views[lesson.area].selectLesson(lesson);window.scrollTo(0,0);roots[lesson.area].dispatchEvent(new Event('lesson-visible'));
+ if(record){notice.hidden=true;const hash=CourseRoute.format({id:lesson.id,embed});if(location.hash!==hash)history.pushState(null,'',hash);}}
+// The hash selects the lesson and the embed presentation; back, forward and edited addresses all route here.
+function route(){const r=CourseRoute.parse(location.hash,ids);embed=r.embed;document.documentElement.classList.toggle('embed',embed);notice.hidden=r.known;
+ if(!r.known){notice.textContent=`There is no lesson named "${r.requested}". Showing the first lesson.`;history.replaceState(null,'',CourseRoute.format({id:r.id,embed}));}
+ const i=ids.indexOf(r.id);if(!shown||i!==index)show(i,{record:false});}
+addEventListener('hashchange',route);addEventListener('popstate',route);
 select.onchange=()=>show(lessons.findIndex(l=>l.id===select.value));document.getElementById('course-prev').onclick=()=>show(index-1);document.getElementById('course-next').onclick=()=>show(index+1);
 shared.subscribe((_,saved)=>{document.getElementById('sync-status').textContent=saved?'Character synced · head saved':'Character synced · current session';});
 const nav=document.querySelector('.top');const resize=()=>document.documentElement.style.setProperty('--tutorial-offset',`${nav.getBoundingClientRect().height+10}px`);resize();new ResizeObserver(resize).observe(nav);
 // Reuse existing renderer and controls; suppress duplicated legacy headings in the combined course.
 for(const root of Object.values(roots))root.querySelector('header').hidden=true;
-show(0);
+route();
 </script></body></html>
