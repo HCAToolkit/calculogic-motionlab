@@ -87,7 +87,46 @@ Current verification: 84 tests pass (75 artist tests, including 4 curriculum tes
 
 ## Development progression (proposed)
 
-The lesson order follows an artist's construction process; implementation grows through narrow regional experiments. Each combined checkpoint imports the existing geometry and character parameters rather than rebuilding them. The order is adjustable as actual dependencies emerge.
+Status: proposed, tracked in #35. Nothing below is built until its slice lands. Existing lesson IDs stay, so published links keep working.
+
+### Teaching order
+
+The course opens with the combined character to play with, then explains how it is built. Each region follows the same stages, using that region's own references (joint chains only for limbs):
+
+| Stage | Head | Arm | Torso |
+|---|---|---|---|
+| References | axes, square, diamond and facial grid | joint chain | central axis and landmarks |
+| Masses | cranium and facial forms | shoulder and forearm masses | thorax, waist and pelvis |
+| Boundary relationships | cranial arcs and jaw connections | tangents, intersections and overlaps | connections between regional masses |
+| Resolved contour | face silhouette | limb silhouette and inner lines | connected torso silhouette |
+| Refinement | facial variation | fullness and definition | body-shape variation |
+
+Proposed sequence:
+0. Play with the combined workspace.
+1. Foundations, including a new lesson on outlines from construction shapes.
+2. Head.
+3. Features.
+4. Figure: proportions, then arm, legs and torso, then the combined workspace.
+5. Later: hands and feet, planar posing, spatial construction.
+
+### Contours from construction
+
+Outlines are selected from the construction, not drawn near it. These are distinct relationships:
+
+- **Boundary arc:** part of a mass or joint boundary becomes the outline.
+- **Common tangent:** a line touching two neighbouring forms. The taper between them comes from the forms, not from a separate setting.
+- **Intersection:** where a tangent or boundary crosses another form, a line ends or an inner line begins.
+- **Crease or attachment:** an intentional corner, such as the inner elbow, the armpit, the crotch or the knee.
+
+The common tangents describe the outer envelope. Inner lines come from intersections and from **overlap order**: the form closer to the viewer keeps its boundary, and lines of the farther form end at it. In the flat front view, overlap order is an explicit input. A form contained in another may have no usable tangent; containment is detected, not forced into the outline.
+
+**Masses hug their joints.** A joint sits inside the near end of its mass: the shoulder joint inside the top of the shoulder mass, the elbow joint inside the top of the forearm mass.
+
+**Artistic adjustments** (fullness, width, taper) become departures from the derived outline, not its definition.
+
+**Head proportions stay as they are.** The chin lands on the tip of the diamond tangent to the primary circle, √2R below its center (inscribed square side √2R; face square and lower circle half of that).
+
+### Slices
 
 | Slice | Existing basis and next refinement | Completion checkpoint |
 |---|---|---|
@@ -96,7 +135,7 @@ The lesson order follows an artist's construction process; implementation grows 
 | Thorax and waist | Tangent central forms; refine positions of fullness, taper and regional transitions | Inspectable contours around unchanged masses |
 | Pelvis and buttocks | Heart-shaped reference, paired masses and hip joints; refine groin and outer thigh attachment | Smooth, connected pelvic transition |
 | Thighs, knees and calves | Joint-relative ovals and new regional station controls — implemented, review and refine default curves | Width and distribution adjustments with fixed joints |
-| Upper arm and forearm | Shoulder and elbow overlap, new regional station controls — implemented, review joins and mass distribution | Shared elbow/wrist references |
+| Upper arm and forearm (first, #35) | Masses seated on their joints; outline derived from boundary arcs, common tangents and intersections beside the existing outline; inspectable construction layers; overlap order selects inner lines; geometry in `body.logic.js`, SVG in `body.results.js` | Tests for contact, tangency, resizing, containment and crease selection; saved characters unchanged |
 | Hands and feet | Current placeholders; develop their own construction lessons | Reusable regional forms |
 | Combined form checkpoint | Shared head/body parameters, construction and contour layers | Character reference with save/export and region-level controls |
 | Basic planar posing | Attach and rotate forms in the drawing plane; maintain lengths and identity | Combined planar posing experiment |
