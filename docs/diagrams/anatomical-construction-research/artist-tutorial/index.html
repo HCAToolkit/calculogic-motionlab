@@ -748,5 +748,6 @@ shared.subscribe((_,saved)=>{document.getElementById('sync-status').textContent=
 const nav=document.querySelector('.top');const resize=()=>document.documentElement.style.setProperty('--tutorial-offset',`${nav.getBoundingClientRect().height+10}px`);resize();new ResizeObserver(resize).observe(nav);
 // Reuse existing renderer and controls; suppress duplicated legacy headings in the combined course.
 for(const root of Object.values(roots))root.querySelector('header').hidden=true;
-route();
+// Route once parsing finishes: content appended after this script (the licensing terms) can then be an anchor target.
+if(document.readyState==='loading')addEventListener('DOMContentLoaded',route,{once:true});else route();
 </script></body></html>
