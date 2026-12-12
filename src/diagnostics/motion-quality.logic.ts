@@ -38,6 +38,24 @@ export interface ChannelSample {
   readonly missedBefore?: number;
 }
 
+/**
+ * The timeline precondition shared by every temporal measurement in the
+ * motion-quality diagnostics (channel metrics, frame intervals, hold and gap
+ * durations): a timestamp is valid when it is finite and later than the last
+ * valid one. Frame sources already guarantee this; the diagnostics check it
+ * anyway, so a broken timeline is counted instead of producing negative or
+ * non-finite durations. Only a valid timestamp may enter a duration, an
+ * interval, a derivative or a fit; counts of states don't depend on it.
+ */
+export function validTimestamps(timestamps: readonly number[]): boolean[] {
+  let last: number | null = null;
+  return timestamps.map((t) => {
+    if (!Number.isFinite(t) || (last !== null && t <= last)) return false;
+    last = t;
+    return true;
+  });
+}
+
 export interface MotionQualitySettings {
   /** The reference path at a sample is fitted through the other fresh samples of its segment within this distance. */
   readonly referenceHalfWindowMs: number;
@@ -79,19 +97,18 @@ export function segmentChannel(samples: readonly ChannelSample[]): ChannelSegmen
   const segments: FreshPoint[][] = [];
   const counts = { fresh: 0, held: 0, absent: 0, invalidValue: 0, invalidTimestamp: 0 };
   let current: FreshPoint[] = [];
-  let lastTimestamp: number | null = null;
   const close = () => {
     if (current.length > 0) segments.push(current);
     current = [];
   };
-  for (const sample of samples) {
+  const valid = validTimestamps(samples.map((sample) => sample.timestampMs));
+  samples.forEach((sample, index) => {
     const t = sample.timestampMs;
-    if (!Number.isFinite(t) || (lastTimestamp !== null && t <= lastTimestamp)) {
+    if (!valid[index]) {
       counts.invalidTimestamp++;
       close();
-      continue;
+      return;
     }
-    lastTimestamp = t;
     if (sample.state !== "fresh") {
       counts[sample.state]++;
       close();
@@ -102,7 +119,7 @@ export function segmentChannel(samples: readonly ChannelSample[]): ChannelSegmen
       counts.invalidValue++;
       close();
     }
-  }
+  });
   close();
   return { segments, counts };
 }
@@ -353,6 +370,9 @@ export interface ComparisonSettings {
   readonly minBaselineSpeedDegPerS: number;
 }
 
+/** At most this many lags are tried: each pairs every candidate sample, so the count bounds the comparison's cost. */
+export const MAX_LAG_STEPS = 1_000;
+
 export const DEFAULT_COMPARISON_SETTINGS: ComparisonSettings = {
   maxLagMs: 300,
   lagStepMs: 5,
@@ -365,6 +385,8 @@ export function validateComparisonSettings(settings: ComparisonSettings): void {
   if (!Number.isFinite(settings.maxLagMs) || settings.maxLagMs < 0) throw new RangeError("maxLagMs must be finite and not negative.");
   if (!Number.isFinite(settings.lagStepMs) || settings.lagStepMs <= 0) throw new RangeError("lagStepMs must be finite and positive.");
   if (!(settings.minCoverage > 0 && settings.minCoverage <= 1)) throw new RangeError("minCoverage must be in (0, 1].");
+  const lags = Math.floor(settings.maxLagMs / settings.lagStepMs) + 1;
+  if (!Number.isFinite(lags) || lags > MAX_LAG_STEPS) throw new RangeError(`maxLagMs / lagStepMs must give at most ${MAX_LAG_STEPS} lags.`);
   if (!Number.isFinite(settings.minBaselineSpeedDegPerS) || settings.minBaselineSpeedDegPerS < 0) {
     throw new RangeError("minBaselineSpeedDegPerS must be finite and not negative.");
   }

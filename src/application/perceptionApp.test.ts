@@ -776,6 +776,14 @@ describe("PerceptionApp motion-quality session", () => {
     expect(app.pipeline.responsibilities).not.toContain("motion-quality");
   });
 
+  it("refuses an invalid collection limit as a command error, without starting", () => {
+    const { app } = setup();
+    app.startMotionQuality({ maxFrames: Number.POSITIVE_INFINITY });
+    expect(app.state.getState().lastError).toMatch(/not started: maxFrames must be a whole number/);
+    expect(app.state.getState().motionQuality).toEqual({ status: "idle" });
+    expect(app.pipeline.responsibilities).not.toContain("motion-quality");
+  });
+
   it("refuses a second session while one runs", async () => {
     const { app } = setup();
     app.startMotionQuality();

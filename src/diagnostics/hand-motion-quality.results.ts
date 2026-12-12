@@ -11,7 +11,7 @@ import {
   type CollectionLimit,
   type HandQualitySettings,
 } from "./hand-motion-quality.logic";
-import { poolMeasurements, summarizeChannel, type ChannelSummary } from "./motion-quality.logic";
+import { poolMeasurements, summarizeChannel, validTimestamps, type ChannelSummary } from "./motion-quality.logic";
 
 /**
  * The motion-quality session report (issue #29). Derived statistics only: no
@@ -70,6 +70,10 @@ export const MOTION_QUALITY_INTERPRETATION = {
     "Unsigned rotation magnitude from the thumb's assumed rest direction. It doesn't show the swing's direction, a change of direction at the same magnitude is invisible, and near zero noise is folded upward.",
   boundaries:
     "Temporal measurements span skipped source frames and irregular intervals (counted in intervalsSpanningMissedFrames); they never span a held or absent hand (tracking discontinuity), an invalid channel value, an invalid timestamp, or a source boundary.",
+  timestamps:
+    "Every duration, interval, derivative and fit uses valid timestamps only (finite and later than the last valid one). Without valid timing a duration is counted as missing, never made up; counts of tracking states don't depend on timing.",
+  reacquisitionJump:
+    "The largest joint-angle change across a gap, over the channels with a finite value at both boundary frames; reacquisitionJumpChannels says over how many of the 19.",
 } as const;
 
 export interface HandQualityReport {
@@ -78,13 +82,22 @@ export interface HandQualityReport {
     readonly outputs: Readonly<Record<string, number>>;
     readonly degenerateReasons: Readonly<Record<string, number>>;
     readonly heldRuns: number;
+    /** Runs with valid timing only. */
     readonly heldRunMs: Distribution | null;
+    /** Held runs whose duration has no valid timing evidence: counted, not given a duration. */
+    readonly heldRunsWithoutDuration: number;
     readonly releases: number;
     readonly reacquisitions: number;
     readonly reacquisitionsAfterRelease: number;
+    /** Gaps with valid timestamps at both boundary frames only. */
     readonly reacquisitionGapMs: Distribution | null;
+    readonly reacquisitionsWithoutGapDuration: number;
     /** Largest change of any joint angle across each gap, at its two boundary frames. */
     readonly reacquisitionJumpDeg: Distribution | null;
+    /** How many of the 19 channels each measured jump was taken over, so a maximum over one channel isn't read as one over all. */
+    readonly reacquisitionJumpChannels: Distribution | null;
+    /** Measured jumps taken over some but not all channels. */
+    readonly reacquisitionsWithPartialJump: number;
     /** Reacquisitions where no channel had a finite value at both boundary frames. */
     readonly reacquisitionsWithoutJump: number;
   };
@@ -115,7 +128,10 @@ export interface MotionQualityReport {
   readonly interpretation: typeof MOTION_QUALITY_INTERPRETATION;
   readonly frames: {
     readonly processed: number;
+    /** Between consecutive frames that both have valid timestamps. */
     readonly intervalMs: Distribution | null;
+    /** Frames whose timestamp is not finite or not after the last valid one (see validTimestamps). */
+    readonly invalidTimestamps: number;
     /** Missed observation opportunities the source reported; not evidence of tracking loss. */
     readonly sourceMissed: number;
     /** Frames by the basis of their session timestamp. */
@@ -137,20 +153,25 @@ function handReport(frames: readonly CollectedFrame[], side: BodySide, settings:
   }
   const extensionBeyondThresholdShare: Record<string, number | null> = {};
   for (const [joint, counts] of Object.entries(fit.extension)) extensionBeyondThresholdShare[joint] = share(counts.beyondThreshold, counts.frames);
-  const jumps = tracking.reacquisitions.flatMap((r) => (r.maxJumpDeg === null ? [] : [r.maxJumpDeg]));
+  const measuredJumps = tracking.reacquisitions.filter((r) => r.maxJumpDeg !== null);
+  const gaps = tracking.reacquisitions.flatMap((r) => (r.gapMs === null ? [] : [r.gapMs]));
   return {
     tracking: {
       evaluations: tracking.evaluations,
       outputs: tracking.outputs,
       degenerateReasons: tracking.degenerateReasons,
-      heldRuns: tracking.heldRunMs.length,
+      heldRuns: tracking.heldRuns,
       heldRunMs: distribution(tracking.heldRunMs),
+      heldRunsWithoutDuration: tracking.heldRuns - tracking.heldRunMs.length,
       releases: tracking.releases,
       reacquisitions: tracking.reacquisitions.length,
       reacquisitionsAfterRelease: tracking.reacquisitions.filter((r) => r.released).length,
-      reacquisitionGapMs: distribution(tracking.reacquisitions.map((r) => r.gapMs)),
-      reacquisitionJumpDeg: distribution(jumps),
-      reacquisitionsWithoutJump: tracking.reacquisitions.length - jumps.length,
+      reacquisitionGapMs: distribution(gaps),
+      reacquisitionsWithoutGapDuration: tracking.reacquisitions.length - gaps.length,
+      reacquisitionJumpDeg: distribution(measuredJumps.map((r) => r.maxJumpDeg!)),
+      reacquisitionJumpChannels: distribution(measuredJumps.map((r) => r.channelsMeasured)),
+      reacquisitionsWithPartialJump: measuredJumps.filter((r) => r.channelsWithoutValue > 0).length,
+      reacquisitionsWithoutJump: tracking.reacquisitions.length - measuredJumps.length,
     },
     fit: { hingeResidualDeg, extensionBeyondThresholdShare },
     pooled: summarizeChannel(poolMeasurements(Object.values(measured.channels))),
@@ -163,8 +184,11 @@ export function motionQualityReport(
   context: MotionQualityReportContext,
   settings: HandQualitySettings = DEFAULT_HAND_QUALITY_SETTINGS,
 ): MotionQualityReport {
+  const valid = validTimestamps(frames.map((frame) => frame.timestampMs));
   const intervals: number[] = [];
-  for (let i = 1; i < frames.length; i++) intervals.push(frames[i]!.timestampMs - frames[i - 1]!.timestampMs);
+  for (let i = 1; i < frames.length; i++) {
+    if (valid[i] && valid[i - 1]) intervals.push(frames[i]!.timestampMs - frames[i - 1]!.timestampMs);
+  }
   const timestampBases: Record<string, number> = {};
   for (const frame of frames) timestampBases[frame.basis] = (timestampBases[frame.basis] ?? 0) + 1;
   return {
@@ -186,6 +210,7 @@ export function motionQualityReport(
     frames: {
       processed: frames.length,
       intervalMs: distribution(intervals),
+      invalidTimestamps: valid.filter((v) => !v).length,
       sourceMissed: frames.reduce((total, frame) => total + frame.missedSincePrevious, 0),
       timestampBases,
     },

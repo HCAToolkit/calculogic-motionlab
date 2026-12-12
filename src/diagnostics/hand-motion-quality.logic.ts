@@ -6,6 +6,7 @@ import type { BodySide } from "../perception/observations/landmarkObservations";
 import {
   DEFAULT_MOTION_QUALITY_SETTINGS,
   measureChannel,
+  validTimestamps,
   type ChannelMeasurements,
   type ChannelSample,
   type MotionQualitySettings,
@@ -114,6 +115,16 @@ export interface CollectionLimit {
  */
 export const DEFAULT_COLLECTION_LIMIT: CollectionLimit = { maxFrames: 5_400 };
 
+/** The largest limit accepted: the scale measured for #29 (about 31 MB retained, about 1.3 s to build its report). */
+export const MAX_COLLECTION_FRAMES = 18_000;
+
+/** Throws RangeError unless the limit is a whole number of frames in 1..MAX_COLLECTION_FRAMES. */
+export function validateCollectionLimit(limit: CollectionLimit): void {
+  if (!Number.isInteger(limit.maxFrames) || limit.maxFrames < 1 || limit.maxFrames > MAX_COLLECTION_FRAMES) {
+    throw new RangeError(`maxFrames must be a whole number from 1 to ${MAX_COLLECTION_FRAMES}.`);
+  }
+}
+
 /**
  * Collects one session's frames, up to its limit. Holds derived angles only
  * (no landmarks, no images), in memory, until the collector is discarded.
@@ -121,7 +132,12 @@ export const DEFAULT_COLLECTION_LIMIT: CollectionLimit = { maxFrames: 5_400 };
 export class HandMotionQualityCollector {
   private readonly collected: CollectedFrame[] = [];
 
-  constructor(readonly limit: CollectionLimit = DEFAULT_COLLECTION_LIMIT) {}
+  readonly limit: CollectionLimit;
+
+  constructor(limit: CollectionLimit = DEFAULT_COLLECTION_LIMIT) {
+    validateCollectionLimit(limit);
+    this.limit = { maxFrames: limit.maxFrames };
+  }
 
   /** False once the limit is reached: the frame is not kept. */
   add(snapshot: HandMotionSnapshot, frame: { readonly basis: TimestampBasis; readonly missedSincePrevious: number }): boolean {
@@ -164,9 +180,11 @@ export function channelSamples(frames: readonly CollectedFrame[], side: BodySide
  * solved frame after it. Channel jumps are taken at exactly those two frames.
  */
 export interface Reacquisition {
-  readonly lastSolvedMs: number;
-  readonly reacquiredMs: number;
-  readonly gapMs: number;
+  /** Null when that frame's timestamp is invalid (see validTimestamps). */
+  readonly lastSolvedMs: number | null;
+  readonly reacquiredMs: number | null;
+  /** Null unless both boundary timestamps are valid: no duration is made up. */
+  readonly gapMs: number | null;
   /** Whether the hand was released during the gap. */
   readonly released: boolean;
   /** Largest change of any channel with a finite value at both frames; null when none has. */
@@ -180,7 +198,9 @@ export interface HandTrackingMeasurements {
   readonly evaluations: Readonly<Record<HandFrame["evaluation"], number>>;
   readonly outputs: Readonly<Record<HandFrame["output"], number>>;
   readonly degenerateReasons: Readonly<Record<string, number>>;
-  /** Longest hold age in each run of held frames, ms. */
+  /** Runs of held frames. */
+  readonly heldRuns: number;
+  /** Longest hold age in each run with valid timing, ms: from the last solved frame to a held frame, both with valid timestamps. */
   readonly heldRunMs: readonly number[];
   /** Transitions into released. */
   readonly releases: number;
@@ -216,47 +236,61 @@ export const DEFAULT_HAND_QUALITY_SETTINGS: HandQualitySettings = {
   extensionThresholdDeg: 10,
 };
 
-function trackingOf(frames: readonly CollectedFrame[], side: BodySide): Omit<HandTrackingMeasurements, "reacquisitions"> {
+function trackingOf(
+  frames: readonly CollectedFrame[],
+  side: BodySide,
+  valid: readonly boolean[],
+): Omit<HandTrackingMeasurements, "reacquisitions"> {
   const evaluations = { solved: 0, degenerate: 0, missing: 0 };
   const outputs = { solved: 0, held: 0, released: 0 };
   const degenerateReasons: Record<string, number> = {};
   const heldRunMs: number[] = [];
+  let heldRuns = 0;
   let releases = 0;
-  let heldRun: number | null = null;
+  let inHeldRun = false;
+  let heldRunAge: number | null = null;
   let previousOutput: HandFrame["output"] | null = null;
+  /** The last solved frame's timestamp, or null if it was invalid or there was none. */
   let lastSolvedMs: number | null = null;
-  for (const frame of frames) {
+  const closeHeldRun = () => {
+    if (inHeldRun && heldRunAge !== null) heldRunMs.push(heldRunAge);
+    inHeldRun = false;
+    heldRunAge = null;
+  };
+  frames.forEach((frame, index) => {
     const hand = frame.hands[side];
+    // State counts never depend on timing.
     evaluations[hand.evaluation]++;
     outputs[hand.output]++;
     if (hand.degeneracy) degenerateReasons[hand.degeneracy] = (degenerateReasons[hand.degeneracy] ?? 0) + 1;
-    if (hand.output === "held" && lastSolvedMs !== null) heldRun = Math.max(heldRun ?? 0, frame.timestampMs - lastSolvedMs);
-    else if (heldRun !== null) {
-      heldRunMs.push(heldRun);
-      heldRun = null;
-    }
+    if (hand.output === "held") {
+      if (!inHeldRun) heldRuns++;
+      inHeldRun = true;
+      if (valid[index] && lastSolvedMs !== null) heldRunAge = Math.max(heldRunAge ?? 0, frame.timestampMs - lastSolvedMs);
+    } else closeHeldRun();
     if (hand.output === "released" && previousOutput !== null && previousOutput !== "released") releases++;
-    if (hand.evaluation === "solved") lastSolvedMs = frame.timestampMs;
+    if (hand.evaluation === "solved") lastSolvedMs = valid[index] ? frame.timestampMs : null;
     previousOutput = hand.output;
-  }
-  if (heldRun !== null) heldRunMs.push(heldRun);
-  return { evaluations, outputs, degenerateReasons, heldRunMs, releases };
+  });
+  closeHeldRun();
+  return { evaluations, outputs, degenerateReasons, heldRuns, heldRunMs, releases };
 }
 
 /** Hand-level gaps, from tracking transitions, with each channel's jump at the gap's two boundary frames. */
-function reacquisitionsOf(frames: readonly CollectedFrame[], side: BodySide): Reacquisition[] {
+function reacquisitionsOf(frames: readonly CollectedFrame[], side: BodySide, valid: readonly boolean[]): Reacquisition[] {
   const result: Reacquisition[] = [];
   let lastSolved: CollectedFrame | null = null;
+  let lastSolvedValid = false;
   let inGap = false;
   let released = false;
-  for (const frame of frames) {
+  frames.forEach((frame, index) => {
     const hand = frame.hands[side];
     if (hand.evaluation !== "solved") {
       if (lastSolved) {
         inGap = true;
         released ||= hand.output === "released";
       }
-      continue;
+      return;
     }
     if (inGap && lastSolved) {
       const before = lastSolved.hands[side].anglesDeg ?? {};
@@ -270,10 +304,12 @@ function reacquisitionsOf(frames: readonly CollectedFrame[], side: BodySide): Re
         channelsMeasured++;
         maxJumpDeg = Math.max(maxJumpDeg ?? 0, Math.abs(b - a));
       }
+      const lastSolvedMs = lastSolvedValid ? lastSolved.timestampMs : null;
+      const reacquiredMs = valid[index] ? frame.timestampMs : null;
       result.push({
-        lastSolvedMs: lastSolved.timestampMs,
-        reacquiredMs: frame.timestampMs,
-        gapMs: frame.timestampMs - lastSolved.timestampMs,
+        lastSolvedMs,
+        reacquiredMs,
+        gapMs: lastSolvedMs !== null && reacquiredMs !== null ? reacquiredMs - lastSolvedMs : null,
         released,
         maxJumpDeg,
         channelsMeasured,
@@ -281,9 +317,10 @@ function reacquisitionsOf(frames: readonly CollectedFrame[], side: BodySide): Re
       });
     }
     lastSolved = frame;
+    lastSolvedValid = valid[index]!;
     inGap = false;
     released = false;
-  }
+  });
   return result;
 }
 
@@ -292,6 +329,7 @@ export function measureHand(
   side: BodySide,
   settings: HandQualitySettings = DEFAULT_HAND_QUALITY_SETTINGS,
 ): HandQualityMeasurements {
+  const valid = validTimestamps(frames.map((frame) => frame.timestampMs));
   const channels: Record<string, ChannelMeasurements> = {};
   for (const channel of HAND_CHANNELS) channels[channel.key] = measureChannel(channelSamples(frames, side, channel.key), settings.channel);
 
@@ -315,7 +353,7 @@ export function measureHand(
   }
 
   return {
-    tracking: { ...trackingOf(frames, side), reacquisitions: reacquisitionsOf(frames, side) },
+    tracking: { ...trackingOf(frames, side, valid), reacquisitions: reacquisitionsOf(frames, side, valid) },
     fit: { hingeResidualDeg, extension },
     channels,
   };

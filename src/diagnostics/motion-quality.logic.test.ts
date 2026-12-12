@@ -4,8 +4,10 @@ import {
   DEFAULT_COMPARISON_SETTINGS,
   measureChannel,
   poolMeasurements,
+  MAX_LAG_STEPS,
   segmentChannel,
   summarizeChannel,
+  validTimestamps,
   type ChannelSample,
 } from "./motion-quality.logic";
 
@@ -14,6 +16,15 @@ const series = (times: readonly number[], f: (t: number) => number) => times.map
 const every = (stepMs: number, count: number) => Array.from({ length: count }, (_, i) => i * stepMs);
 const close = (values: readonly number[], expected: number) => values.forEach((v) => expect(v).toBeCloseTo(expected, 6));
 const times = (segments: ReturnType<typeof segmentChannel>["segments"]) => segments.map((s) => s.map((p) => p.t));
+
+describe("timestamp validity", () => {
+  it("accepts finite timestamps later than the last valid one, and nothing else", () => {
+    expect(validTimestamps([0, 50, Number.NaN, 100, 100, 90, 150, Number.POSITIVE_INFINITY, 200])).toEqual([
+      true, true, false, true, false, false, true, false, true,
+    ]);
+    expect(validTimestamps([Number.NaN, 5])).toEqual([false, true]);
+  });
+});
 
 describe("segment boundaries", () => {
   it("ends a segment at held and absent samples (tracking) and at invalid values (channel), counting each apart", () => {
@@ -164,8 +175,21 @@ describe("comparison of two versions of a channel", () => {
   });
 
   it("rejects settings that would never finish or mean nothing", () => {
-    for (const change of [{ lagStepMs: 0 }, { lagStepMs: -5 }, { lagStepMs: Number.NaN }, { maxLagMs: -1 }, { maxLagMs: Number.POSITIVE_INFINITY }, { minCoverage: 0 }, { minCoverage: 1.5 }]) {
+    for (const change of [
+      { lagStepMs: 0 },
+      { lagStepMs: -5 },
+      { lagStepMs: Number.NaN },
+      { lagStepMs: Number.MIN_VALUE }, // finite and positive, but 300 / it is infinite
+      { lagStepMs: 0.001 }, // 300,001 lags
+      { maxLagMs: 1e9, lagStepMs: 1 },
+      { maxLagMs: -1 },
+      { maxLagMs: Number.POSITIVE_INFINITY },
+      { minCoverage: 0 },
+      { minCoverage: 1.5 },
+    ]) {
       expect(() => compareChannels(baseline, baseline, { ...DEFAULT_COMPARISON_SETTINGS, ...change })).toThrow(RangeError);
     }
+    // The bound itself is accepted.
+    expect(() => compareChannels(baseline, baseline, { ...DEFAULT_COMPARISON_SETTINGS, maxLagMs: MAX_LAG_STEPS - 1, lagStepMs: 1 })).not.toThrow();
   });
 });

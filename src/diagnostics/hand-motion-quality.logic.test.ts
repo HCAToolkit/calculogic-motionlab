@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { HandMotionStage } from "../application/handMotionStage";
 import type { LandmarkObservation, PerceptionFrame } from "../perception/observations/landmarkObservations";
 import { POSES, handObservation, withWorldPoints } from "../testSupport/syntheticHand";
-import { HAND_CHANNELS, HandMotionQualityCollector, channelSamples, measureHand, type CollectedFrame, type HandFrame } from "./hand-motion-quality.logic";
+import { HAND_CHANNELS, HandMotionQualityCollector, MAX_COLLECTION_FRAMES, channelSamples, measureHand, type CollectedFrame, type HandFrame } from "./hand-motion-quality.logic";
 import { motionQualityReport, MOTION_QUALITY_REPORT_FORMAT } from "./hand-motion-quality.results";
 
 type LeftHand = "fist" | "flat" | "collapsed" | null;
@@ -164,7 +164,86 @@ describe("channel-level invalid values versus hand-level tracking", () => {
   });
 });
 
+describe("invalid timestamps across the report", () => {
+  const solvedAt = (angle: number, overrides: Record<string, number> = {}): HandFrame => ({
+    evaluation: "solved",
+    output: "solved",
+    anglesDeg: { ...Object.fromEntries(HAND_CHANNELS.map((c) => [c.key, angle])), ...overrides },
+  });
+  const held: HandFrame = { evaluation: "missing", output: "held" };
+  const frameAt = (index: number, timestampMs: number, left: HandFrame): CollectedFrame => ({
+    frameIndex: index,
+    timestampMs,
+    basis: "recorded",
+    missedSincePrevious: 0,
+    hands: { left, right: { evaluation: "missing", output: "released" } },
+  });
+  const context = {
+    createdAt: "t",
+    annotation: { label: "", note: "" },
+    provenance: null,
+    endedBy: "stopped" as const,
+    limit: { maxFrames: 100 },
+  };
+
+  it("measures durations from valid timestamps only, counts what it can't time, and keeps state counts", () => {
+    const frames = [
+      frameAt(0, 0, solvedAt(10)),
+      frameAt(1, 50, solvedAt(10)),
+      frameAt(2, Number.NaN, held), // run 1: no valid held timestamp
+      frameAt(3, 150, solvedAt(20)), // reacquisition 1: valid gap 50 -> 150
+      frameAt(4, 140, held), // goes back: invalid; run 2: no valid held timestamp
+      frameAt(5, 250, solvedAt(30)), // reacquisition 2: 150 -> 250
+      frameAt(6, 300, held), // run 3: 50 ms
+      frameAt(7, Number.POSITIVE_INFINITY, solvedAt(40)), // reacquisition 3: no valid end, so no gap duration
+      frameAt(8, 400, held), // run 4: the last solved frame had no valid time, so no duration
+      frameAt(9, 450, solvedAt(50)), // reacquisition 4: no valid start
+    ];
+    const report = motionQualityReport(frames, context);
+    expect(report.frames.invalidTimestamps).toBe(3);
+    expect(report.frames.intervalMs).toMatchObject({ count: 3, min: 50, max: 50 }); // 0-50, 250-300, 400-450
+    const t = report.hands.left.tracking;
+    expect(t.evaluations).toEqual({ solved: 6, degenerate: 0, missing: 4 });
+    expect(t.outputs).toEqual({ solved: 6, held: 4, released: 0 });
+    expect(t.heldRuns).toBe(4);
+    expect(t.heldRunMs).toMatchObject({ count: 1, min: 50, max: 50 });
+    expect(t.heldRunsWithoutDuration).toBe(3);
+    expect(t.reacquisitions).toBe(4);
+    expect(t.reacquisitionGapMs).toMatchObject({ count: 2, min: 100, max: 100 });
+    expect(t.reacquisitionsWithoutGapDuration).toBe(2);
+    expect(t.reacquisitionJumpDeg).toMatchObject({ count: 4, min: 10, max: 10 }); // jumps don't depend on time
+    expect(JSON.stringify(report)).not.toMatch(/-\d|NaN|Infinity|null,"max":-/);
+    expect(Object.values(report.hands.left.channels).every((c) => c.samples.invalidTimestamp === 3)).toBe(true);
+  });
+
+  it("exports how many channels each reacquisition jump was taken over", () => {
+    const frames = [
+      frameAt(0, 0, solvedAt(10)),
+      frameAt(1, 50, held),
+      frameAt(2, 100, solvedAt(40, { "index.PIP.flexion": Number.NaN })), // 18 of 19
+      frameAt(3, 150, held),
+      frameAt(4, 200, solvedAt(10)), // 18 of 19: the frame before the gap lacked index PIP
+      frameAt(5, 250, held),
+      frameAt(6, 300, solvedAt(70)), // 19 of 19
+      frameAt(7, 350, held),
+      frameAt(8, 400, { evaluation: "solved", output: "solved", anglesDeg: {} }), // none
+    ];
+    const t = motionQualityReport(frames, context).hands.left.tracking;
+    expect(t.reacquisitions).toBe(4);
+    expect(t.reacquisitionJumpChannels).toMatchObject({ count: 3, min: 18, max: 19 });
+    expect(t.reacquisitionsWithPartialJump).toBe(2);
+    expect(t.reacquisitionsWithoutJump).toBe(1);
+  });
+});
+
 describe("collection limit", () => {
+  it("rejects limits that would defeat the bound", () => {
+    for (const maxFrames of [Number.POSITIVE_INFINITY, Number.NaN, 0, -1, 2.5, MAX_COLLECTION_FRAMES + 1]) {
+      expect(() => new HandMotionQualityCollector({ maxFrames })).toThrow(RangeError);
+    }
+    expect(new HandMotionQualityCollector({ maxFrames: MAX_COLLECTION_FRAMES }).limit).toEqual({ maxFrames: MAX_COLLECTION_FRAMES });
+  });
+
   it("keeps no frames past its limit", () => {
     const stage = new HandMotionStage();
     const collector = new HandMotionQualityCollector({ maxFrames: 2 });

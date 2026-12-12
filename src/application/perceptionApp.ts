@@ -485,8 +485,14 @@ export class PerceptionApp {
    */
   startMotionQuality(limit: CollectionLimit = DEFAULT_COLLECTION_LIMIT): void {
     if (this.state.getState().motionQuality.status === "active") return this.fail("A motion-quality session is already running.");
+    let collector: HandMotionQualityCollector;
+    try {
+      collector = new HandMotionQualityCollector(limit);
+    } catch (error) {
+      return this.fail(`Motion-quality session not started: ${message(error)}`);
+    }
     const session: NonNullable<PerceptionApp["motionQualitySession"]> = {
-      collector: new HandMotionQualityCollector(limit),
+      collector,
       provenance: null,
       release: null,
     };

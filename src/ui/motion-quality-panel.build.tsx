@@ -65,7 +65,11 @@ export function MotionQualityPanel() {
         </button>
       )}
       {/* Building the report is synchronous, so it is offered only once the session has ended: never while perception runs for it. */}
-      <button disabled={motionQuality.status !== "complete"} onClick={() => void copyReport()}>
+      <button
+        disabled={motionQuality.status !== "complete"}
+        title="Building the report briefly blocks the page. If the camera or a replay is still running, stop it first when uninterrupted output matters."
+        onClick={() => void copyReport()}
+      >
         {copied ? "Copied" : "Copy report"}
       </button>
       <span>{status}</span>
