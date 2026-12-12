@@ -8,7 +8,7 @@ let index=0,shown=false,embed=false;
 const ids=lessons.map(l=>l.id),notice=document.getElementById('course-notice'),embedNote=document.getElementById('course-embed-note');
 // An embedding website's frame may be denied storage; say so in embed mode and offer the portable exports.
 const storageAvailable=(()=>{try{const k='motionlab-storage-check';localStorage.setItem(k,'1');localStorage.removeItem(k);return true;}catch{return false;}})();
-document.getElementById('course-embed-storage').textContent=storageAvailable?'In this embedded view, changes are kept by your browser for this website only and may be cleared.':'Your browser does not allow this embedded view to save changes, so they last only while the page is open.';
+document.getElementById('course-embed-storage').textContent=storageAvailable?'Your browser may keep changes made in this embedded view, but it may also keep them separately for each website or clear them.':'Your browser does not allow this embedded view to save changes, so they last only while the page is open.';
 document.getElementById('course-export').onclick=()=>roots.body.getElementById('export-character').click();
 for(const c of ArtistCourse.chapters){const group=document.createElement('optgroup');group.label=c.title;for(const lesson of c.lessons){const option=document.createElement('option');option.value=lesson.id;option.textContent=lesson.title;group.append(option);}select.append(group);}
 function show(i,{record=true}={}){index=Math.max(0,Math.min(lessons.length-1,i));shown=true;const lesson=lessons[index];for(const name of ['head','body'])document.getElementById(name+'-view').hidden=name!==lesson.area;
@@ -27,7 +27,8 @@ function route(){const r=CourseRoute.parse(location.hash,ids);
 addEventListener('hashchange',route);addEventListener('popstate',route);
 select.onchange=()=>show(lessons.findIndex(l=>l.id===select.value));document.getElementById('course-prev').onclick=()=>show(index-1);document.getElementById('course-next').onclick=()=>show(index+1);
 shared.subscribe((_,saved)=>{document.getElementById('sync-status').textContent=saved?'Character synced · head saved':'Character synced · current session';});
-const nav=document.querySelector('.top');const resize=()=>document.documentElement.style.setProperty('--tutorial-offset',`${nav.getBoundingClientRect().height+10}px`);resize();new ResizeObserver(resize).observe(nav);
+const nav=document.querySelector('.top');// Sticky lesson panels sit below the course bar only while the bar itself is sticky (it scrolls away on narrow screens).
+const resize=()=>document.documentElement.style.setProperty('--tutorial-offset',`${getComputedStyle(nav).position==='sticky'?nav.getBoundingClientRect().height+10:10}px`);resize();new ResizeObserver(resize).observe(nav);
 // Reuse existing renderer and controls; suppress duplicated legacy headings in the combined course.
 for(const root of Object.values(roots))root.querySelector('header').hidden=true;
 // Route once parsing finishes: content appended after this script (the licensing terms) can then be an anchor target.
