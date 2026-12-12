@@ -177,7 +177,7 @@ Tree: two advisory `TREE_UNEXPECTED_TOP_LEVEL_FOLDER` findings, `bridge/` and `d
 
 **After the head parameter and catalog modules:** canonical +2 (`head/parameters.knowledge.js`, `head/catalog.knowledge.js`); Tree unchanged.
 
-**After the artist course licensing notices:** legacy exception +1 (`artist-tutorial/LICENSING.md`, no role segment; kept as a conventional licensing filename), `LICENSE` not reported; Tree unchanged.
+**After the artist course licensing notices:** canonical +1 (`artist-tutorial/licensing.build.mjs`, which carries the full terms into the generated pages), legacy exception +1 (`artist-tutorial/LICENSING.md`, no role segment; kept as a conventional licensing filename), `LICENSE` not reported; Tree unchanged.
 
 **Findings for the validator** (MotionLab is its second consumer; these are evidence, raised in the validator repository, not changed here):
 - `AGENTS.md` and `CLAUDE.md` are agent-tooling files with required names, like `README.md`, but are not special cases. Whether they should be, and how `docs/` documents are meant to be named, is the validator's convention to decide.
