@@ -68,5 +68,9 @@ const originalOutline=`M${-a} ${-a} A${R} ${R} 0 0 1 ${a} ${-a} Q${a+2*bulge} 0 
  }
  return {R,a,sx,sy,region,top:-R*sy,chin:2*a*sy,height:(R+2*a)*sy,hinge:{x:hinge.x*sx,y:hinge.y*sy},outline:blend===0?originalOutline:outline,neckRoot};
  }
- return {R,a,defaults,regions,build};
+ // Station references for the guide overlay. In station mode they are the stations that define the outline. Otherwise
+ // they are candidate references: the same FaceContour construction, from the current station parameters, shown for
+ // inspection only. The active outline, ears, neck roots and profile are not changed by showing them.
+ function stationReferences(profile={}){const s={...defaults,...profile},m=build(s);return m.contour?{role:'defining',stations:m.contour.stations}:{role:'candidate',stations:FaceContour.build(s,m.region,a,R,m.sx,m.sy).stations};}
+ return {R,a,defaults,regions,build,stationReferences};
 })();

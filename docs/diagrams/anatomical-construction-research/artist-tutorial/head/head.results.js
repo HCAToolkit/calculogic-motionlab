@@ -1,5 +1,9 @@
 /* V4 SVG presentation, extracted without changing its paths. */
 const HeadFigures=(()=>{
+// Facial contour station guides (step 24). Stations that define the active outline are drawn as before; candidate
+// stations (original contour active) are hollow and lighter, so they never read as the outline's own construction.
+function stationGuides(s){const g='#b68b39',{role,stations}=HeadGeometry.stationReferences(s),candidate=role==='candidate';
+ return `<g data-layer="face-stations" data-station-role="${role}">${stations.map(q=>`<path d="M${-q.x} ${q.y} L${q.x} ${q.y}" stroke="${g}" stroke-width="0.9" fill="none" stroke-dasharray="${candidate?'1.5 2.5':'3 2'}"${candidate?' opacity=".75"':''}/>`+[-1,1].map(sign=>`<ellipse cx="${sign*q.x}" cy="${q.y}" rx="2.4" ry="2.4" stroke="${g}" stroke-width="1" fill="${candidate?'none':g}" data-station="${q.name}"/>`).join('')).join('')}</g>`;}
 function renderBaselineParts(s){const {R,a}=HeadGeometry;const C={magenta:'#c34593',teal:'#13858a',blue:'#456bd0',gold:'#b68b39',red:'#d34a44',ink:'#253646'};const on=n=>s.step>=n&&s.layers[n-1],m=C.magenta,t=C.teal,g=C.gold,r=C.red,b=C.blue,k=C.ink;let parts=[];const add=(n,markup)=>{if(on(n))parts.push(`<g data-layer="${n}">${markup}</g>`)};const path=(d,c=k,w=1.2,other='')=>`<path d="${d}" stroke="${c}" stroke-width="${w}" fill="none" ${other}/>`;const line=(x1,y1,x2,y2,c=k,w=1.2,other='')=>path(`M${x1} ${y1} L${x2} ${y2}`,c,w,other);const circle=(x,y,rr,c=t,w=1.6,fill='none')=>`<circle cx="${x}" cy="${y}" r="${rr}" stroke="${c}" stroke-width="${w}" fill="${fill}"/>`;const rect=(x,y,w,h,c=t,sw=1.4,fill='none')=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" stroke="${c}" stroke-width="${sw}" fill="${fill}"/>`;const diamond=v=>`M0 ${-v} L${v} 0 L0 ${v} L${-v} 0 Z`;const both=fn=>[-1,1].map(fn).join('');const ey=s.eyeY==='exact'?a-R/2:a*Number(s.eyeY),ew=2*a/s.eyeWidth,my=a+a*s.mouth/100,bulge=(R-a)*s.bulge/100;
 add(15,both(q=>line(q*a/2,-a,q*a/2,2*a,b,.8)));add(16,[-.75,-.25,.25,.75].map(q=>line(q*a,-a,q*a,2*a,b,.75)).join(''));
 if(s.fine&&s.step>=16)parts.push(`<g data-layer="fine">${[-.875,-.625,-.375,-.125,.125,.375,.625,.875].map(q=>line(q*a,-a,q*a,2*a,b,.55,'stroke-dasharray="2 2" opacity=".5"')).join('')}</g>`);
@@ -27,6 +31,7 @@ add(23,s.featureMode==='detailed'?FeatureFigures.face(s,HeadGeometry.regions(s))
 // Ear attachment owns the anchor. The jaw owns the local transition; the cranium and ear remain independent.
 const model=HeadGeometry.build(s);
 add(24,path(model.outline,k,2,earMask+` data-part="face-outline" data-hinge-x="${model.hinge.x/model.sx}" data-hinge-y="${model.hinge.y/model.sy}"`));
+if(s.contourStations&&s.step>=24)parts.push(stationGuides(s));
 // Draw ears last so overlapping contour lines cannot obscure the attachment.
 if(earsVisible)parts.push(`<g data-layer="13" data-part="ears">${both(q=>path(earShape(q),k,1.35)+path(earDetail(q),k,.9)+(s.featureMode==='detailed'?detailedEar(q).extra:''))}</g>`);
 // Labels are outside the transformed geometry. Expand the viewBox for all supported aspect ratios.
@@ -46,7 +51,7 @@ function renderDevelopmentParts(s){
  const rect=(x,y,w,h,c=t,sw=1.4,fill='none')=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" stroke="${c}" stroke-width="${sw}" fill="${fill}"/>`;
  const both=fn=>[-1,1].map(fn).join('');
  // Retain all original exact scaffolding as the construction basis, not as adjusted facial boundaries.
- const original=renderBaselineParts({...s,ear:false,embeddedEars:false,fine:false,layers:s.layers.map((l,i)=>i<12&&l)}).parts;
+ const original=renderBaselineParts({...s,ear:false,embeddedEars:false,fine:false,contourStations:false,layers:s.layers.map((l,i)=>i<12&&l)}).parts;
  const earVisible=(on(13)||s.embeddedEars)&&s.ear,earBase=(R-a)/2,earShift=(R-a)*(s.earOut/100-.5),earDy=a*s.earHeight/100;
  const E=(q,u,w)=>pt(x(q*(u+earShift))+q*(model.contour?.earOffset||0),y(w+earDy));
  const originalEarShape=q=>`M${E(q,a+earBase-4,0)} C${E(q,a+earBase+17,-6)} ${E(q,a+earBase+16,a*.35)} ${E(q,a+earBase+7,a*.65)} Q${E(q,a+earBase+3,a+4)} ${E(q,a-3,a)} Q${E(q,a+earBase-7,a*.48)} ${E(q,a+earBase-4,0)} Z`;
@@ -80,9 +85,7 @@ function renderDevelopmentParts(s){
  const mouth=path(`M${M(-a/2,0)} Q${M(-a*.16,-a*.15)} ${M(0,-a*.08)} Q${M(a*.16,-a*.15)} ${M(a/2,0)} Q${M(0,a*.23)} ${M(-a/2,0)} Z`,k,1.3)+path(`M${M(-a/2,0)} Q${M(-a*.24,a*.035)} ${M(0,0)} Q${M(a*.24,a*.035)} ${M(a/2,0)}`,r,1.8)+path(`M${P(-a*.2,a*5/3)} Q${P(0,a*5/3-3)} ${P(a*.2,a*5/3)}`,k,.9);
  add(23,s.featureMode==='detailed'?FeatureFigures.face(s,v):eyeMarkup+nose+mouth);
  add(24,path(model.outline,k,2,mask+` data-part="face-outline" data-hinge-x="${model.hinge.x/sx}" data-hinge-y="${model.hinge.y/sy}"`));
- if(model.contour&&s.contourStations&&s.step>=24){
-   parts.push(`<g data-layer="face-stations">${model.contour.stations.map(q=>line(-q.x,q.y,q.x,q.y,g,.9,'stroke-dasharray="3 2"')+both(sign=>ellipse(sign*q.x,q.y,2.4,2.4,g,1,g))).join('')}</g>`);
- }
+ if(s.contourStations&&s.step>=24)parts.push(stationGuides(s));
  if(earVisible)parts.push(`<g data-layer="13" data-part="ears">${both(q=>path(earShape(q),k,1.35)+path(earDetail(q),k,.9)+(s.featureMode==='detailed'?detailedEar(q).extra:''))}</g>`);
  const labels=on(14)?[[v.hairline,'Hairline'],[v.brow,'Brow'],[v.nose,'Nose base'],[v.chin,'Chin']].map(([w,n])=>`<text x="${half*sx+40}" y="${w*sy+3}" font-size="10" fill="${k}">${n}</text>`).join(''):'';
  return {parts:parts.join(''),labels,sx,sy};
