@@ -39,4 +39,12 @@ describe("checkProviderRef", () => {
       expect(JSON.stringify(result)).not.toContain(MARKER);
     }
   });
+
+  it("refuses a configuration number that JSON read as non-finite", () => {
+    const text = JSON.stringify({ ...valid, provenance: { ...provenance, configuration: { delegate: "GPU", numThreads: 0 } } }).replace('"numThreads":0', '"numThreads":1e400');
+    const parsed = JSON.parse(text);
+    expect(parsed.provenance.configuration.numThreads).toBe(Infinity);
+    expect(checkProviderRef(parsed)).toEqual({ ok: false, error: "the provider description's provenance.configuration must hold only text, finite numbers and booleans." });
+    expect(checkProviderRef(JSON.parse(text.replace("1e400", "4"))).ok).toBe(true);
+  });
 });

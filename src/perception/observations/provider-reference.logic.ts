@@ -17,6 +17,8 @@ type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
 const isText = (v: unknown): v is string => typeof v === "string" && v.length > 0;
 const isSha256 = (v: unknown): boolean => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
+/** JSON.parse reads an out-of-range number such as 1e400 as Infinity; it would be misleading report metadata. */
+const isConfigurationValue = (v: unknown): boolean => typeof v === "string" || typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v));
 const VERIFICATIONS = new Set<string>(["verified", "custom-unverified"] satisfies ProviderProvenance["modelAsset"]["verification"][]);
 
 function provenanceProblem(value: unknown): string | null {
@@ -32,8 +34,8 @@ function provenanceProblem(value: unknown): string | null {
   if (modelAsset.verification === "verified" && modelAsset.expectedSha256 !== modelAsset.sha256) {
     return "provenance.modelAsset is marked verified but its hash isn't the expected one";
   }
-  if (!isObj(configuration) || !Object.values(configuration).every((v) => ["string", "number", "boolean"].includes(typeof v))) {
-    return "provenance.configuration must hold only text, numbers and booleans";
+  if (!isObj(configuration) || !Object.values(configuration).every(isConfigurationValue)) {
+    return "provenance.configuration must hold only text, finite numbers and booleans";
   }
   return null;
 }

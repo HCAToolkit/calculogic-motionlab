@@ -112,7 +112,9 @@ describe("offline motion-quality runner", () => {
     const clip = writeClip("clip-a");
     const before = snapshot(clip);
     expect(runOfflineMotionQuality([clip, "--out", join(clip, "..reports")], io(), REVISION)).toBe(2);
-    symlinkSync(clip, join(root, "alias"), "dir");
+    // A directory junction on Windows: unlike a directory symbolic link it needs neither Developer Mode nor
+    // elevation. Node ignores the type elsewhere and makes a symbolic link. Both resolve through realpath.
+    symlinkSync(clip, join(root, "alias"), process.platform === "win32" ? "junction" : "dir");
     expect(runOfflineMotionQuality([clip, "--out", join(root, "alias", "reports")], io(), REVISION)).toBe(2);
     // The clip given through the alias, the output in the real folder.
     expect(runOfflineMotionQuality([join(root, "alias"), "--out", join(clip, "reports")], io(), REVISION)).toBe(2);

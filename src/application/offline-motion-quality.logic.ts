@@ -46,7 +46,9 @@ export const MAX_MANIFEST_BYTES = 64 * 1024 * 1024;
  * (whose lines can follow the committed ones in a partial clip). The file is
  * read as one string, so it is also capped under JavaScript's string length
  * limit (about 512 MiB): with a face mesh that is about 8,600 frames, below
- * the frame limit. Larger clips are refused, never truncated.
+ * the frame limit. Larger clips are refused, never truncated. This bounds
+ * the input's size, not the heap the analysis uses (parsing and keeping the
+ * observations take more), so it guarantees no processing capacity.
  */
 export const MAX_OBSERVATION_BYTES_PER_LINE = 256 * 1024;
 export const MAX_OBSERVATION_FILE_BYTES = 500 * 1024 * 1024;
