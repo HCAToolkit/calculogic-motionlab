@@ -6,7 +6,9 @@
  * on the segment axis, and extends distally along that axis. Width and length never move the tip. Containment of the
  * joint is reported, not enforced.
  * Stages: construct (joints and anchored masses), relate (belt outlines, crossings, contacts, intersections, corners and
- * candidate segments) and select (which candidates are drawn for an explicit planar overlap order at the middle joint). */
+ * candidate segments) and select (which candidates are drawn for an explicit planar overlap order at the middle joint).
+ * A resolved exterior with no crease (outlines that do not cross, or a straight chain) is a valid result; `problems` holds
+ * only genuine failures, such as a region outline or exterior trace that cannot be resolved. */
 const LimbConstruction=(()=>{
  const P=(x,y)=>({x,y}),sub=(p,q)=>P(p.x-q.x,p.y-q.y),add=(p,q)=>P(p.x+q.x,p.y+q.y),mul=(p,s)=>P(p.x*s,p.y*s),dot=(p,q)=>p.x*q.x+p.y*q.y,cross=(p,q)=>p.x*q.y-p.y*q.x,norm=p=>Math.hypot(p.x,p.y),unit=p=>mul(p,1/norm(p));
  const TAU=2*Math.PI,wrap=t=>((t%TAU)+TAU)%TAU,dir=phi=>P(Math.cos(phi),Math.sin(phi));
@@ -35,8 +37,9 @@ const LimbConstruction=(()=>{
   const masses=Object.fromEntries(spec.regions.map((g,i)=>[g.name,anchored(i===0?s0:s1,joints[spec.joints[i].id],g.length,g.halfWidth)]));
   const seating=spec.regions.map((g,i)=>[g.name,spec.joints[i].id]).map(([mass,joint])=>{const m=masses[mass],j=joints[joint],min=containmentHalfWidth(m,j);const contained=min!==null&&m.b>=min,within=!contained&&contains(j,m);return {mass,joint,halfWidth:m.b,containmentHalfWidth:min,contains:contained,relationship:contained?'mass contains joint':within?'mass within joint':'boundaries intersect',crossings:boundaryCrossings(j,m).filter(at=>norm(sub(at,m.tip))>1e-6)};});
   // The inner side of the bend is the rotational side the distal segment turns toward; `inner` is that side as a unit normal per segment.
-  const turn=Math.sign(cross(s0.u,s1.u))||1,toward=u=>mul(P(-u.y,u.x),turn);
-  return {joints,masses,seating,inner:{[spec.regions[0].name]:toward(s0.u),[spec.regions[1].name]:toward(s1.u)}};
+  // A straight chain (the segments exactly collinear) has no inner side: `inner` is null and no crease is derived.
+  const c=cross(s0.u,s1.u),bend=Math.atan2(c,dot(s0.u,s1.u))*180/Math.PI,turn=Math.sign(c),toward=u=>mul(P(-u.y,u.x),turn);
+  return {joints,masses,seating,bend,inner:turn?{[spec.regions[0].name]:toward(s0.u),[spec.regions[1].name]:toward(s1.u)}:null};
  }
 
  // Pieces are lines or arcs on a shape (t0 and signed sweep). Each can be evaluated, split and reversed.
@@ -110,11 +113,18 @@ const LimbConstruction=(()=>{
   const trace=traceUnion(upperHull,foreHull);
   if(trace.problem){problems.push(trace.problem);return base;}
   const crossings=trace.switches.filter(w=>w.kind==='crossing');
-  if(!crossings.length){problems.push(`The ${g0.title} and ${g1.title} outlines do not cross, so there is no crease to derive.`);return base;}
+  const ids={},exterior=trace.exterior.map(q=>{ids[q.id]=(ids[q.id]||0)+1;return {...q,id:ids[q.id]>1?`${q.id}#${ids[q.id]}`:q.id,source:q.id,role:'exterior',shared:!!q.shared};});
+  // Corners: the turn between consecutive exterior pieces. Belt joins and shared arcs are smooth; a crossing turns sharply.
+  const corners=exterior.map((q,i)=>{const next=exterior[(i+1)%exterior.length],a=pieceDir(q,1),b=pieceDir(next,0);return {at:q.to,between:[q.id,next.id],turn:Math.atan2(cross(a,b),dot(a,b))*180/Math.PI};});
+  const outlines=[`${g0.title} outline`,`${g1.title} outline`];
+  // A resolved exterior without a crease is a valid construction, not a failure: the outlines may not cross at all (for
+  // example, both retain the middle joint's arc on each side), or the chain may be straight, with no inner side to crease.
+  const none=reason=>{trace.switches.forEach((w,i)=>intersections.push({id:w.kind==='crossing'?`${j1}-crossing-${i+1}`:`shared-${w.from}-${w.to}`,at:w.at,of:outlines,kind:w.kind}));return {...base,innerCrease:null,crease:{derived:false,reason},exterior,segments:exterior,corners};};
+  if(!crossings.length)return none(`The ${g0.title} and ${g1.title} outlines do not cross, so there is no crease.`);
+  if(!inner)return none(`The ${g0.title} and ${g1.title} segments are collinear, so there is no inner side to crease.`);
   // The inner crossing is the crease at the inside of the bend.
   const bend=add(inner[g0.name],inner[g1.name]),X=crossings.slice().sort((p,q)=>dot(sub(q.at,joints[j1].c),bend)-dot(sub(p.at,joints[j1].c),bend))[0];
-  for(const w of trace.switches)intersections.push({id:w===X?'inner-crease':w.kind==='crossing'?`outer-${j1}`:`shared-${w.from}-${w.to}`,at:w.at,of:[`${g0.title} outline`,`${g1.title} outline`],kind:w.kind});
-  const ids={},exterior=trace.exterior.map(q=>{ids[q.id]=(ids[q.id]||0)+1;return {...q,id:ids[q.id]>1?`${q.id}#${ids[q.id]}`:q.id,source:q.id,role:'exterior',shared:!!q.shared};});
+  for(const w of trace.switches)intersections.push({id:w===X?'inner-crease':w.kind==='crossing'?`outer-${j1}`:`shared-${w.from}-${w.to}`,at:w.at,of:outlines,kind:w.kind});
   // Crease candidates continue each outline past the inner crossing, inside the other region, to the end of the piece it was on.
   // The trace arrives on one outline and leaves on the other: the arriving outline continues forward, the leaving one backward.
   // A candidate stops where it leaves the other region again, if that happens before its piece ends.
@@ -122,9 +132,7 @@ const LimbConstruction=(()=>{
   const arriving=X.fromPiece,leaving=X.toPiece,ahead=inside(subPiece(arriving.hull.pieces[arriving.index],arriving.s,1),leaving.hull),behind=inside(reversed(subPiece(leaving.hull.pieces[leaving.index],0,leaving.s)),arriving.hull);
   const continuation={[arriving.hull.name]:ahead,[leaving.hull.name]:behind};
   const creases=chain.regions.map(g=>({...continuation[g.name],source:continuation[g.name].id,id:`crease-${g.name}`,role:g.name,relationship:'crease'}));
-  // Corners: the turn between consecutive exterior pieces. Belt joins and shared arcs are smooth; a crossing turns sharply.
-  const corners=exterior.map((q,i)=>{const next=exterior[(i+1)%exterior.length],a=pieceDir(q,1),b=pieceDir(next,0);return {at:q.to,between:[q.id,next.id],turn:Math.atan2(cross(a,b),dot(a,b))*180/Math.PI};});
-  return {...base,innerCrease:X.at,exterior,segments:[...exterior,...creases],corners};
+  return {...base,innerCrease:X.at,crease:{derived:true,reason:null},exterior,segments:[...exterior,...creases],corners};
  }
 
  // 3. Visibility. The form nearer the viewer keeps its boundary through the crease; the farther form's line stops at it.
