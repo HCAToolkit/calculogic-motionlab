@@ -1,4 +1,4 @@
-import { DEFAULT_HOLD, HandHoldPolicy, type HandOutput } from "../motion/hand/tracking/handHoldPolicy";
+import { DEFAULT_HOLD, HandHoldPolicy, type HandHoldOptions, type HandOutput } from "../motion/hand/tracking/handHoldPolicy";
 import { evaluateHand, type HandEvaluation } from "../motion/hand/tracking/handTracking";
 import type { BodySide, HandLandmarkObservation, PerceptionFrame } from "../perception/observations/landmarkObservations";
 
@@ -26,6 +26,11 @@ export class HandMotionStage {
   private latestSnapshot: HandMotionSnapshot | null = null;
 
   constructor(private readonly policy = new HandHoldPolicy(DEFAULT_HOLD)) {}
+
+  /** The hold policy's settings, recorded with motion-quality reports. */
+  get hold(): HandHoldOptions {
+    return this.policy.options;
+  }
 
   get latest(): HandMotionSnapshot | null {
     return this.latestSnapshot;

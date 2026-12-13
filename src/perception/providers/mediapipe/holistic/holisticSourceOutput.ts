@@ -1,5 +1,7 @@
 import type { HolisticLandmarkerResult } from "@mediapipe/tasks-vision";
 
+/** The provider identity Holistic results are recorded under. */
+export const HOLISTIC_PROVIDER_ID = "mediapipe.holistic";
 export const HOLISTIC_SOURCE_FORMAT = "mediapipe.holistic-landmarker-result/v1";
 
 /**

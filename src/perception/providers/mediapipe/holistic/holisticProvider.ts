@@ -4,8 +4,8 @@ import type { PerceptionFrame, ProviderProvenance, ProviderRef } from "../../../
 import type { PerceptionCapability, PerceptionProvider } from "../../../perceptionProvider";
 import { loadModelAsset, verifyModelAsset, type ModelAssetPolicy } from "../modelAsset";
 import { loadVisionRuntime, type InferenceDelegate } from "../visionRuntime";
-import { HOLISTIC_SOURCE_FORMAT, toHolisticSourceOutput, type HolisticSourceOutput } from "./holisticSourceOutput";
-import { normalizeHolisticOutput } from "./normalizeHolisticOutput";
+import { holisticPerceptionFrame } from "./holistic-perception-frame.logic";
+import { HOLISTIC_PROVIDER_ID, toHolisticSourceOutput, type HolisticSourceOutput } from "./holisticSourceOutput";
 
 /** Pinned to model version 1 rather than `latest`, so results stay reproducible. */
 export const HOLISTIC_MODEL = {
@@ -29,7 +29,7 @@ export class HolisticProvider implements PerceptionProvider<HolisticSourceOutput
   private lastTimestampMs = -Infinity;
 
   constructor(private readonly options: HolisticProviderOptions) {
-    this.currentRef = { id: "mediapipe.holistic", model: `holistic_landmarker float16 v1 (${options.delegate})` };
+    this.currentRef = { id: HOLISTIC_PROVIDER_ID, model: `holistic_landmarker float16 v1 (${options.delegate})` };
     this.capabilities = options.outputFaceBlendshapes
       ? ["body-landmarks", "hand-landmarks", "face-landmarks", "face-blendshapes"]
       : ["body-landmarks", "hand-landmarks", "face-landmarks"];
@@ -96,15 +96,7 @@ export class HolisticProvider implements PerceptionProvider<HolisticSourceOutput
     const result = this.landmarker.detectForVideo(frame.image, frame.timestampMs);
     const inferenceMs = performance.now() - started;
 
-    const output = toHolisticSourceOutput(result);
-    return {
-      frameIndex: frame.index,
-      timestampMs: frame.timestampMs,
-      provider: this.currentRef,
-      inferenceMs,
-      observations: normalizeHolisticOutput(output, this.currentRef, frame.index, frame.timestampMs),
-      source: { format: HOLISTIC_SOURCE_FORMAT, output },
-    };
+    return holisticPerceptionFrame(toHolisticSourceOutput(result), this.currentRef, frame, inferenceMs);
   }
 
   close(): void {

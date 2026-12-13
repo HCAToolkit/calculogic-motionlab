@@ -634,7 +634,7 @@ Issue #29. These diagnostics measure hand motion quality before any smoothing is
 | Held or absent hand | observed tracking discontinuity | ends the segment; a hand-level reacquisition when tracking resumes |
 | Invalid channel value (a solved hand whose angle is missing or not finite) | channel-level discontinuity | ends that channel's segment only; counted per channel; not tracking loss |
 | Invalid timestamp (not finite, or not after the last valid one) | broken precondition | the sample is left out and ends the segment, so it never enters an interval, a derivative or a fit; counted. The same rule (`validTimestamps`) applies to frame intervals, hold durations and gap durations: a duration without valid timing at both ends is counted as missing, never made up, and counts of tracking states don't depend on timing |
-| Source frames reported skipped | missed observation opportunities | doesn't end the segment; the interval is measured as it is and counted as spanning skipped frames |
+| Missed observation opportunities: source frames reported skipped, and, offline, frames the recorder left out | fewer observations, not a tracking loss | doesn't end the segment; the interval is measured as it is and counted as spanning missed frames |
 | Long or irregular interval | reduced temporal evidence | doesn't end the segment; speeds and accelerations use the actual interval |
 | Source boundary | a separate measurement | the session ends; it never spans two sources |
 
@@ -661,12 +661,12 @@ Nothing produces a filtered channel yet, so the session report doesn't use the c
 - *fit and anatomy:* hinge residual per finger, the share of fresh frames with each finger joint extended beyond 10°, degenerate reconstructions by reason;
 - *channels:* the measurements above, per channel and pooled.
 
-The session also reports all frame intervals, source frames reported skipped, and the timestamp basis of the frames (camera capture, callback arrival or recorded). The report carries fixed interpretation notes that say what each measurement establishes and what it doesn't.
+The session also reports all frame intervals, the analysed frames' source misses (`sourceMissed`) and recorder omissions (`recorderSkipped`, always 0 in the app), and the timestamp basis of the frames (camera capture, callback arrival or recorded). The report carries fixed interpretation notes that say what each measurement establishes and what it doesn't.
 
-**Time and determinism.** Every measurement uses the session timeline (`timestampMs`): camera capture time live, where the camera reports it, and the recorded timestamps on replay. The measurements are a pure function of the collected frames, so the same frames always give the same report. Frame replay feeds identical inputs, but inference can still differ between GPUs; CPU is the repeatable baseline. Replaying recorded raw observations directly, the clip format's second boundary, would remove inference from the comparison; it is not built.
+**Time and determinism.** Every measurement uses the session timeline (`timestampMs`): camera capture time live, where the camera reports it, and the recorded timestamps on replay. The measurements are a pure function of the collected frames, so the same frames always give the same report. Frame replay feeds identical inputs, but inference can still differ between GPUs; CPU is the repeatable baseline. Analysing recorded raw observations directly, the clip format's second boundary, removes inference from the comparison: see "Offline analysis of recorded observations" below.
 
 **Session** (`PerceptionApp`, the Motion quality panel). The owner starts a session; it collects from the next processed frame until it is stopped, its source ends or fails, or it reaches its collection limit, and the report says which. It never spans two sources. A session started while no frames arrive stays armed, also across a source that ends without delivering a frame, and ends with the first source it measures.
-- *Provenance* (source kind and conditions, provider model, runtime, model hash and verification, delegate, face blendshapes) is captured at the session's first collected frame and kept with the session, so a later change of delegate or source doesn't change a finished report. Provider options can only change while no source runs, so the captured provenance holds for every collected frame.
+- *Provenance* (the source's kind and conditions; the inference that produced the observations: the provider's identity and model, and its provenance as the provider describes it, with runtime, model asset and inference configuration such as delegate and face blendshapes) is captured at the session's first collected frame and kept with the session, so a later change of delegate or source doesn't change a finished report. Provider options can only change while no source runs, so the captured provenance holds for every collected frame.
 - *Ownership of its cost:* collection runs as its own pipeline responsibility, `motion-quality`, subscribed only while the session collects. It reads the hand motion stage's result after `motion-output` ran for the same frame. A perception benchmark therefore times it apart from motion output.
 - *Resources:* a session keeps at most 5,400 frames by default (about 6 minutes at 15 processed frames per second, 13.6 at 6.6), then ends with `frame-limit`. The collector, which owns the bound, accepts only a whole number of frames from 1 to 18,000 (the largest scale measured); the start command reports anything else as an error and starts nothing. It keeps derived angles only: no landmarks, per-frame data in the report or images. The frames stay in memory until the next session starts.
 - *Report cost:* building the report is synchronous, so the panel offers it only once the session has ended. Ending the session doesn't stop the source: if the camera or a replay is still running, perception and VMC output keep going, and building the report briefly blocks them (about 0.4 s at the default limit, as measured below). When uninterrupted runtime behaviour matters, for example during a stream or a benchmark, stop the source before copying the report.
@@ -679,7 +679,77 @@ Measured in a Linux container (Node 22, synthetic hands, both hands solved every
 
 Motion output values are tested identical with and without a session. Runtime cost in the browser is measured by a benchmark session (the `motion-quality` responsibility), not assumed.
 
-**Not in this slice:** the One Euro filter and its parameters, interpolation, landmark filtering, rotation-aware filtering, raw-observation replay, body and face channels, report persistence, clip format changes and a worker for report generation. The settings above (±150 ms, 30°/s, 500 ms, 10°, the comparison's 300 ms, 5 ms and 50%, the 5,400-frame limit) are starting values for the investigation, recorded in every report, not tuned conclusions.
+**Not in the session slice (#29):** the One Euro filter and its parameters, interpolation, landmark filtering, rotation-aware filtering, raw-observation replay (now analysed offline, below), body and face channels, report persistence, clip format changes and a worker for report generation. The settings above (±150 ms, 30°/s, 500 ms, 10°, the comparison's 300 ms, 5 ms and 50%, the 5,400-frame limit) are starting values for the investigation, recorded in every report, not tuned conclusions.
+
+**Report version 2.** Three concerns are kept apart, each meaningful on its own:
+- `provenance.source`: where the analysed frames came from: `camera` or `replay` with its conditions (in the app), or `recorded-observations` with the clip's description (offline);
+- `provenance.inference`: what produced the observations: `provider` (`id` and `model`) and `provenance`, the provider's own description unchanged (runtime name and version; model asset URL, SHA-256, byte length, verification and expected hash; inference configuration such as delegate, running mode and face blendshapes), recorded once and not copied into other fields. `provenance` is null when the provider described none (unknown, not invalid). Offline, this is the recording's original inference, read from the clip, not the machine the analysis runs on. A recorded clip's capture dimensions are in its source description (`provenance.source.clip.capture`);
+- `analysis`: how the observations were analysed: `mode` (`in-app` or `offline`), the code `revision` when it is known (`{ commit, modified }`, where `modified` says the working tree differed from the commit; null when unknown, and never replaced by a package version), and the hand stage's hold duration. The measurement settings stay in `settings`.
+
+In-app reports record no revision yet. Version 1 reports had `provenance.provider`, `delegate` and `faceBlendshapes` at the top of `provenance` and no `analysis`; they are not converted.
+
+### Offline analysis of recorded observations
+
+Issue #33. A local Node runner produces the same report from a clip's recorded provider observations (`raw-observations.jsonl`), without inference, images or the browser. It is the first consumer of the clip format's second replay boundary (raw observations → normalization and solvers). It exists so that later filter and solver experiments run on a fixed input population, and so that one recording can be analysed many times, cheaply and identically.
+
+| Experiment | Fixed input | What varies | Path |
+|---|---|---|---|
+| Temporal filtering (later) | recorded observations | filter and parameters | offline runner |
+| Solver evaluation | recorded observations | reconstruction or solver | offline runner |
+| CPU against GPU | recorded images | inference delegate | image replay in the app; independent, not a prerequisite for filtering |
+| Capture and processing | live camera | hardware, configuration | live sessions, perception benchmark |
+| Interpolation (later) | solved poses | interpolation | later |
+
+The report's `provenance` and `analysis` keep these apart; nothing relies on naming conventions.
+
+**One path, no second interpretation.** Ownership stays where it is:
+
+| Part | Owner | Role |
+|---|---|---|
+| Reading the observations against the manifest | `recording/recorded-observations.logic.ts` | the clip format's contract: which records are committed and correspond to which frame; envelope and provider compatibility |
+| Checking the provider's payload | `perception/providers/mediapipe/holistic/holistic-recorded-output.logic.ts` | Holistic-specific structure, with the Holistic interpretation |
+| Turning a payload into a `PerceptionFrame` | `perception/providers/mediapipe/holistic/holistic-perception-frame.logic.ts` | the same function live inference uses; it loads no runtime, touches no browser API and runs no inference |
+| Hand stage, collector, report | `application/handMotionStage.ts`, `diagnostics/` | unchanged; the same objects and calls as an in-app session |
+| Checking a recorded provider description | `perception/observations/provider-reference.logic.ts` | provider-independent: the `ProviderRef` contract, read from disk |
+| Coordinating one clip | `application/offline-motion-quality.logic.ts` | pure, in two steps: preparing the clip from its manifest alone (manifest, provider and size checks), then reader, payload check, frame assembly, a fresh hand stage and collector, report |
+| Files, command line, fingerprints, revision | `scripts/offline-motion-quality.host.ts` | the Node boundary; typechecked by `tsconfig.scripts.json` within `npm run typecheck`, with Node types. It also includes the DOM type library, only because shared contracts it imports name browser types (for example `HTMLVideoElement` in `capture/capturedFrame.ts`); nothing it runs uses them |
+
+**Which records are analysed.** The manifest defines the clip's committed frames, as the clip format says. The first line of `raw-observations.jsonl` belongs to the first committed frame, and so on, in capture order:
+- every committed frame needs a valid record whose `frameIndex` and `timestampMs` equal its manifest entry's, whose `provider` equals the manifest's provider (identity, runtime, model asset and configuration) and whose `sourceFormat` equals the manifest's. A clip without recorded observations, with fewer lines than committed frames, or with any mismatch is refused, and the refusal names the line and the field, never the recorded values;
+- lines after the committed ones (for example from frames abandoned in a partial clip) are not part of the clip. They are not read, and the report counts them (`excludedObservationLines`), so a recoverable partial clip is analysed over its committed frames;
+- the Holistic payload is checked before it is interpreted. An empty detection list (no hand, no face) is a valid, structurally missing observation and analysed as one; a payload that is not the recorded structure (a field that isn't a list, a landmark without finite coordinates) is malformed data, and the clip is refused;
+- only `mediapipe.holistic-landmarker-result/v1` is understood; another format is refused;
+- the provider description is checked before it is trusted, against the `ProviderRef` contract: an `id` and a `model`; when provenance is present, a runtime name and version, a model asset with URL, SHA-256 hash, byte length and a known verification (a `verified` asset's hash equals its expected hash), and a configuration of text, finite numbers and booleans only. Absent provenance stays unknown; malformed provenance is refused. The manifest and the records agreeing is not enough: a description they share is checked the same way;
+- Holistic's interpretation applies only when the provider is `mediapipe.holistic` and the format is Holistic's. Observations in Holistic's format that name another provider are refused, not interpreted as Holistic.
+
+**Errors are privacy-safe.** A refusal names files, lines and fields, never a value read from the clip. The manifest validator's format and version messages quote the supplied value for replay in the app; the offline path replaces those two with fixed messages and passes the validator's others, which name fields only.
+
+**Timeline and missed opportunities.** The analysed timeline is the recorded one: each frame's `timestampMs`, with basis `recorded`, as in image replay. The frames' original basis (for example `source-capture`) is kept in the clip's provenance. Two kinds of missing observation are kept separate:
+- `sourceMissedBefore`: frames the camera presented that perception never saw;
+- `recorderSkippedBefore`: frames perception saw but the recorder left out. Live, the hand stage processed those; offline they don't exist.
+
+The report's `frames.sourceMissed` keeps its meaning (source misses only) and `frames.recorderSkipped` counts recorder omissions in the analysed population. Channel measurements count an interval as spanning missed frames when either kind lies inside it, because offline both are missing observations. Clip-wide accounting, including trailing counts after the last committed frame and abandoned frames, is reported separately under the clip's provenance; it is not the analysed population.
+
+**Equivalence with an in-app session** holds for the same observations *from the same initial hand state*. Offline analysis starts every clip with no hold. A live session, or the recording it is compared with, can start while the hand stage already holds a hand seen just before (the stage runs whenever the source does), and then its first frames are held where offline they are missing. Compare sessions that start without hold state, for example with no hand in view.
+
+**Known divergence from the live run:** when a clip has recorder skips, the hold policy offline sees longer gaps than it did live, so held and released decisions can differ. The skip counts make this visible. Image replay is unchanged: it still reports no missed frames.
+
+**Clip boundaries and resources.** Each clip gets a fresh hand stage and collector: no hold or measurement state carries from one clip to the next. The collector's largest limit (18,000 frames) is the analysis limit; a clip with more committed frames is refused rather than analysed in part. The report gives the committed and analysed frame counts.
+
+**Input-size policy.** Sizes are checked before data is loaded, in order: the manifest file (at most 64 MiB), then the manifest's committed frame count against the analysis limit, then the observation file's size against the clip's own limit, and only then is the observation file read. The clip's limit is 256 KiB per line for the committed frames and the most frames that could have been outstanding (`capture.maxPendingFrames`), about four times a real Holistic line with a face mesh (about 61 KB), capped at 500 MiB because the file is read as one string and JavaScript strings are limited to about 512 MiB. With a face mesh that cap is reached at about 8,600 frames, so the practical limit for such clips is below the frame limit. A larger clip is refused, never truncated. The ceiling bounds the input's size, not the memory the analysis uses: parsing and keeping the observations takes further heap, so a file under the ceiling is not guaranteed to be processed on every machine. The seven baseline clips (at most about 44 MB of observations) are well inside what has been run. Streaming the observation file is not part of this slice.
+
+**Fingerprints.** The report records SHA-256 fingerprints of the manifest's text and of the committed observation lines (the first N lines, each ending in a line feed), both as UTF-8, so two reports can be shown to come from identical inputs without sharing the recording.
+
+**Runner** (`npm run diagnose:motion-quality -- <clip-or-folder-of-clips> --out <folder>`):
+- reads clips only; it never writes into a clip folder, and refuses an output folder inside one. Containment compares real paths (symbolic links resolved, the nearest existing ancestor for a folder not yet created) by path segment, so `<clip>/..reports` is inside the clip and `<clip>-reports` is not; on Windows the comparison is case-insensitive and another drive is outside;
+- writes one `<clip>.motion-quality.json` per clip into the output folder, and never replaces an existing file: a name collision is reported as that clip's failure;
+- reports each clip's failure without stopping the others, and exits non-zero if any failed;
+- `--created-at <ISO time>` fixes `createdAt`, so that the same inputs, code and settings give byte-identical reports;
+- records the revision from Git when it is available (`git rev-parse HEAD`; `modified` when tracked or new files under `src/`, `scripts/` or the package and TypeScript configuration differ from it).
+
+Recordings, raw observations and reports from real clips are personal data (see section 11 of `AGENTS.md`): the runner runs locally and nothing it reads or writes belongs in the repository. Its tests use synthetic clips only.
+
+**Not in this slice:** filtering, interpolation, observation replay in the app, recorder or clip format changes, other providers' payloads, body and face channels, and any batch framework beyond one folder of clips.
 
 ## Deferred on purpose
 

@@ -8,7 +8,7 @@
  *
  * Three replay boundaries, introduced incrementally:
  * - frames → any perception provider (compare models on identical images)   [implemented]
- * - raw observations → normalization / solvers / gesture rules              [recorded, replay later]
+ * - raw observations → normalization / solvers / gesture rules              [recorded; analysed offline, see recorded-observations.logic.ts]
  * - solved poses → output processing                                         [later, with the solver]
  *
  * A clip is "complete" or "partial". A partial clip stopped at its first write

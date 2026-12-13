@@ -28,7 +28,7 @@ function collect(script: readonly LeftHand[]) {
       observations,
       source: { format: "synthetic", output: null },
     };
-    collector.add(stage.process(perception), { basis: "recorded", missedSincePrevious: index === 5 ? 2 : 0 });
+    collector.add(stage.process(perception), { basis: "recorded", missedSincePrevious: index === 5 ? 2 : 0, recorderSkippedSincePrevious: 0 });
   });
   return collector.frames;
 }
@@ -44,6 +44,8 @@ const SCRIPT: LeftHand[] = [
   "collapsed",
   ...repeat("fist", 5),
 ];
+
+const IN_APP = { mode: "in-app" as const, revision: null, handHold: { holdMs: 400 } };
 
 describe("hand channels", () => {
   it("are the finger flexions and MCP abduction, and the thumb bends", () => {
@@ -121,6 +123,7 @@ describe("channel-level invalid values versus hand-level tracking", () => {
     timestampMs: index * 50,
     basis: "recorded",
     missedSincePrevious: 0,
+    recorderSkippedSincePrevious: 0,
     hands: { left, right: { evaluation: "missing", output: "released" } },
   });
   // 0-3 solved; 4 solved but index PIP is NaN; 5-6 solved; 7-8 lost; 9 solved with index PIP missing; 10-11 solved.
@@ -176,12 +179,14 @@ describe("invalid timestamps across the report", () => {
     timestampMs,
     basis: "recorded",
     missedSincePrevious: 0,
+    recorderSkippedSincePrevious: 0,
     hands: { left, right: { evaluation: "missing", output: "released" } },
   });
   const context = {
     createdAt: "t",
     annotation: { label: "", note: "" },
     provenance: null,
+    analysis: IN_APP,
     endedBy: "stopped" as const,
     limit: { maxFrames: 100 },
   };
@@ -255,7 +260,7 @@ describe("collection limit", () => {
       observations: [],
       source: { format: "synthetic", output: null },
     });
-    expect([0, 1, 2].map((i) => collector.add(stage.process(perception(i)), { basis: "recorded", missedSincePrevious: 0 }))).toEqual([true, true, false]);
+    expect([0, 1, 2].map((i) => collector.add(stage.process(perception(i)), { basis: "recorded", missedSincePrevious: 0, recorderSkippedSincePrevious: 0 }))).toEqual([true, true, false]);
     expect(collector.full).toBe(true);
     expect(collector.frames.map((f) => f.frameIndex)).toEqual([0, 1]);
   });
@@ -268,10 +273,9 @@ describe("motion-quality report", () => {
     annotation: { label: "synthetic", note: "" },
     provenance: {
       source: { kind: "replay" as const, conditions: null },
-      provider: { model: "synthetic", runtimeVersion: null, modelSha256: null, modelVerification: null },
-      delegate: "CPU",
-      faceBlendshapes: false,
+      inference: { provider: { id: "synthetic", model: "synthetic" }, provenance: null },
     },
+    analysis: IN_APP,
     limit: { maxFrames: 100 },
   };
 
