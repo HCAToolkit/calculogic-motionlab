@@ -45,6 +45,7 @@ jobs:
         run: >-
           node --test
           docs/diagrams/anatomical-construction-research/demos/research.test.mjs
+          docs/diagrams/anatomical-construction-research/landing.test.mjs
           docs/diagrams/anatomical-construction-research/artist-tutorial/course.test.mjs
           docs/diagrams/anatomical-construction-research/artist-tutorial/head/profile.test.mjs
           docs/diagrams/anatomical-construction-research/artist-tutorial/body/body.test.mjs
@@ -53,6 +54,7 @@ jobs:
       - name: Committed pages match their sources
         run: |
           node docs/diagrams/anatomical-construction-research/demos/generate.mjs
+          node docs/diagrams/anatomical-construction-research/landing.build.mjs
           node docs/diagrams/anatomical-construction-research/artist-tutorial/generate.mjs
           node docs/diagrams/anatomical-construction-research/artist-tutorial/head/generate.mjs
           node docs/diagrams/anatomical-construction-research/artist-tutorial/body/generate.mjs

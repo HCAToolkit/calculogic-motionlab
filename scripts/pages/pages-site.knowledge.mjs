@@ -13,8 +13,9 @@ const figures = [
   'silhouette-studies', 'supplement', 'surface-mapping',
 ];
 
-/** Published files: generated pages and static SVG figures only. No sources, tests, app code or repository files. */
+/** Published files: generated pages and static SVG figures only. The landing page is the site root. No sources, tests, app code or repository files. */
 export const pagesSiteFiles = [
+  { source: `${research}/index.html`, site: 'index.html' },
   { source: `${course}/index.html`, site: 'artist-tutorial/index.html' },
   { source: `${course}/head.html`, site: 'artist-tutorial/head.html' },
   { source: `${course}/body.html`, site: 'artist-tutorial/body.html' },
