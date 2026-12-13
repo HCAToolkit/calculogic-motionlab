@@ -25,11 +25,11 @@ One generated page, `index.html`, serves three presentations, chosen by the URL 
 
 | URL | Presentation |
 |---|---|
-| `index.html` | full guided course, starting at the first lesson |
+| `index.html` | full guided course, opening on the finished character (`explore`) |
 | `index.html#eyes` | the full course, opened at that lesson |
 | `index.html#eyes&embed` | that lesson without the course navigation, for embedding in another page |
 
-- Lesson IDs are the `id` values in `course.knowledge.js` (`geometry`, `cranium`, `grid`, `placement`, `eyes`, `nose`, `mouth`, `ears`, `head-checkpoint`, `proportions`, `central`, `arm`, `legs`, `combined`). Renaming an ID breaks links to it.
+- Lesson IDs are the `id` values in `course.knowledge.js` (`explore`, `geometry`, `cranium`, `grid`, `placement`, `eyes`, `nose`, `mouth`, `ears`, `head-checkpoint`, `proportions`, `central`, `arm`, `legs`, `combined`). Renaming an ID breaks links to it.
 - Choosing a lesson in the course updates the hash, so the browser's back and forward buttons move between lessons, and the address can be copied as a link.
 - An unknown ID opens the first lesson with a short notice instead of a blank page, and the address is corrected.
 - `embed` hides only the course navigation bar and introduction. The lesson title, objective, controls, footer and licensing information stay visible.
@@ -50,6 +50,16 @@ In embed mode the course shows a short note under the lesson objective:
 If the embedding page sandboxes the frame, it needs `allow-scripts` and `allow-downloads` for the course and its exports, and `allow-popups` for the full-course link, which opens a new tab.
 
 A hash that names an element of the page itself rather than a lesson (for example the licensing terms appended to the generated page) is treated as an in-page link: the page scrolls there and opens it, and the current lesson is kept.
+
+## Play-first opening (#35)
+
+The course opens on a finished character to play with before it explains how the character is built.
+
+- **Lesson.** `explore` ("Explore a finished character") is the first lesson, in its own opening chapter before *I · Construct the head*. Opening `index.html` without a lesson ID now shows it; every existing lesson ID is unchanged, so published links and embeds keep their lessons.
+- **Same workspace, finished presentation.** It reuses the combined character workspace (`kind: 'combined'`) with every control available. Its `presentation: 'finished'` in `course.knowledge.js` asks the body view to show the resolved character (head, face, ears, contours, feet) instead of the construction guides. The layer presets still switch to *All guides* or *Masses & joints*, so the construction is one click away.
+- **One character.** Changes made here are the shared character used by every lesson, so a visitor starts the guided lessons with the character they made. Nothing new is stored.
+- **Ownership.** `course.knowledge.js` owns the lesson and its presentation; `body/body.build.js` applies a presentation to its existing layers. No geometry, renderer or saved-character format changes.
+- **Not in this slice:** in-lesson previews of each region's result, a separate preview renderer, or new presets.
 
 ## Contour refinement and view controls
 
@@ -98,7 +108,7 @@ Every mass constructed over a joint is anchored by its proximal tip to the joint
   Mass widths come from the Shoulder and Forearm mass scale controls. The panel reports each mass's half-width against its minimum containing half-width, and every sharp exterior turn. In the arm lesson, controls that shape only the existing connecting contours are labeled "existing outline only".
 - **What it shows at the default proportions.** Both masses are narrower than containment: the shoulder mass is 0.42 and would need 0.54; the forearm mass is 0.32 and would need 0.39. The shoulder joint bulges slightly past the mass near the tip, and the outline bridges it with tangents. The outer elbow is the elbow joint's own arc, joined smoothly on both sides, and the only sharp turn is the inner crease. A wider forearm (1.3), a smaller elbow joint (0.6) or a shorter forearm mass (0.6) turns the outer elbow into a crossing with a kink of about 5.5°–7.3°.
 - **Not applied yet.** No artistic adjustment is applied: this is the unmodified derived baseline. Fullness, taper, softness and intentional departures are deferred until the geometry is approved.
-- **Not yet built:** the course-opening and in-lesson interactive previews, other regions, overlap inferred from a pose, or a general contour engine.
+- **Not yet built:** in-lesson interactive previews, other regions, overlap inferred from a pose, or a general contour engine.
 
 ## Reproduce
 
@@ -139,7 +149,7 @@ The course opens with the combined character to play with, then explains how it 
 | Refinement | facial variation | fullness and definition | body-shape variation |
 
 Proposed sequence:
-0. Play with the combined workspace.
+0. Play with the combined workspace (built: the `explore` lesson, see "Play-first opening").
 1. Foundations, including a new lesson on outlines from construction shapes.
 2. Head.
 3. Features.
