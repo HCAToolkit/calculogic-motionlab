@@ -5,7 +5,7 @@ import type { PerceptionCapability, PerceptionProvider } from "../../../percepti
 import { loadModelAsset, verifyModelAsset, type ModelAssetPolicy } from "../modelAsset";
 import { loadVisionRuntime, type InferenceDelegate } from "../visionRuntime";
 import { holisticPerceptionFrame } from "./holistic-perception-frame.logic";
-import { toHolisticSourceOutput, type HolisticSourceOutput } from "./holisticSourceOutput";
+import { HOLISTIC_PROVIDER_ID, toHolisticSourceOutput, type HolisticSourceOutput } from "./holisticSourceOutput";
 
 /** Pinned to model version 1 rather than `latest`, so results stay reproducible. */
 export const HOLISTIC_MODEL = {
@@ -29,7 +29,7 @@ export class HolisticProvider implements PerceptionProvider<HolisticSourceOutput
   private lastTimestampMs = -Infinity;
 
   constructor(private readonly options: HolisticProviderOptions) {
-    this.currentRef = { id: "mediapipe.holistic", model: `holistic_landmarker float16 v1 (${options.delegate})` };
+    this.currentRef = { id: HOLISTIC_PROVIDER_ID, model: `holistic_landmarker float16 v1 (${options.delegate})` };
     this.capabilities = options.outputFaceBlendshapes
       ? ["body-landmarks", "hand-landmarks", "face-landmarks", "face-blendshapes"]
       : ["body-landmarks", "hand-landmarks", "face-landmarks"];

@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, posix, win32 } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SYNTHETIC_MOTION_SCRIPT, syntheticClip } from "../src/testSupport/syntheticHand";
-import { gitRevision, runOfflineMotionQuality } from "./offline-motion-quality.host";
+import { MAX_OBSERVATION_BYTES_PER_LINE } from "../src/application/offline-motion-quality.logic";
+import { gitRevision, isInside, runOfflineMotionQuality } from "./offline-motion-quality.host";
 
 const sha256 = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
 const REVISION = () => ({ commit: "d".repeat(40), modified: false });
@@ -79,6 +80,56 @@ describe("offline motion-quality runner", () => {
     expect(runOfflineMotionQuality([join(root, "clips"), "--out", clip], io(), REVISION)).toBe(2);
     expect(lines.error.join("\n")).toMatch(/inside the clip clip-a; clips are read only/);
     expect(snapshot(clip)).toEqual(before);
+  });
+
+  it("compares paths by segment: a dot-prefixed child is inside, a sibling or a parent is not", () => {
+    // Clip folders and outputs as real paths, on POSIX and on Windows.
+    const posixCases: [string, boolean][] = [
+      ["/c/clip", true],
+      ["/c/clip/reports", true],
+      ["/c/clip/..reports", true],
+      ["/c/clip/...", true],
+      ["/c/clip/a/../b", true],
+      ["/c/clip-reports", false],
+      ["/c/clip2", false],
+      ["/c", false],
+      ["/c/clip/..", false],
+      ["/c/clip/../other", false],
+      ["/other", false],
+    ];
+    for (const [child, inside] of posixCases) expect([child, isInside(child, "/c/clip", posix)]).toEqual([child, inside]);
+    const win32Cases: [string, boolean][] = [
+      ["C:\\c\\clip\\..reports", true],
+      ["c:\\C\\CLIP\\reports", true], // Windows paths compare without case
+      ["C:\\c\\clip-reports", false],
+      ["C:\\c", false],
+      ["D:\\c\\clip\\reports", false], // another drive: relative() gives an absolute path
+    ];
+    for (const [child, inside] of win32Cases) expect([child, isInside(child, "C:\\c\\clip", win32)]).toEqual([child, inside]);
+  });
+
+  it("refuses a dot-prefixed child of a clip and a symbolic-link alias into it; allows a sibling", () => {
+    const clip = writeClip("clip-a");
+    const before = snapshot(clip);
+    expect(runOfflineMotionQuality([clip, "--out", join(clip, "..reports")], io(), REVISION)).toBe(2);
+    symlinkSync(clip, join(root, "alias"), "dir");
+    expect(runOfflineMotionQuality([clip, "--out", join(root, "alias", "reports")], io(), REVISION)).toBe(2);
+    // The clip given through the alias, the output in the real folder.
+    expect(runOfflineMotionQuality([join(root, "alias"), "--out", join(clip, "reports")], io(), REVISION)).toBe(2);
+    expect(lines.error.filter((line) => /inside the clip .*; clips are read only/.test(line))).toHaveLength(3);
+    expect(snapshot(clip)).toEqual(before);
+    expect(existsSync(join(clip, "..reports"))).toBe(false);
+    expect(runOfflineMotionQuality([clip, "--out", join(root, "clips", "clip-a-reports")], io(), REVISION)).toBe(0);
+  });
+
+  it("refuses an observation file over the clip's size limit before reading it", () => {
+    const clip = writeClip("clip-a", SYNTHETIC_MOTION_SCRIPT.slice(0, 1));
+    // One committed frame and up to 20 outstanding ones allow 21 lines.
+    const limit = 21 * MAX_OBSERVATION_BYTES_PER_LINE;
+    truncateSync(join(clip, "raw-observations.jsonl"), limit + 1);
+    expect(runOfflineMotionQuality([clip, "--out", join(root, "reports")], io(), REVISION)).toBe(1);
+    expect(lines.error).toEqual([`failed  clip-a: raw-observations.jsonl is ${limit + 1} bytes, more than this clip's limit of ${limit}; the clip is not analysed.`]);
+    expect(readdirSync(join(root, "reports"))).toEqual([]);
   });
 
   it("never replaces an existing report, and goes on with the other clips", () => {

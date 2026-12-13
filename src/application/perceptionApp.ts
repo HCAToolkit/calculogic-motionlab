@@ -544,21 +544,11 @@ export class PerceptionApp {
   }
 
   private motionQualityProvenance(): MotionQualityProvenance {
-    const { delegate, faceBlendshapes } = this.state.getState();
     const ref = this.pipeline.activeProvider.ref;
     const source = this.activeSource;
     return {
       source: { kind: source?.kind ?? "camera", conditions: source?.conditions?.() ?? null },
-      inference: {
-        provider: {
-          model: ref.model,
-          runtimeVersion: ref.provenance?.runtime.version ?? null,
-          modelSha256: ref.provenance?.modelAsset.sha256 ?? null,
-          modelVerification: ref.provenance?.modelAsset.verification ?? null,
-        },
-        delegate,
-        faceBlendshapes,
-      },
+      inference: { provider: { id: ref.id, model: ref.model }, provenance: ref.provenance ?? null },
     };
   }
 

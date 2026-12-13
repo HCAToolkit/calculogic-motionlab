@@ -1,4 +1,5 @@
-import type { HolisticSourceOutput } from "./holisticSourceOutput";
+import type { ProviderRef } from "../../../observations/landmarkObservations";
+import { HOLISTIC_PROVIDER_ID, HOLISTIC_SOURCE_FORMAT, type HolisticSourceOutput } from "./holisticSourceOutput";
 
 /**
  * Checks a recorded Holistic payload (a raw observation record's `output`)
@@ -29,6 +30,18 @@ const LANDMARK_FIELDS = {
   rightHandWorldLandmarks: 21,
   faceLandmarks: 478,
 } as const satisfies Partial<Record<keyof HolisticSourceOutput, number>>;
+
+/**
+ * Whether recorded observations are Holistic's, so that Holistic's
+ * interpretation applies: the provider identity and the source format must
+ * both be Holistic's. The provider description itself is checked first,
+ * against the ProviderRef contract (checkProviderRef). Null when compatible.
+ */
+export function holisticRecordingProblem(provider: ProviderRef, sourceFormat: string): string | null {
+  if (sourceFormat !== HOLISTIC_SOURCE_FORMAT) return `only ${HOLISTIC_SOURCE_FORMAT} observations can be analysed; this clip's are another format.`;
+  if (provider.id !== HOLISTIC_PROVIDER_ID) return `the observations are in Holistic's format but name another provider; only ${HOLISTIC_PROVIDER_ID} is interpreted as Holistic.`;
+  return null;
+}
 
 export type HolisticOutputCheck = { readonly ok: true; readonly output: HolisticSourceOutput } | { readonly ok: false; readonly error: string };
 

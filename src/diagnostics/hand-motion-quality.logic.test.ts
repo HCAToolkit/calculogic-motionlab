@@ -273,11 +273,7 @@ describe("motion-quality report", () => {
     annotation: { label: "synthetic", note: "" },
     provenance: {
       source: { kind: "replay" as const, conditions: null },
-      inference: {
-        provider: { model: "synthetic", runtimeVersion: null, modelSha256: null, modelVerification: null },
-        delegate: "CPU",
-        faceBlendshapes: false,
-      },
+      inference: { provider: { id: "synthetic", model: "synthetic" }, provenance: null },
     },
     analysis: IN_APP,
     limit: { maxFrames: 100 },

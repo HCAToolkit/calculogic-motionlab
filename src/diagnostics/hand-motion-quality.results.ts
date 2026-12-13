@@ -1,8 +1,8 @@
 import type { SourceConditions } from "../capture/capturedFrame";
 import type { FingerName } from "../motion/hand/anatomy/handAnatomy";
 import type { HandHoldOptions } from "../motion/hand/tracking/handHoldPolicy";
-import type { ClipStatus, RecordingOperation } from "../recording/clipFormat";
-import type { BodySide } from "../perception/observations/landmarkObservations";
+import type { ClipManifest, ClipStatus, RecordingOperation } from "../recording/clipFormat";
+import type { BodySide, ProviderProvenance } from "../perception/observations/landmarkObservations";
 import { distribution, type Distribution } from "./distribution.logic";
 import {
   DEFAULT_HAND_QUALITY_SETTINGS,
@@ -36,17 +36,16 @@ export const MOTION_QUALITY_REPORT_VERSION = 2;
  */
 export type MotionQualityEnd = "stopped" | "source-ended" | "source-failed" | "frame-limit";
 
-/** The inference that produced the observations. Offline, the recording's original configuration. */
+/**
+ * The inference that produced the observations, as its provider described it:
+ * identity, and its runtime, model asset and configuration (for Holistic,
+ * delegate and face blendshapes among them). Offline, the recording's
+ * original description, checked against the ProviderRef contract.
+ */
 export interface InferenceProvenance {
-  readonly provider: {
-    readonly model: string;
-    readonly runtimeVersion: string | null;
-    readonly modelSha256: string | null;
-    readonly modelVerification: string | null;
-  };
-  /** Null when the recording doesn't say. */
-  readonly delegate: string | null;
-  readonly faceBlendshapes: boolean | null;
+  readonly provider: { readonly id: string; readonly model: string };
+  /** Null when the provider described none: unknown, never assumed. */
+  readonly provenance: ProviderProvenance | null;
 }
 
 /**
@@ -58,6 +57,8 @@ export interface RecordedClipProvenance {
   /** The clip folder's name. */
   readonly name: string;
   readonly status: ClipStatus;
+  /** What the recording captured: the camera and its frame size. */
+  readonly capture: ClipManifest["source"];
   readonly failure: { readonly operation: RecordingOperation; readonly frameIndex: number | null; readonly name: string } | null;
   readonly frames: { readonly committed: number; readonly analyzed: number };
   /** Observation lines after the committed ones: not part of the clip, not read. */

@@ -1,9 +1,15 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import * as nodePath from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { analyzeRecordedClip } from "../src/application/offline-motion-quality.logic";
+import {
+  analyzeRecordedClip,
+  MAX_MANIFEST_BYTES,
+  observationByteLimit,
+  prepareRecordedClip,
+} from "../src/application/offline-motion-quality.logic";
 import type { AnalysisRevision, MotionQualityReport } from "../src/diagnostics/hand-motion-quality.results";
 import { CLIP_FILES } from "../src/recording/clipFormat";
 
@@ -18,7 +24,14 @@ import { CLIP_FILES } from "../src/recording/clipFormat";
  * Clips are read only. Reports go to the output folder, never into a clip
  * folder, and never replace an existing file. Real clips and their reports
  * are personal data: keep both out of the repository.
+ *
+ * Each clip is loaded in order: the manifest's size is checked, the manifest
+ * is prepared (prepareRecordedClip), and only then is the observation file's
+ * size checked against the clip's limit (observationByteLimit) and the file
+ * read. A clip that is too large is refused before its observations load.
  */
+
+type PlatformPath = typeof nodePath.posix;
 
 const USAGE = "Usage: npm run diagnose:motion-quality -- <clip-or-folder-of-clips> --out <folder> [--created-at <ISO time>]";
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -61,10 +74,25 @@ function parseArgs(argv: readonly string[]): Options | string {
   return { input, out, createdAt };
 }
 
-const isInside = (child: string, parent: string) => {
-  const rel = relative(parent, child);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-};
+/**
+ * Whether `child` is `parent` or inside it, by path segments: "..reports" is
+ * a child, "../reports" is not. Both paths should already be real paths
+ * (symbolic links resolved); `path` lets tests check Windows paths too.
+ */
+export function isInside(child: string, parent: string, path: PlatformPath = nodePath): boolean {
+  const rel = path.relative(parent, child);
+  if (rel === "") return true;
+  if (path.isAbsolute(rel)) return false;
+  return rel.split(path.sep)[0] !== "..";
+}
+
+/** Reads a file only if it is at most `limit` bytes; a missing file reads as "" when `missingAsEmpty`. */
+function readBounded(file: string, limit: number, label: string, missingAsEmpty = false): string {
+  if (missingAsEmpty && !existsSync(file)) return "";
+  const size = statSync(file).size;
+  if (size > limit) throw new Error(`${label} is ${size} bytes, more than this clip's limit of ${limit}; the clip is not analysed.`);
+  return readFileSync(file, "utf8");
+}
 
 /** The real path of a folder that may not exist yet: its nearest existing ancestor resolved, the rest appended. */
 function realPathOfFutureFolder(path: string): string {
@@ -138,15 +166,15 @@ export function runOfflineMotionQuality(argv: readonly string[], io: RunnerIo, r
   for (const clip of clips) {
     const name = basename(clip);
     try {
-      const observationsPath = join(clip, CLIP_FILES.rawObservations);
-      const result = analyzeRecordedClip(
-        {
-          name,
-          manifestText: readFileSync(join(clip, CLIP_FILES.manifest), "utf8"),
-          observationsText: existsSync(observationsPath) ? readFileSync(observationsPath, "utf8") : "",
-        },
-        context,
+      const prepared = prepareRecordedClip(name, readBounded(join(clip, CLIP_FILES.manifest), MAX_MANIFEST_BYTES, CLIP_FILES.manifest));
+      if (!prepared.ok) throw new Error(prepared.error);
+      const observationsText = readBounded(
+        join(clip, CLIP_FILES.rawObservations),
+        observationByteLimit(prepared.clip),
+        CLIP_FILES.rawObservations,
+        true,
       );
+      const result = analyzeRecordedClip(prepared.clip, observationsText, context);
       if (!result.ok) throw new Error(result.error);
       const target = join(out, `${name}.motion-quality.json`);
       try {

@@ -2,14 +2,14 @@ import { HandMotionQualityCollector, MAX_COLLECTION_FRAMES, type CollectionLimit
 import {
   motionQualityReport,
   type AnalysisRevision,
-  type InferenceProvenance,
   type MotionQualityReport,
   type RecordedClipProvenance,
 } from "../diagnostics/hand-motion-quality.results";
+import type { ProviderRef } from "../perception/observations/landmarkObservations";
+import { checkProviderRef } from "../perception/observations/provider-reference.logic";
 import { holisticPerceptionFrame } from "../perception/providers/mediapipe/holistic/holistic-perception-frame.logic";
-import { checkHolisticRecordedOutput } from "../perception/providers/mediapipe/holistic/holistic-recorded-output.logic";
-import { HOLISTIC_SOURCE_FORMAT } from "../perception/providers/mediapipe/holistic/holisticSourceOutput";
-import type { ClipManifest } from "../recording/clipFormat";
+import { checkHolisticRecordedOutput, holisticRecordingProblem } from "../perception/providers/mediapipe/holistic/holistic-recorded-output.logic";
+import { CLIP_FORMAT, CLIP_FORMAT_VERSION, type ClipManifest } from "../recording/clipFormat";
 import { readRecordedObservations } from "../recording/recorded-observations.logic";
 import { validateClipManifest } from "../recording/validateClipManifest";
 import { HandMotionStage } from "./handMotionStage";
@@ -19,21 +19,45 @@ import { HandMotionStage } from "./handMotionStage";
  * docs/ARCHITECTURE.md, "Offline analysis of recorded observations").
  *
  * Coordinates the existing parts and adds no interpretation of its own:
- * the clip reader, the Holistic payload check, the Holistic perception-frame
- * assembly live inference uses, a fresh hand stage and collector, and the
- * session report. Pure: the caller reads the files, hashes text and knows the
- * code revision (scripts/offline-motion-quality.host.ts).
+ * the clip reader, the provider checks, the Holistic payload check, the
+ * Holistic perception-frame assembly live inference uses, a fresh hand stage
+ * and collector, and the session report. Pure: the caller reads the files,
+ * hashes text and knows the code revision (scripts/offline-motion-quality.host.ts).
+ *
+ * Two steps, so that the caller can refuse a clip before loading its
+ * observations: prepareRecordedClip checks the manifest alone and sets the
+ * size the observation file may have; analyzeRecordedClip reads the
+ * observations and measures.
+ *
+ * Errors are privacy-safe: they name files, lines and fields, never values
+ * read from the clip.
  */
 
 /** The collector's largest limit. A clip with more committed frames is refused, never analysed in part. */
 export const OFFLINE_ANALYSIS_LIMIT: CollectionLimit = { maxFrames: MAX_COLLECTION_FRAMES };
 
-export interface RecordedClipInput {
-  /** The clip folder's name. */
+/** The largest manifest read. About 0.7 KB per frame in real clips, so far above the frame limit's manifests. */
+export const MAX_MANIFEST_BYTES = 64 * 1024 * 1024;
+
+/**
+ * Observation-file size policy. A Holistic line with a face mesh is about
+ * 61 KB in real clips; this allows four times that per line, for the
+ * committed frames and the most frames that can have been outstanding
+ * (whose lines can follow the committed ones in a partial clip). The file is
+ * read as one string, so it is also capped under JavaScript's string length
+ * limit (about 512 MiB): with a face mesh that is about 8,600 frames, below
+ * the frame limit. Larger clips are refused, never truncated.
+ */
+export const MAX_OBSERVATION_BYTES_PER_LINE = 256 * 1024;
+export const MAX_OBSERVATION_FILE_BYTES = 500 * 1024 * 1024;
+
+/** A clip whose manifest passed every check that doesn't need its observations. */
+export interface PreparedClip {
   readonly name: string;
   readonly manifestText: string;
-  /** The whole `raw-observations.jsonl`, including any lines after the committed ones. */
-  readonly observationsText: string;
+  readonly manifest: ClipManifest;
+  /** The recording's provider, checked: a valid description, compatible with Holistic. */
+  readonly provider: ProviderRef;
 }
 
 export interface OfflineAnalysisContext {
@@ -43,51 +67,57 @@ export interface OfflineAnalysisContext {
   readonly sha256: (text: string) => string;
 }
 
+export type PrepareResult = { readonly ok: true; readonly clip: PreparedClip } | { readonly ok: false; readonly error: string };
 export type OfflineClipResult = { readonly ok: true; readonly report: MotionQualityReport } | { readonly ok: false; readonly error: string };
 
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
-const stringOrNull = (v: unknown): string | null => (typeof v === "string" ? v : null);
 
-/** The recording's original inference, read defensively: the manifest validator checks the provider's id only. */
-function inferenceOf(manifest: ClipManifest): InferenceProvenance {
-  const ref = manifest.rawObservations!.provider;
-  const provenance: unknown = ref.provenance;
-  const runtime = isObj(provenance) && isObj(provenance.runtime) ? provenance.runtime : {};
-  const asset = isObj(provenance) && isObj(provenance.modelAsset) ? provenance.modelAsset : {};
-  const configuration = isObj(provenance) && isObj(provenance.configuration) ? provenance.configuration : {};
-  return {
-    provider: {
-      model: ref.model,
-      runtimeVersion: stringOrNull(runtime.version),
-      modelSha256: stringOrNull(asset.sha256),
-      modelVerification: stringOrNull(asset.verification),
-    },
-    delegate: stringOrNull(configuration.delegate),
-    faceBlendshapes: typeof configuration.outputFaceBlendshapes === "boolean" ? configuration.outputFaceBlendshapes : null,
-  };
+/**
+ * The manifest validator's own messages are kept for replay. Its format and
+ * version refusals quote the supplied value, so here they get fixed text; its
+ * other messages name fields and expected values only (a planted-marker test
+ * holds them to that).
+ */
+function manifestProblem(parsed: unknown, errors: readonly string[]): string {
+  if (!isObj(parsed) || parsed.format !== CLIP_FORMAT) return "manifest.json is not a MotionLab clip manifest (its format field).";
+  if (parsed.version !== CLIP_FORMAT_VERSION) return `manifest.json is a clip format version this build doesn't read (it reads version ${CLIP_FORMAT_VERSION}).`;
+  return `manifest.json is not a valid clip manifest: ${errors.join(" ")}`;
 }
 
-export function analyzeRecordedClip(clip: RecordedClipInput, context: OfflineAnalysisContext): OfflineClipResult {
+export function prepareRecordedClip(name: string, manifestText: string): PrepareResult {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(clip.manifestText);
+    parsed = JSON.parse(manifestText);
   } catch {
     return { ok: false, error: "manifest.json is not valid JSON." };
   }
   const validation = validateClipManifest(parsed);
-  if (!validation.ok) return { ok: false, error: `manifest.json is not a valid clip manifest: ${validation.errors.join(" ")}` };
+  if (!validation.ok) return { ok: false, error: manifestProblem(parsed, validation.errors) };
   const { manifest } = validation;
   if (manifest.rawObservations === null) return { ok: false, error: "the clip has no recorded observations (rawObservations is null)." };
-  if (manifest.rawObservations.sourceFormat !== HOLISTIC_SOURCE_FORMAT) {
-    return { ok: false, error: `only ${HOLISTIC_SOURCE_FORMAT} observations can be analysed; this clip's are another format.` };
-  }
+  const provider = checkProviderRef(manifest.rawObservations.provider);
+  if (!provider.ok) return { ok: false, error: `manifest.json: ${provider.error}` };
+  const incompatible = holisticRecordingProblem(provider.ref, manifest.rawObservations.sourceFormat);
+  if (incompatible) return { ok: false, error: incompatible };
   const committed = manifest.frames.length;
   if (committed > OFFLINE_ANALYSIS_LIMIT.maxFrames) {
     return { ok: false, error: `the clip has ${committed} committed frames, more than the analysis limit of ${OFFLINE_ANALYSIS_LIMIT.maxFrames}; it is not analysed in part.` };
   }
+  return { ok: true, clip: { name, manifestText, manifest, provider: provider.ref } };
+}
 
-  const read = readRecordedObservations(manifest, clip.observationsText);
+/** The largest observation file this clip may have (see MAX_OBSERVATION_BYTES_PER_LINE). */
+export function observationByteLimit(clip: PreparedClip): number {
+  const lines = clip.manifest.frames.length + clip.manifest.capture.maxPendingFrames;
+  return Math.min(MAX_OBSERVATION_FILE_BYTES, lines * MAX_OBSERVATION_BYTES_PER_LINE);
+}
+
+/** `observationsText`: the whole `raw-observations.jsonl`, including any lines after the committed ones. */
+export function analyzeRecordedClip(clip: PreparedClip, observationsText: string, context: OfflineAnalysisContext): OfflineClipResult {
+  const { manifest } = clip;
+  // Every record's provider equals the manifest's (checked above), so the records' provider is valid and Holistic's too.
+  const read = readRecordedObservations(manifest, observationsText);
   if (!read.ok) return read;
 
   // A fresh stage and collector per clip: no hold or measurement state crosses a clip boundary.
@@ -96,7 +126,7 @@ export function analyzeRecordedClip(clip: RecordedClipInput, context: OfflineAna
   for (const { entry, record } of read.frames) {
     const check = checkHolisticRecordedOutput(record.output);
     if (!check.ok) return { ok: false, error: `observation line ${entry.index + 1} (committed frame ${entry.index}): ${check.error}` };
-    const perception = holisticPerceptionFrame(check.output, record.provider, entry, record.inferenceMs);
+    const perception = holisticPerceptionFrame(check.output, clip.provider, entry, record.inferenceMs);
     collector.add(stage.process(perception), {
       basis: "recorded",
       missedSincePrevious: entry.sourceMissedBefore,
@@ -110,8 +140,9 @@ export function analyzeRecordedClip(clip: RecordedClipInput, context: OfflineAna
   const recorded: RecordedClipProvenance = {
     name: clip.name,
     status: manifest.status ?? "complete",
+    capture: manifest.source,
     failure: failure ? { operation: failure.operation, frameIndex: failure.frameIndex ?? null, name: failure.name } : null,
-    frames: { committed, analyzed: collector.frames.length },
+    frames: { committed: manifest.frames.length, analyzed: collector.frames.length },
     excludedObservationLines: read.excludedLines,
     accounting: {
       sourceFramesMissed: capture.sourceFramesMissed,
@@ -129,7 +160,10 @@ export function analyzeRecordedClip(clip: RecordedClipInput, context: OfflineAna
     report: motionQualityReport(collector.frames, {
       createdAt: context.createdAt,
       annotation: { label: clip.name, note: "" },
-      provenance: { source: { kind: "recorded-observations", clip: recorded }, inference: inferenceOf(manifest) },
+      provenance: {
+        source: { kind: "recorded-observations", clip: recorded },
+        inference: { provider: { id: clip.provider.id, model: clip.provider.model }, provenance: clip.provider.provenance ?? null },
+      },
       analysis: { mode: "offline", revision: context.revision, handHold: stage.hold },
       endedBy: "source-ended",
       limit: collector.limit,
