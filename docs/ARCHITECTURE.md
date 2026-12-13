@@ -521,7 +521,7 @@ Reproduced with the offline runner (see "Offline analysis of recorded observatio
 
 The manifests don't record what movement each clip shows, so the statistics below are not tied to particular movements.
 
-**Tracking continuity** (`hands.<side>.tracking`; counts are frames unless noted). *Evaluations* are what the solver produced for each frame; *outputs* are what was sent after the hold policy; a *release* ends a hold that ran out; a *reacquisition jump* is the largest absolute change over the channels between the last solved frame before a gap and the first after it; the table gives the median and maximum of those per-reacquisition values.
+**Tracking continuity** (`hands.<side>.tracking`; counts are frames unless noted). *Evaluations* are what the solver produced for each frame; *outputs* are what was sent after the hold policy (released frames include frames before the hand was first seen); a *release* is a transition into the released output state, from solved or held: a hold running out is one cause, a gap longer than the hold or an invalid timestamp another; a *reacquisition jump* is the largest absolute change over the channels between the last solved frame before a gap and the first after it; the table gives the median and maximum of those per-reacquisition values.
 
 | Clip | Left solved / missing | Left held / released | Left reacquisitions (after release) | Left jump p50 / max | Right solved / missing | Right reacquisitions (after release) |
 |---|---|---|---|---|---|---|
@@ -558,12 +558,12 @@ A few frames were *degenerate* (a hand detected but not solvable): left 10 in cl
 
 **Solver fit** (`hands.<side>.fit`). It shows how far solutions depart from the solver's representation, not measured solver error:
 - Hinge residual is the sideways bend that the PIP and DIP hinges discard. For the left hand its median per finger was −6.2° to 13.6°, and its 95th percentile reached about 35° (little finger in clips 2 and 5).
-- Extension beyond 10° is flexion below −10°. In clips 3–6 the left little-finger MCP was beyond it in 21–34% of fresh frames, and in clip 6 every left-hand channel was beyond it in 6–33% of frames. The right hand's shares (up to 100%) rest on 3–55 solved frames per clip and don't support a conclusion.
+- Extension beyond 10° is flexion below −10°. In clips 3–6 the left little-finger MCP was beyond it in 21–34% of fresh frames, and in clip 6 every measured left-hand flexion channel was beyond it in 6–33% of frames. The check applies to finger flexion only, not to abduction or thumb bend. The right hand's shares (up to 100%) rest on 3–55 solved frames per clip and don't support a conclusion.
 - These are excursions beyond a configured angle, not anatomical impossibilities. Whether they come from the landmarks or from the solver's geometry is not isolated here.
 
 **Measurement limitations:**
 - One person, seven recordings made one after another on one day with one capture configuration, GPU inference. Camera position and lighting were not recorded. Replaying the images on another machine or delegate could give different observations; this analysis reuses the recorded ones.
-- The capture cadence is about 15 per second, so every temporal statistic is limited to that sampling. Each clip's source misses (5–17) are counted inside segments (`intervalsSpanningMissedFrames`), not hidden.
+- The capture cadence is about 15 per second, so every temporal statistic is limited to that sampling. Each clip's source misses (5–17) are counted over the analysed frames (`frames.sourceMissed`). Only misses that fall inside a measured interval between fresh samples affect the channel statistics; `intervalsSpanningMissedFrames` counts those affected channel intervals (summed over channels when pooled), not the misses themselves.
 - The derived reference and the low-motion windows come from the same observations. None of these statistics is ground truth.
 - Measurements are per channel. The pooled values combine 19 channels with different ranges and roles, so they describe the population, not any single joint.
 - The hold duration (400 ms) shapes the held, released and reacquisition counts. Another hold duration would split the same gaps differently.
@@ -571,7 +571,7 @@ A few frames were *degenerate* (a hand detected but not solvable): left 10 in cl
 **Decisions this supports:**
 - Temporal filtering can be evaluated on the left hand of all seven clips: there is a fixed, fingerprinted population with 38–298 low-motion windows per clip, and a variation baseline to compare against.
 - A filter cannot be judged on the right hand. It also cannot address tracking discontinuities: a held or released hand and a reacquisition jump are separate problems from variation within a segment, owned by the hold policy and by reliability work. A filter must restart, not smooth, across them, and its evaluation must report jumps apart from within-segment variation.
-- Fit excursions are solver and anatomy questions. A temporal filter would hide them, not fix them.
+- Fit excursions are solver and anatomy questions. A temporal filter can attenuate their visible effects without correcting their underlying cause.
 
 ## Perception benchmark diagnostics
 
