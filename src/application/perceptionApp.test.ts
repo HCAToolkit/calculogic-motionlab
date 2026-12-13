@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import type { FrameSource } from "../capture/capturedFrame";
 import { FakeDirectoryHandle } from "../testSupport/fakeFileSystem";
 import { FakeProvider, FakeVmcBridge, ManualSessionTimer, ManualReplaySource, ManualSource, deferred, flush, makeFrame } from "../testSupport/fakes";
-import { POSES, handObservation } from "../testSupport/syntheticHand";
+import { POSES, SYNTHETIC_MOTION_SCRIPT, handObservation, syntheticClip, syntheticHolisticOutput } from "../testSupport/syntheticHand";
+import { normalizeHolisticOutput } from "../perception/providers/mediapipe/holistic/normalizeHolisticOutput";
+import { analyzeRecordedClip } from "./offline-motion-quality.logic";
 import type { RecorderResult } from "../recording/clipRecorder";
 import { DEFAULT_VMC_BRIDGE_URL, PerceptionApp, type ClipRecorderLike, type PerceptionAppDependencies } from "./perceptionApp";
 
@@ -794,6 +796,38 @@ describe("PerceptionApp motion-quality session", () => {
     app.startMotionQuality();
     app.startMotionQuality();
     expect(app.state.getState().lastError).toMatch(/already running/);
+  });
+
+  it("gives the same measurements as offline analysis of the same observations: one path, no second interpretation", async () => {
+    const script = SYNTHETIC_MOTION_SCRIPT;
+    const { app, cameras, provider } = setup();
+    // Frame 0 starts the camera with no hand, so the hand stage starts empty, as offline.
+    provider.observationsFor = (frame) =>
+      frame.index === 0 ? [] : normalizeHolisticOutput(syntheticHolisticOutput(script[frame.index - 1]!), provider.ref, frame.index, frame.timestampMs);
+    const camera = await startCamera(app, cameras);
+    app.startMotionQuality();
+    for (const [i, frame] of script.entries()) {
+      await camera.push(makeFrame(i + 1, { timestampMs: frame.timestampMs, missedSincePrevious: frame.sourceMissedBefore ?? 0 }));
+    }
+    app.stopMotionQuality();
+    const inApp = report(app)!;
+
+    const clip = syntheticClip(script);
+    const offline = analyzeRecordedClip(
+      { name: "clip", manifestText: clip.manifestText, observationsText: clip.observationsText },
+      { createdAt: "t", revision: null, sha256: () => "" },
+    );
+    if (!offline.ok) throw new Error(offline.error);
+    expect(offline.report.hands).toEqual(inApp.hands);
+    expect(offline.report.settings).toEqual(inApp.settings);
+    expect(offline.report.analysis.handHold).toEqual(inApp.analysis.handHold);
+    const { timestampBases: _offlineBases, ...offlineFrames } = offline.report.frames;
+    const { timestampBases: _inAppBases, ...inAppFrames } = inApp.frames;
+    expect(offlineFrames).toEqual(inAppFrames);
+    // Only how the frames were timed and analysed differs.
+    expect([inApp.frames.timestampBases, offline.report.frames.timestampBases]).toEqual([{ "source-capture": 40 }, { recorded: 40 }]);
+    expect([inApp.analysis.mode, offline.report.analysis.mode]).toEqual(["in-app", "offline"]);
+    expect(inApp.hands.left.tracking.reacquisitions).toBeGreaterThan(0);
   });
 
   it("does not change motion output values (timing is measured separately, by the benchmark's per-responsibility times)", async () => {

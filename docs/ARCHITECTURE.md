@@ -705,7 +705,7 @@ The report's `provenance` and `analysis` keep these apart; nothing relies on nam
 | Turning a payload into a `PerceptionFrame` | `perception/providers/mediapipe/holistic/holistic-perception-frame.logic.ts` | the same function live inference uses; it loads no runtime, touches no browser API and runs no inference |
 | Hand stage, collector, report | `application/handMotionStage.ts`, `diagnostics/` | unchanged; the same objects and calls as an in-app session |
 | Coordinating one clip | `application/offline-motion-quality.logic.ts` | pure: reader, payload check, frame assembly, a fresh hand stage and collector, report |
-| Files, command line, fingerprints, revision | `scripts/offline-motion-quality.host.ts` | the Node boundary; typechecked by `tsconfig.scripts.json` within `npm run typecheck` |
+| Files, command line, fingerprints, revision | `scripts/offline-motion-quality.host.ts` | the Node boundary; typechecked by `tsconfig.scripts.json` within `npm run typecheck`, with Node types. It also includes the DOM type library, only because shared contracts it imports name browser types (for example `HTMLVideoElement` in `capture/capturedFrame.ts`); nothing it runs uses them |
 
 **Which records are analysed.** The manifest defines the clip's committed frames, as the clip format says. The first line of `raw-observations.jsonl` belongs to the first committed frame, and so on, in capture order:
 - every committed frame needs a valid record whose `frameIndex` and `timestampMs` equal its manifest entry's, whose `provider` equals the manifest's provider (identity, runtime, model asset and configuration) and whose `sourceFormat` equals the manifest's. A clip without recorded observations, with fewer lines than committed frames, or with any mismatch is refused, and the refusal names the line and the field, never the recorded values;
@@ -723,7 +723,7 @@ The report's `frames.sourceMissed` keeps its meaning (source misses only) and `f
 
 **Clip boundaries and resources.** Each clip gets a fresh hand stage and collector: no hold or measurement state carries from one clip to the next. The collector's largest limit (18,000 frames) is the analysis limit; a clip with more committed frames is refused rather than analysed in part. The report gives the committed and analysed frame counts.
 
-**Fingerprints.** The report records SHA-256 fingerprints of the manifest file's bytes and of the committed observation lines (the first N lines, each ending in a line feed), so two reports can be shown to come from identical inputs without sharing the recording.
+**Fingerprints.** The report records SHA-256 fingerprints of the manifest's text and of the committed observation lines (the first N lines, each ending in a line feed), both as UTF-8, so two reports can be shown to come from identical inputs without sharing the recording.
 
 **Runner** (`npm run diagnose:motion-quality -- <clip-or-folder-of-clips> --out <folder>`):
 - reads clips only; it never writes into a clip folder, and refuses an output folder inside one;

@@ -9,11 +9,12 @@
     "dev": "vite",
     "prebuild": "npm run sync-wasm",
     "build": "tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.bridge.json",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.bridge.json && tsc --noEmit -p tsconfig.scripts.json",
     "preview": "vite preview",
     "test": "vitest run",
     "check": "npm run typecheck && npm test",
     "bridge": "tsx bridge/vmcBridge.ts",
+    "diagnose:motion-quality": "tsx scripts/offline-motion-quality.host.ts",
     "validate:naming": "calculogic-validate-naming --scope=repo",
     "validate:tree": "calculogic-validate-tree --scope=repo"
   },

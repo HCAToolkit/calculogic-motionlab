@@ -3,7 +3,9 @@ import { HAND_21 } from "../motion/hand/anatomy/handLandmarkTopology";
 import { SOLVER_ASSUMPTIONS } from "../motion/hand/solvers/solveHandPose";
 import { fromAxisAngle, fromTwoVectors, multiply, rotate, IDENTITY_QUAT, type Quat } from "../motion/math/quaternion.logic";
 import { add, cross, normalize, scale, vec3, type Vec3 } from "../motion/math/vector3.logic";
-import type { BodySide, HandLandmarkObservation, LandmarkPoint } from "../perception/observations/landmarkObservations";
+import type { BodySide, HandLandmarkObservation, LandmarkPoint, ProviderRef } from "../perception/observations/landmarkObservations";
+import type { HolisticSourceOutput } from "../perception/providers/mediapipe/holistic/holisticSourceOutput";
+import type { ClipManifest } from "../recording/clipFormat";
 
 /**
  * Deterministic synthetic hands for solver tests. A pose is described in
@@ -173,4 +175,115 @@ export function handObservation(
 export function withWorldPoints(observation: HandLandmarkObservation, edit: (points: Vec3[]) => Vec3[]): HandLandmarkObservation {
   const points = edit(observation.world!.points.map((p) => vec3(p.x, p.y, p.z)));
   return { ...observation, world: { ...observation.world!, points: points.map(toPoint) } };
+}
+
+// ---- Synthetic recorded clips (offline analysis tests, issue #33) ----------
+
+/** A hand curled part way from flat (0) to a fist's fingers (1), for synthetic motion. */
+export function curledBy(amount: number): HandPose {
+  const finger: FingerPose = {
+    mcpFlexion: curledFinger.mcpFlexion * amount,
+    mcpAbduction: 0,
+    pipFlexion: curledFinger.pipFlexion * amount,
+    dipFlexion: curledFinger.dipFlexion * amount,
+  };
+  return { thumb: POSES.flat.thumb, fingers: everyFinger(finger) };
+}
+
+/** Holistic's recorded payload for synthetic hands: empty lists where nothing was detected. */
+export function syntheticHolisticOutput(hands: { readonly left?: HandPose; readonly right?: HandPose }): HolisticSourceOutput {
+  const landmarks = (side: BodySide, pose: HandPose | undefined) =>
+    pose ? [placeInWorld(anatomicalPoints(pose), side).map((p) => ({ x: p.x, y: p.y, z: p.z, visibility: 0 }))] : [];
+  return {
+    faceLandmarks: [],
+    faceBlendshapes: [],
+    poseLandmarks: [],
+    poseWorldLandmarks: [],
+    leftHandLandmarks: landmarks("left", hands.left),
+    leftHandWorldLandmarks: landmarks("left", hands.left),
+    rightHandLandmarks: landmarks("right", hands.right),
+    rightHandWorldLandmarks: landmarks("right", hands.right),
+  };
+}
+
+/** The provider a synthetic recording names: shaped like a real recording's, with placeholder asset values. */
+export const SYNTHETIC_RECORDING_PROVIDER: ProviderRef = {
+  id: "mediapipe.holistic",
+  model: "holistic_landmarker float16 v1 (GPU)",
+  provenance: {
+    runtime: { name: "@mediapipe/tasks-vision", version: "1.3.0" },
+    modelAsset: { url: "https://example.invalid/holistic.task", sha256: "a".repeat(64), byteLength: 1, verification: "verified", expectedSha256: "a".repeat(64) },
+    configuration: { delegate: "GPU", runningMode: "VIDEO", outputFaceBlendshapes: false, outputPoseSegmentationMasks: false },
+  },
+};
+
+export interface SyntheticClipFrame {
+  readonly timestampMs: number;
+  readonly left?: HandPose;
+  readonly right?: HandPose;
+  readonly sourceMissedBefore?: number;
+  readonly recorderSkippedBefore?: number;
+}
+
+/**
+ * 40 frames of left-hand motion with a short dropout (held), a long one
+ * (released), a right hand for part of it, and one source miss.
+ */
+export const SYNTHETIC_MOTION_SCRIPT: readonly SyntheticClipFrame[] = Array.from({ length: 40 }, (_, i) => ({
+  timestampMs: 100 + i * 66 + (i >= 5 ? 66 : 0),
+  ...((i >= 15 && i <= 16) || (i >= 30 && i <= 38) ? {} : { left: curledBy(0.5 + 0.4 * Math.sin(i / 3)) }),
+  ...(i >= 10 && i <= 20 ? { right: POSES.fist } : {}),
+  ...(i === 5 ? { sourceMissedBefore: 1 } : {}),
+}));
+
+/**
+ * A recorded clip's manifest and observation lines, as the recorder writes
+ * them, for synthetic frames. Lines end in a line feed; `trailingLines` are
+ * appended after the committed ones (for example from abandoned frames).
+ */
+export function syntheticClip(
+  frames: readonly SyntheticClipFrame[],
+  options: { readonly partialAt?: number; readonly trailingLines?: readonly string[]; readonly framesAbandoned?: number } = {},
+): { manifest: ClipManifest; manifestText: string; observationsText: string } {
+  const entries = frames.map((frame, index) => ({
+    index,
+    timestampMs: frame.timestampMs,
+    file: `frames/${String(index).padStart(6, "0")}.jpg`,
+    timing: { basis: "source-capture" as const, sourceCaptureOffsetMs: frame.timestampMs, arrivalOffsetMs: frame.timestampMs + 2 },
+    sourceMissedBefore: frame.sourceMissedBefore ?? 0,
+    recorderSkippedBefore: frame.recorderSkippedBefore ?? 0,
+  }));
+  const sum = (key: "sourceMissedBefore" | "recorderSkippedBefore") => entries.reduce((total, entry) => total + entry[key], 0);
+  const manifest: ClipManifest = {
+    format: "calculogic-motionlab.clip",
+    version: 2,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    source: { kind: "camera", width: 640, height: 360 },
+    frameEncoding: { mimeType: "image/jpeg", quality: 0.92 },
+    rawObservations: { file: "raw-observations.jsonl", provider: SYNTHETIC_RECORDING_PROVIDER, sourceFormat: "mediapipe.holistic-landmarker-result/v1" },
+    ...(options.partialAt !== undefined
+      ? { status: "partial" as const, failure: { operation: "close-image" as const, frameIndex: options.partialAt, name: "InvalidStateError", message: "synthetic" } }
+      : { status: "complete" as const }),
+    capture: {
+      framesSkipped: sum("recorderSkippedBefore"),
+      sourceFramesMissed: sum("sourceMissedBefore"),
+      maxPendingFrames: 20,
+      trailingSourceFramesMissed: 0,
+      trailingFramesSkipped: 0,
+      framesAbandoned: options.framesAbandoned ?? 0,
+    },
+    frames: entries,
+  };
+  const lines = frames.map((frame, index) =>
+    JSON.stringify({
+      frameIndex: index,
+      timestampMs: frame.timestampMs,
+      inferenceMs: 30,
+      provider: SYNTHETIC_RECORDING_PROVIDER,
+      sourceFormat: "mediapipe.holistic-landmarker-result/v1",
+      output: syntheticHolisticOutput({ left: frame.left, right: frame.right }),
+    }),
+  );
+  const observationsText = [...lines, ...(options.trailingLines ?? [])].map((line) => `${line}\n`).join("");
+  return { manifest, manifestText: JSON.stringify(manifest, null, 2), observationsText };
 }
