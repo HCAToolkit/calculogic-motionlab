@@ -57,7 +57,12 @@ const LimbConstruction=(()=>{
  function beltHull(name,shapes){
   const hs=phi=>shapes.map(s=>support(s.shape,dir(phi)).h),active=phi=>{const h=hs(phi);return h.indexOf(Math.max(...h));};
   const N=1440,act=Array.from({length:N},(_,k)=>active(k/N*TAU)),switches=[];
-  for(let k=0;k<N;k++){const i=act[k],j=act[(k+1)%N];if(i===j)continue;let lo=k/N*TAU,hi=(k+1)/N*TAU;const g=phi=>{const m=dir(phi);return support(shapes[i].shape,m).h-support(shapes[j].shape,m).h;};for(let it=0;it<60;it++){const mid=(lo+hi)/2;if(g(mid)>=0)lo=mid;else hi=mid;}switches.push({phi:(lo+hi)/2,from:i,to:j});}
+  // Where the active form changes from i to j within a grid step, the common tangent is where their supports tie. A form
+  // active for less than one grid step (a short retained arc) is found by checking the tie: if a third form k reaches
+  // further there, the step holds two switches, i to k and k to j.
+  const tie=(i,j,lo,hi)=>{const g=phi=>{const m=dir(phi);return support(shapes[i].shape,m).h-support(shapes[j].shape,m).h;};for(let it=0;it<60;it++){const mid=(lo+hi)/2;if(g(mid)>=0)lo=mid;else hi=mid;}return (lo+hi)/2;};
+  const resolve=(i,j,lo,hi,depth)=>{const phi=tie(i,j,lo,hi),h=hs(phi),k=h.indexOf(Math.max(...h));if(depth<shapes.length&&k!==i&&k!==j&&h[k]-Math.max(h[i],h[j])>1e-12){resolve(i,k,lo,phi,depth+1);resolve(k,j,phi,hi,depth+1);}else switches.push({phi,from:i,to:j});};
+  for(let k=0;k<N;k++){const i=act[k],j=act[(k+1)%N];if(i!==j)resolve(i,j,k/N*TAU,(k+1)/N*TAU,0);}
   const pieces=[],count={};
   // One form contains the others: the region's outline is that form's whole boundary, with no common tangents. It is kept
   // as four quarter arcs, split by normal direction like any retained arc, so every piece spans less than half the form.
@@ -90,7 +95,10 @@ const LimbConstruction=(()=>{
    if(q.shared){out.push({...subPiece(q,s0,1),hull:H.name});
     const j=O.pieces.findIndex(r=>r.shared&&norm(sub(r.to,q.to))<1e-7),nextH=H.pieces[(i+1)%H.pieces.length];
     if(j>=0&&!(sd(H,nextH,.5)>tol)){switches.push({at:q.to,from:H.name,to:O.name,kind:'shared boundary'});H=O;i=(j+1)%O.pieces.length;}else i=(i+1)%H.pieces.length;s0=0;}
-   else{const S=16;let found=null,prev=sd(H,q,s0);for(let k=1;k<=S&&!found;k++){const s=s0+(1-s0)*k/S,cur=sd(H,q,s);if(prev>tol&&cur<-tol){let lo=s0+(1-s0)*(k-1)/S,hi=s;for(let it=0;it<50;it++){const mid=(lo+hi)/2;if(sd(H,q,mid)>0)lo=mid;else hi=mid;}found=(lo+hi)/2;}prev=cur;}
+   // A crossing is where the piece passes from outside the other region to inside it. At the start of a piece a point
+   // on the other outline (within tol) counts as outside: the outlines can meet exactly at a piece boundary, and a
+   // piece that goes inward from there crosses at its start.
+   else{const S=16;let found=null,prev=sd(H,q,s0);for(let k=1;k<=S&&!found;k++){const s=s0+(1-s0)*k/S,cur=sd(H,q,s);if(prev>(k===1&&s0===0?-tol:tol)&&cur<-tol){let lo=s0+(1-s0)*(k-1)/S,hi=s;for(let it=0;it<50;it++){const mid=(lo+hi)/2;if(sd(H,q,mid)>0)lo=mid;else hi=mid;}found=(lo+hi)/2;}prev=cur;}
     if(found===null){if(1-s0>1e-12)out.push({...subPiece(q,s0,1),hull:H.name});i=(i+1)%H.pieces.length;s0=0;}
     else{const at=pieceAt(q,found);out.push({...subPiece(q,s0,found),hull:H.name});
      // Locate the crossing on the other outline.
