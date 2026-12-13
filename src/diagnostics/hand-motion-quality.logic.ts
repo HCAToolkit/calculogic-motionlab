@@ -73,6 +73,12 @@ export interface CollectedFrame {
   readonly basis: TimestampBasis;
   /** Frames the source reported missing before this one. */
   readonly missedSincePrevious: number;
+  /**
+   * Frames perception saw before this one that the analysed sequence lacks
+   * because the recorder left them out. Only offline analysis of a recording
+   * can have them; in the app it is always 0.
+   */
+  readonly recorderSkippedSincePrevious: number;
   readonly hands: Readonly<Record<BodySide, HandFrame>>;
 }
 
@@ -140,13 +146,17 @@ export class HandMotionQualityCollector {
   }
 
   /** False once the limit is reached: the frame is not kept. */
-  add(snapshot: HandMotionSnapshot, frame: { readonly basis: TimestampBasis; readonly missedSincePrevious: number }): boolean {
+  add(
+    snapshot: HandMotionSnapshot,
+    frame: { readonly basis: TimestampBasis; readonly missedSincePrevious: number; readonly recorderSkippedSincePrevious: number },
+  ): boolean {
     if (this.full) return false;
     this.collected.push({
       frameIndex: snapshot.frameIndex,
       timestampMs: snapshot.timestampMs,
       basis: frame.basis,
       missedSincePrevious: frame.missedSincePrevious,
+      recorderSkippedSincePrevious: frame.recorderSkippedSincePrevious,
       hands: { left: handFrameOf(snapshot.hands.left), right: handFrameOf(snapshot.hands.right) },
     });
     return true;
@@ -169,7 +179,8 @@ export class HandMotionQualityCollector {
 export function channelSamples(frames: readonly CollectedFrame[], side: BodySide, key: string): ChannelSample[] {
   return frames.map((frame) => {
     const hand = frame.hands[side];
-    const base = { timestampMs: frame.timestampMs, missedBefore: frame.missedSincePrevious };
+    // Both kinds are observations the analysed sequence lacks; the report counts them apart.
+    const base = { timestampMs: frame.timestampMs, missedBefore: frame.missedSincePrevious + frame.recorderSkippedSincePrevious };
     if (hand.evaluation === "solved") return { ...base, state: "fresh", value: hand.anglesDeg?.[key] };
     return { ...base, state: hand.output === "held" ? "held" : "absent" };
   });

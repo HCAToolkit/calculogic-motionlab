@@ -685,7 +685,7 @@ describe("PerceptionApp motion-quality session", () => {
     expect(app.pipeline.responsibilities).toEqual(expect.arrayContaining(["motion-output", "motion-quality"]));
     await camera.push(makeFrame(1));
     await camera.push(makeFrame(2, { missedSincePrevious: 3 }));
-    expect(report(app)).toMatchObject({ status: "in-progress", frames: { processed: 2, sourceMissed: 3 } });
+    expect(report(app)).toMatchObject({ status: "in-progress", frames: { processed: 2, sourceMissed: 3, recorderSkipped: 0 } });
 
     app.stopMotionQuality();
     expect(app.pipeline.responsibilities).not.toContain("motion-quality");
@@ -713,10 +713,15 @@ describe("PerceptionApp motion-quality session", () => {
     expect(app.state.getState().delegate).toBe("CPU");
     expect(report(app)!.provenance).toEqual({
       source: { kind: "camera", conditions: null },
-      provider: { model: "fake model", runtimeVersion: null, modelSha256: null, modelVerification: null },
-      delegate: "GPU",
-      faceBlendshapes: true,
+      inference: {
+        provider: { model: "fake model", runtimeVersion: null, modelSha256: null, modelVerification: null },
+        delegate: "GPU",
+        faceBlendshapes: true,
+      },
     });
+    // In-app analysis says so, with the hold it used; it records no revision it doesn't know.
+    expect(report(app)!.analysis).toEqual({ mode: "in-app", revision: null, handHold: { holdMs: 400 } });
+    expect(report(app)!.version).toBe(2);
   });
 
   it("ends when its source ends, so it never spans two sources", async () => {

@@ -1,5 +1,7 @@
 import type { SourceConditions } from "../capture/capturedFrame";
 import type { FingerName } from "../motion/hand/anatomy/handAnatomy";
+import type { HandHoldOptions } from "../motion/hand/tracking/handHoldPolicy";
+import type { ClipStatus, RecordingOperation } from "../recording/clipFormat";
 import type { BodySide } from "../perception/observations/landmarkObservations";
 import { distribution, type Distribution } from "./distribution.logic";
 import {
@@ -20,7 +22,12 @@ import { poolMeasurements, summarizeChannel, validTimestamps, type ChannelSummar
  */
 
 export const MOTION_QUALITY_REPORT_FORMAT = "calculogic-motionlab.motion-quality-report";
-export const MOTION_QUALITY_REPORT_VERSION = 1;
+/**
+ * 2: provenance split into source and inference, an analysis block, recorder
+ * omissions counted apart from source misses (docs/ARCHITECTURE.md, "Report
+ * version 2"). Version 1 reports are not converted.
+ */
+export const MOTION_QUALITY_REPORT_VERSION = 2;
 
 /**
  * - stopped: the owner stopped the session;
@@ -29,21 +36,73 @@ export const MOTION_QUALITY_REPORT_VERSION = 1;
  */
 export type MotionQualityEnd = "stopped" | "source-ended" | "source-failed" | "frame-limit";
 
-/**
- * What produced the measured frames, captured at the session's first collected
- * frame and kept with the session. Provider options can only change while no
- * source runs, and a session never spans two sources, so it holds for every frame.
- */
-export interface MotionQualityProvenance {
-  readonly source: { readonly kind: "camera" | "replay"; readonly conditions: SourceConditions | null };
+/** The inference that produced the observations. Offline, the recording's original configuration. */
+export interface InferenceProvenance {
   readonly provider: {
     readonly model: string;
     readonly runtimeVersion: string | null;
     readonly modelSha256: string | null;
     readonly modelVerification: string | null;
   };
-  readonly delegate: string;
-  readonly faceBlendshapes: boolean;
+  /** Null when the recording doesn't say. */
+  readonly delegate: string | null;
+  readonly faceBlendshapes: boolean | null;
+}
+
+/**
+ * The recorded clip an offline report analysed. Clip-wide accounting (with
+ * trailing and abandoned frames) is the recording's; the analysed population
+ * is the report's `frames`.
+ */
+export interface RecordedClipProvenance {
+  /** The clip folder's name. */
+  readonly name: string;
+  readonly status: ClipStatus;
+  readonly failure: { readonly operation: RecordingOperation; readonly frameIndex: number | null; readonly name: string } | null;
+  readonly frames: { readonly committed: number; readonly analyzed: number };
+  /** Observation lines after the committed ones: not part of the clip, not read. */
+  readonly excludedObservationLines: number;
+  readonly accounting: {
+    readonly sourceFramesMissed: number;
+    readonly framesSkipped: number;
+    /** Null in clips recorded before these counts existed. */
+    readonly trailingSourceFramesMissed: number | null;
+    readonly trailingFramesSkipped: number | null;
+    readonly framesAbandoned: number | null;
+  };
+  /** The committed frames' timestamp basis when recorded; the analysis itself uses "recorded". */
+  readonly originalTimestampBases: Readonly<Record<string, number>>;
+  /** SHA-256 of the manifest's text and of the committed observation lines, each ending in a line feed (UTF-8). */
+  readonly fingerprints: { readonly algorithm: "sha256"; readonly manifest: string; readonly committedObservations: string };
+}
+
+export type MotionQualitySource =
+  | { readonly kind: "camera" | "replay"; readonly conditions: SourceConditions | null }
+  | { readonly kind: "recorded-observations"; readonly clip: RecordedClipProvenance };
+
+/**
+ * What produced the measured frames. In the app, captured at the session's
+ * first collected frame and kept with the session: provider options can only
+ * change while no source runs, and a session never spans two sources, so it
+ * holds for every frame.
+ */
+export interface MotionQualityProvenance {
+  readonly source: MotionQualitySource;
+  readonly inference: InferenceProvenance;
+}
+
+/** The code that analysed the observations. `modified`: the working tree differed from the commit. */
+export interface AnalysisRevision {
+  readonly commit: string;
+  readonly modified: boolean;
+}
+
+/** How the observations were analysed, apart from where they came from. */
+export interface MotionQualityAnalysis {
+  readonly mode: "in-app" | "offline";
+  /** Null when unknown; never a package version in its place. */
+  readonly revision: AnalysisRevision | null;
+  readonly handHold: HandHoldOptions;
 }
 
 export interface MotionQualityReportContext {
@@ -51,6 +110,7 @@ export interface MotionQualityReportContext {
   readonly annotation: { readonly label: string; readonly note: string };
   /** Null when no frame was collected. */
   readonly provenance: MotionQualityProvenance | null;
+  readonly analysis: MotionQualityAnalysis;
   /** Null while the session is still collecting. */
   readonly endedBy: MotionQualityEnd | null;
   readonly limit: CollectionLimit;
@@ -69,7 +129,7 @@ export const MOTION_QUALITY_INTERPRETATION = {
   thumbBend:
     "Unsigned rotation magnitude from the thumb's assumed rest direction. It doesn't show the swing's direction, a change of direction at the same magnitude is invisible, and near zero noise is folded upward.",
   boundaries:
-    "Temporal measurements span skipped source frames and irregular intervals (counted in intervalsSpanningMissedFrames); they never span a held or absent hand (tracking discontinuity), an invalid channel value, an invalid timestamp, or a source boundary.",
+    "Temporal measurements span missed observation opportunities (source frames the source reported skipped and, offline, frames the recorder left out; counted in intervalsSpanningMissedFrames) and irregular intervals; they never span a held or absent hand (tracking discontinuity), an invalid channel value, an invalid timestamp, or a source boundary.",
   timestamps:
     "Every duration, interval, derivative and fit uses valid timestamps only (finite and later than the last valid one). Without valid timing a duration is counted as missing, never made up; counts of tracking states don't depend on timing.",
   reacquisitionJump:
@@ -118,6 +178,7 @@ export interface MotionQualityReport {
   readonly createdAt: string;
   readonly annotation: MotionQualityReportContext["annotation"];
   readonly provenance: MotionQualityProvenance | null;
+  readonly analysis: MotionQualityAnalysis;
   readonly settings: HandQualitySettings;
   readonly limit: CollectionLimit & { readonly reached: boolean };
   readonly derivedReference: {
@@ -134,6 +195,8 @@ export interface MotionQualityReport {
     readonly invalidTimestamps: number;
     /** Missed observation opportunities the source reported; not evidence of tracking loss. */
     readonly sourceMissed: number;
+    /** Frames perception saw that the analysed sequence lacks because the recorder left them out (offline only; 0 in the app). */
+    readonly recorderSkipped: number;
     /** Frames by the basis of their session timestamp. */
     readonly timestampBases: Readonly<Record<string, number>>;
   };
@@ -199,6 +262,7 @@ export function motionQualityReport(
     createdAt: context.createdAt,
     annotation: context.annotation,
     provenance: context.provenance,
+    analysis: context.analysis,
     settings,
     limit: { ...context.limit, reached: frames.length >= context.limit.maxFrames },
     derivedReference: {
@@ -212,6 +276,7 @@ export function motionQualityReport(
       intervalMs: distribution(intervals),
       invalidTimestamps: valid.filter((v) => !v).length,
       sourceMissed: frames.reduce((total, frame) => total + frame.missedSincePrevious, 0),
+      recorderSkipped: frames.reduce((total, frame) => total + frame.recorderSkippedSincePrevious, 0),
       timestampBases,
     },
     hands: Object.fromEntries(HAND_SIDES.map((side) => [side, handReport(frames, side, settings)])) as Record<BodySide, HandQualityReport>,
