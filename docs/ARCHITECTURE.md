@@ -521,7 +521,7 @@ Reproduced with the offline runner (see "Offline analysis of recorded observatio
 
 The manifests don't record what movement each clip shows, so the statistics below are not tied to particular movements.
 
-**Tracking continuity** (`hands.<side>.tracking`; counts are frames unless noted). *Evaluations* are what the solver produced for each frame; *outputs* are what was sent after the hold policy (released frames include frames before the hand was first seen); a *release* is a transition into the released output state, from solved or held: a hold running out is one cause, a gap longer than the hold or an invalid timestamp another; a *reacquisition jump* is the largest absolute change over the channels between the last solved frame before a gap and the first after it; the table gives the median and maximum of those per-reacquisition values.
+**Tracking continuity** (`hands.<side>.tracking`; counts are frames unless noted). *Evaluations* are what the solver produced for each frame; *outputs* are what was sent after the hold policy (released frames include frames before the hand was first seen); a *release* is a transition into the released output state, from solved or held. A hold running out is one cause; a hand lost more than the hold after its last fresh solution, or at a timestamp earlier than it, is released at once; a *reacquisition jump* is the largest absolute change over the channels between the last solved frame before a gap and the first after it; the table gives the median and maximum of those per-reacquisition values.
 
 | Clip | Left solved / missing | Left held / released | Left reacquisitions (after release) | Left jump p50 / max | Right solved / missing | Right reacquisitions (after release) |
 |---|---|---|---|---|---|---|
