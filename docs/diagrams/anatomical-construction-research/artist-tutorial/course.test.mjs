@@ -26,3 +26,6 @@ test('the course opens on the finished character, and every previously published
  assert.deepEqual(ids.filter(id=>published.includes(id)),published);assert.deepEqual(ids,['explore',...published]);
  assert.equal(C.lessons.filter(l=>l.presentation).length,1,'only the opening lesson sets a presentation');
  assert.ok(C.task(first,1,1).length>0);});
+test('the opening prompt names only controls the combined workspace has',()=>{const prompt=C.lessons[0].practice,template=readFileSync(new URL('body/template.html',import.meta.url),'utf8');
+ for(const label of ['All guides','Contour study'])assert.ok(prompt.includes(label)&&template.includes(`>${label}<`),label);
+ assert.match(template,/Body starting proportions/);assert.doesNotMatch(prompt,/head stud|face shape/i,'the combined workspace has no head-study or face-shape selectors');});
