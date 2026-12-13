@@ -563,10 +563,11 @@ const LimbConstruction=(()=>{
    if(q.shared){out.push({...subPiece(q,s0,1),hull:H.name});
     const j=O.pieces.findIndex(r=>r.shared&&norm(sub(r.to,q.to))<1e-7),nextH=H.pieces[(i+1)%H.pieces.length];
     if(j>=0&&!(sd(H,nextH,.5)>tol)){switches.push({at:q.to,from:H.name,to:O.name,kind:'shared boundary'});H=O;i=(j+1)%O.pieces.length;}else i=(i+1)%H.pieces.length;s0=0;}
-   // A crossing is where the piece passes from outside the other region to inside it. At the start of a piece a point
-   // on the other outline (within tol) counts as outside: the outlines can meet exactly at a piece boundary, and a
-   // piece that goes inward from there crosses at its start.
-   else{const S=16;let found=null,prev=sd(H,q,s0);for(let k=1;k<=S&&!found;k++){const s=s0+(1-s0)*k/S,cur=sd(H,q,s);if(prev>(k===1&&s0===0?-tol:tol)&&cur<-tol){let lo=s0+(1-s0)*(k-1)/S,hi=s;for(let it=0;it<50;it++){const mid=(lo+hi)/2;if(sd(H,q,mid)>0)lo=mid;else hi=mid;}found=(lo+hi)/2;}prev=cur;}
+   // A crossing is where the piece passes from outside the other region to inside it. Where the trace continues (the
+   // start of a piece, or the point it arrived at on this outline) a point on the other outline (within tol) counts as
+   // outside: the outlines can meet exactly at a piece boundary, and after a crossing this outline leaves the other
+   // region, possibly only briefly. A piece that goes inward from there crosses in its first sample interval.
+   else{const S=16;let found=null,prev=sd(H,q,s0);for(let k=1;k<=S&&!found;k++){const s=s0+(1-s0)*k/S,cur=sd(H,q,s);if(prev>(k===1?-tol:tol)&&cur<-tol){let lo=s0+(1-s0)*(k-1)/S,hi=s;for(let it=0;it<50;it++){const mid=(lo+hi)/2;if(sd(H,q,mid)>0)lo=mid;else hi=mid;}found=(lo+hi)/2;}prev=cur;}
     if(found===null){if(1-s0>1e-12)out.push({...subPiece(q,s0,1),hull:H.name});i=(i+1)%H.pieces.length;s0=0;}
     else{const at=pieceAt(q,found);out.push({...subPiece(q,s0,found),hull:H.name});
      // Locate the crossing on the other outline.
@@ -603,7 +604,9 @@ const LimbConstruction=(()=>{
   if(!inner)return none(`The ${g0.title} and ${g1.title} segments are collinear, so there is no inner side to crease.`);
   // The inner crossing is the crease at the inside of the bend.
   const bend=add(inner[g0.name],inner[g1.name]),X=crossings.slice().sort((p,q)=>dot(sub(q.at,joints[j1].c),bend)-dot(sub(p.at,joints[j1].c),bend))[0];
-  for(const w of trace.switches)intersections.push({id:w===X?'inner-crease':w.kind==='crossing'?`outer-${j1}`:`shared-${w.from}-${w.to}`,at:w.at,of:outlines,kind:w.kind});
+  // A short excursion of one outline outside the other adds a pair of outer crossings; repeated names are numbered as the
+  // exterior pieces are.
+  const seen={};for(const w of trace.switches){const name=w===X?'inner-crease':w.kind==='crossing'?`outer-${j1}`:`shared-${w.from}-${w.to}`;seen[name]=(seen[name]||0)+1;intersections.push({id:seen[name]>1?`${name}#${seen[name]}`:name,at:w.at,of:outlines,kind:w.kind});}
   // Crease candidates continue each outline past the inner crossing, inside the other region, to the end of the piece it was on.
   // The trace arrives on one outline and leaves on the other: the arriving outline continues forward, the leaving one backward.
   // A candidate stops where it leaves the other region again, if that happens before its piece ends.
