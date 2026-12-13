@@ -183,6 +183,8 @@ Tree: two advisory `TREE_UNEXPECTED_TOP_LEVEL_FOLDER` findings, `bridge/` and `d
 
 **After the GitHub Pages publication scripts:** canonical +3 (`scripts/pages/pages-site.knowledge.mjs`, `pages-site.logic.mjs`, `pages-site.build.mjs`), allowed special case +1 (`scripts/pages/pages-site.test.mjs`), `.github/workflows/pages.yml` not reported; Tree unchanged.
 
+**After the landing page:** canonical +2 (`landing.knowledge.mjs`, `landing.build.mjs`), allowed special case +1 (`landing.test.mjs`); the template and generated `index.html` are HTML and not scanned; Tree unchanged.
+
 **After the construction-derived arm study:** canonical +1 (`artist-tutorial/body/arm-construction.logic.js`); Tree unchanged.
 
 **Findings for the validator** (MotionLab is its second consumer; these are evidence, raised in the validator repository, not changed here):
@@ -457,6 +459,47 @@ Under concurrency these stage times overlap between frames, so they don't add up
 
 **Limitations:** one comparable recording, not a controlled, repeated benchmark or a maximum-capacity test. Only the manifest was inspected: image contents, the integrity of the observations file and replay of this clip were not checked independently. Four slots is the initial configuration and has not been tuned; this workload gives no reason to tune it.
 
+## Field observations: baseline motion recordings (December 2026)
+
+These are the owner's first representative recordings for the motion-quality investigation (see "Motion-quality diagnostics"), made after it merged. Derived statistics only; the clips stay on the owner's machine. All seven clips used the same configuration:
+- capture: 640×360 from the live camera, with `source-capture` timestamps;
+- perception: Holistic GPU (`@mediapipe/tasks-vision` 1.3.0, verified model hash, face blendshapes on);
+- storage: JPEG quality 0.92, clip v2, the concurrent recorder with four slots and 20 outstanding frames.
+
+| Clip | Frames saved | Span | Missed by the source | Skipped by the recorder | Peak outstanding | Abandoned | Status |
+|---|---|---|---|---|---|---|---|
+| 1 | 253 | 17.1 s | 5 | 0 | 4 | 0 | complete |
+| 2 | 276 | 18.9 s | 9 | 0 | 4 | 0 | complete |
+| 3 | 650 | 44.3 s | 17 | 0 | 5 | 0 | complete |
+| 4 | 358 | 24.7 s | 15 | 0 | 5 | 0 | complete |
+| 5 | 718 | 48.6 s | 15 | 0 | 5 | 0 | complete |
+| 6 | 626 | 41.9 s | 5 | 0 | 4 | 1 | partial |
+| 7 | 337 | 23.1 s | 12 | 0 | 5 | 0 | complete |
+| **Total** | **3,218** | **218.6 s** | **78** | **0** | | **1** | |
+
+- **Cadence:**
+  - The median interval between saved frames was 64.1 ms in every clip, and saved rates were 14.4–14.9 frames per second. This matches the earlier "about 15 per second" accounted source rate (see "Recorder: ownership of a recording").
+  - The longest intervals (129–144 ms) are about two frame intervals, which fits a single missed source frame.
+  - That the camera, rather than inference, sets this cadence is an inference these clips don't isolate. The perception and frame-delivery investigation (roadmap item 6) owns that question.
+- **Recorder:** it kept up in every clip, with no skips and at most 5 of 20 frames outstanding.
+- **Clip 6 failed while closing an image file:**
+  - The manifest records operation `close-image`, frame 626, `InvalidStateError` ("An operation that depends on state cached in an interface object was made but the state had changed since it was read from disk.").
+  - The recording stopped at that frame and was saved as a partial clip: frames 0–625 are committed, with images and observation lines, and one frame is counted as abandoned.
+  - The next recording completed normally.
+  - **Recovery behaved as designed** (see "Recorder: ownership of a recording", Lifecycle and failure). In the first recording session, a failure left a clip without a manifest, so its 42 good frames could not be replayed. This failure kept every frame committed before it, in a replayable clip.
+  - This is the second time `InvalidStateError` has been seen on an image file (the first is under "Field observations: first recording session"). **The cause is not established:** another process touching the destination files, folder synchronization and the browser's file-system access are hypotheses, not findings. One failure in seven recordings is not a rate.
+- **What was checked:**
+  - Checked:
+    - all seven manifests;
+    - that every image file the manifests reference is present, with no extra or empty image files;
+    - that every observation line parses;
+    - that each clip's line count, `frameIndex` and `timestampMs` match its manifest frame for frame.
+  - Not checked: image contents were not decoded, and replay of these clips was not tested.
+
+**Decisions this supports:** no recorder change. Keep recording the failure details; if `InvalidStateError` recurs often enough to cost material, revisit it then with the stage timings and the destination folder's conditions.
+
+**Motion-quality measurements from these clips** are not recorded here yet. Preliminary reports were produced outside the repository by running the clips' recorded GPU observations through the current hand reconstruction, solver and report code, without re-inference. They will be recorded once a reviewed, reproducible path produces them, with provenance that separates the original inference configuration from the offline analysis (proposal: #33).
+
 ## Perception benchmark diagnostics
 
 Roadmap item 6. Method and cases: issue #15. This section describes the measurement boundaries and who owns each measurement. Results go under field observations once measured; none exist yet.
@@ -526,10 +569,10 @@ A result is associated with a session only for a clip that one of its frames was
 
 ## Public pages (GitHub Pages)
 
-The artist construction course and the spatial research gallery are published as static pages from reviewed `main`. Nothing else in the repository is published, and the runtime app is not part of the site.
+A landing page, the artist construction course and the spatial research gallery are published as static pages from reviewed `main`. Nothing else in the repository is published, and the runtime app is not part of the site.
 
-- **Allowlist.** `scripts/pages/pages-site.knowledge.mjs` is the only place that decides what is published: the three generated course pages, `gallery.html` and the committed research figures (`figures/*.svg`). Sources, tests, generators, READMEs and app code are not published. Adding a page to the site means adding it there.
-- **Layout.** The research folder keeps its own layout on the site (`artist-tutorial/index.html`, `gallery.html`, `figures/`), so the pages' relative links, such as the course's `../gallery.html`, work the same on Pages, under any base path, and offline. Expected address: `https://hcatoolkit.github.io/calculogic-motionlab/artist-tutorial/` (to be confirmed after the first deployment). The site root has no landing page yet.
+- **Allowlist.** `scripts/pages/pages-site.knowledge.mjs` is the only place that decides what is published: the landing page (`index.html` at the site root), the three generated course pages, `gallery.html` and the committed research figures (`figures/*.svg`). Sources, tests, generators, READMEs and app code are not published. Adding a page to the site means adding it there.
+- **Layout.** The research folder keeps its own layout on the site (`artist-tutorial/index.html`, `gallery.html`, `figures/`), so the pages' relative links, such as the course's `../gallery.html`, work the same on Pages, under any base path, and offline. Address: `https://hcatoolkit.github.io/calculogic-motionlab/`. The site root is the landing page.
 - **Gate.** `scripts/pages/pages-site.build.mjs` copies exactly the allowlist into a site folder, then checks the copied files, not the sources. It fails, leaving no site (see "Failed builds leave no site" below), if any of these are true:
   - a listed file is missing;
   - a published file contains the copyright placeholder or a draft notice, or `LICENSE` has no `Copyright (c) <year> <holder>` line with a non-empty, non-placeholder holder;
@@ -541,12 +584,13 @@ The artist construction course and the spatial research gallery are published as
 - **Output directory.** File names never establish ownership, so the builder uses only destinations it owns by rule. `<repo>/_site` (ignored by Git) is reserved for publication output: the builder clears and replaces it. Any other destination must be outside the repository and either new or an empty folder, so an earlier external build is refused rather than inferred to be the builder's. The repository, any folder containing it and any other path inside it are refused from their paths alone, before their contents are read. Symlinks are resolved first. A refused destination is never read, written or deleted.
 - **Failed builds leave no site.** A missing source or a failed check removes the site: `_site` is removed (including an earlier build there), a folder the builder created is removed, and an empty folder it was given is emptied again.
 - **Workflow.** `.github/workflows/pages.yml` has two jobs:
-  1. **Verify** (`contents: read`). It runs the course, research and publication tests. It then re-runs the four generators and fails if the committed pages or figures differ from what they produce. Finally it assembles and gates the site.
+  1. **Verify** (`contents: read`). It runs the course, research and publication tests. It then re-runs the five generators and fails if the committed pages or figures differ from what they produce. Finally it assembles and gates the site.
   2. **Deploy** (`pages: write`, `id-token: write`, `github-pages` environment). It runs only for pushes to `main` and manual runs on `main`.
 
   Pull requests that touch the research folder, the scripts or the workflow run verify only. The workflow grants no permissions by default, pins its actions to commit SHAs, and needs no `npm install`: these scripts use Node built-ins only.
+- **Landing page.** The site root is an exploration directory: each entry says what visitors can play with, what they can learn and its development status, and the motion capture application is marked as a separate application that needs local setup. `docs/diagrams/anatomical-construction-research/landing.knowledge.mjs` owns the identity, entries, about text and rights copy; `landing.build.mjs` renders the static page from `landing.template.html`, reusing course renderers for inline previews (ids scoped per preview) and committed research figures as images; `landing.test.mjs` checks freshness, publication, links, content and that every text color meets WCAG AA contrast against white. The illustration palette is kept; text uses darker teal and gold variants. The page has no scripts and uses relative links only, so it keeps working if the site later moves to a custom subdomain such as `motionlab.hcatoolkit.com` (no CNAME or DNS change has been made).
 - **Owner step.** Pages is enabled in Settings → Pages → Source: GitHub Actions. Until then a deploy job fails; verify is unaffected.
-- **Licensing scope.** The gate enforces the course's terms only. The gallery and figures have no license of their own (see the course's `LICENSING.md` for its scope); publishing them makes them viewable, not reusable.
+- **Licensing scope.** The gate enforces the course's terms only. The landing page's laboratory previews are drawings generated by the course and keep its free-use permissions; the rest of the landing page, the gallery and the figures have no license of their own (see the course's `LICENSING.md` for its scope); publishing them makes them viewable, not reusable.
 
 ## Motion-quality diagnostics
 
