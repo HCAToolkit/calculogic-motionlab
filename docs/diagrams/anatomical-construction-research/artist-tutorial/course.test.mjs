@@ -18,3 +18,11 @@ assert.deepEqual(plain(R.parse('#missing&embed',ids)),{id:ids[0],embed:true,requ
 assert.equal(R.parse('#%E0%A4',ids).known,false);
 for(const id of ids)for(const embed of [false,true]){const r=R.parse(R.format({id,embed}),ids);assert.equal(r.id,id);assert.equal(r.embed,embed);assert.ok(r.known);}
 assert.equal(R.format({id:'eyes',embed:true}),'#eyes&embed');});
+test('the course opens on the finished character, and every previously published lesson ID keeps its lesson',()=>{
+ const first=C.lessons[0];assert.equal(first.id,'explore');assert.equal(first.area,'body');assert.equal(first.kind,'combined');assert.equal(first.presentation,'finished');
+ assert.equal(R.parse('',ids).id,'explore');assert.equal(R.parse('#embed',ids).id,'explore');
+ // IDs published before the play-first opening (#22, #25): all still exist, in their original order, after the opening lesson.
+ const published=['geometry','cranium','grid','placement','eyes','nose','mouth','ears','head-checkpoint','proportions','central','arm','legs','combined'];
+ assert.deepEqual(ids.filter(id=>published.includes(id)),published);assert.deepEqual(ids,['explore',...published]);
+ assert.equal(C.lessons.filter(l=>l.presentation).length,1,'only the opening lesson sets a presentation');
+ assert.ok(C.task(first,1,1).length>0);});

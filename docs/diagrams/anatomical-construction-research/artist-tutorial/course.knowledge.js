@@ -4,7 +4,10 @@ const ArtistCourse=(()=>{
  const head=(id,title,range,objective,practice,controls=[],extras=[])=>({id,title,area:'head',range,objective,practice,controls,extras});
  const feature=(id,title,objective,practice,controls)=>({id,title,area:'head',feature:id,objective,practice,controls,extras:[]});
  const body=(id,title,objective,practice)=>({id,title,area:'body',kind:id,objective,practice});
- const chapters=[{title:'I · Construct the head',lessons:[
+ // The opening lesson reuses the combined workspace, presented as a finished character to play with before it is built step by step.
+ const chapters=[{title:'Start · Play with a character',lessons:[
+ {id:'explore',title:'Explore a finished character',area:'body',kind:'combined',presentation:'finished',objective:'Play with a complete character before learning how it is built. Every lesson that follows constructs one part of what you see here.',practice:'Try another body base and head study, then change proportions and face shape. Switch to All guides to see the construction underneath, and back to Contour study for the finished character. Choose Next to start building it.'}]},
+ {title:'I · Construct the head',lessons:[
  head('geometry','Primary geometric foundation',[1,9],'Construct a circle, square and nested diamonds from the same axes. Distinguish a proportional approximation from an exact tangent.','Advance to the middle diamond and then the tangent diamond. Toggle each reference to compare their tips and their contact with the circle.'),
  head('cranium','Cranium and side references',[10,13],'Use the inscribed square and side cuts to establish the cranial form.','At step 13, vary side curvature. Compare the curved boundary with the original side-cut line.',['bulge']),
  head('grid','Facial grid and proportional forms',[14,22],'Extend the facial square into three regions; subdivide and build the paired smaller forms.','Compare the facial thirds, then locate the mouth line in the lower form. Try changing a region height and observe which guides become ellipses.',['upper','middle','lower','forehead','midface','lowerFace','faceWidth','mouth'],['fine','head-study-panel']),

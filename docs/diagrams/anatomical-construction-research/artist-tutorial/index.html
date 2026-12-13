@@ -697,7 +697,10 @@ const ArtistCourse=(()=>{
  const head=(id,title,range,objective,practice,controls=[],extras=[])=>({id,title,area:'head',range,objective,practice,controls,extras});
  const feature=(id,title,objective,practice,controls)=>({id,title,area:'head',feature:id,objective,practice,controls,extras:[]});
  const body=(id,title,objective,practice)=>({id,title,area:'body',kind:id,objective,practice});
- const chapters=[{title:'I · Construct the head',lessons:[
+ // The opening lesson reuses the combined workspace, presented as a finished character to play with before it is built step by step.
+ const chapters=[{title:'Start · Play with a character',lessons:[
+ {id:'explore',title:'Explore a finished character',area:'body',kind:'combined',presentation:'finished',objective:'Play with a complete character before learning how it is built. Every lesson that follows constructs one part of what you see here.',practice:'Try another body base and head study, then change proportions and face shape. Switch to All guides to see the construction underneath, and back to Contour study for the finished character. Choose Next to start building it.'}]},
+ {title:'I · Construct the head',lessons:[
  head('geometry','Primary geometric foundation',[1,9],'Construct a circle, square and nested diamonds from the same axes. Distinguish a proportional approximation from an exact tangent.','Advance to the middle diamond and then the tangent diamond. Toggle each reference to compare their tips and their contact with the circle.'),
  head('cranium','Cranium and side references',[10,13],'Use the inscribed square and side cuts to establish the cranial form.','At step 13, vary side curvature. Compare the curved boundary with the original side-cut line.',['bulge']),
  head('grid','Facial grid and proportional forms',[14,22],'Extend the facial square into three regions; subdivide and build the paired smaller forms.','Compare the facial thirds, then locate the mouth line in the lower form. Try changing a region height and observe which guides become ellipses.',['upper','middle','lower','forehead','midface','lowerFace','faceWidth','mouth'],['fine','head-study-panel']),
@@ -896,7 +899,7 @@ function mountBodyLesson(root=document,shared=HeadProfile.createStore()){
  $('body-starts').innerHTML=BodyPresetGroups.map(([label,keys])=>`<div style="width:100%"><h4 style="margin:.65em 0 .35em">${label}</h4><div class="buttons">${keys.map(k=>`<button data-body-preset="${k}">${BodyPresets[k].label}</button>`).join('')}</div></div>`).join('');$('body-starts').querySelectorAll('button').forEach(b=>b.onclick=()=>applyBody(BodyPresets[b.dataset.bodyPreset].values));
  $('export-character').onclick=()=>BodyProfile.download(params,currentHead());$('import-character').onchange=async e=>{const input=e.target;try{const profile=BodyProfile.decode(await input.files[0].text());applyBody(profile.body);shared.update(profile.head);$('character-status').textContent='Character imported and synced.';}catch(err){$('character-status').textContent=err.message;}input.value='';};
  select('combined');
- return {selectLesson(lesson){courseLesson=lesson;const panel=root.querySelector('main>.panel:not(.view)');if($('note').parentElement!==panel){const h=document.createElement('h3');h.textContent='This step';panel.insertBefore(h,panel.firstChild.nextSibling);h.after($('note'),$('body-practice'));}$('tabs').hidden=true;select(lesson.kind);if(lesson.kind==='combined'){layers.face=true;layers.ears=true;update();}}};
+ return {selectLesson(lesson){courseLesson=lesson;const panel=root.querySelector('main>.panel:not(.view)');if($('note').parentElement!==panel){const h=document.createElement('h3');h.textContent='This step';panel.insertBefore(h,panel.firstChild.nextSibling);h.after($('note'),$('body-practice'));}$('tabs').hidden=true;select(lesson.kind);if(lesson.presentation==='finished')setPreset('contour');if(lesson.kind==='combined'){layers.face=true;layers.ears=true;update();}}};
 }
 
 ;const shared=HeadProfile.createStore();
