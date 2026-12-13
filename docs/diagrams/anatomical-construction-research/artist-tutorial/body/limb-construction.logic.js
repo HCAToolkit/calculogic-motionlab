@@ -8,7 +8,8 @@
  * Stages: construct (joints and anchored masses), relate (belt outlines, crossings, contacts, intersections, corners and
  * candidate segments) and select (which candidates are drawn for an explicit planar overlap order at the middle joint).
  * A resolved exterior with no crease (outlines that do not cross, or a straight chain) is a valid result; `problems` holds
- * only genuine failures, such as a region outline or exterior trace that cannot be resolved. */
+ * only genuine failures, such as an exterior trace that does not close. A region whose one form contains the others has
+ * that form's whole boundary as its outline. */
 const LimbConstruction=(()=>{
  const P=(x,y)=>({x,y}),sub=(p,q)=>P(p.x-q.x,p.y-q.y),add=(p,q)=>P(p.x+q.x,p.y+q.y),mul=(p,s)=>P(p.x*s,p.y*s),dot=(p,q)=>p.x*q.x+p.y*q.y,cross=(p,q)=>p.x*q.y-p.y*q.x,norm=p=>Math.hypot(p.x,p.y),unit=p=>mul(p,1/norm(p));
  const TAU=2*Math.PI,wrap=t=>((t%TAU)+TAU)%TAU,dir=phi=>P(Math.cos(phi),Math.sin(phi));
@@ -55,8 +56,10 @@ const LimbConstruction=(()=>{
   const hs=phi=>shapes.map(s=>support(s.shape,dir(phi)).h),active=phi=>{const h=hs(phi);return h.indexOf(Math.max(...h));};
   const N=1440,act=Array.from({length:N},(_,k)=>active(k/N*TAU)),switches=[];
   for(let k=0;k<N;k++){const i=act[k],j=act[(k+1)%N];if(i===j)continue;let lo=k/N*TAU,hi=(k+1)/N*TAU;const g=phi=>{const m=dir(phi);return support(shapes[i].shape,m).h-support(shapes[j].shape,m).h;};for(let it=0;it<60;it++){const mid=(lo+hi)/2;if(g(mid)>=0)lo=mid;else hi=mid;}switches.push({phi:(lo+hi)/2,from:i,to:j});}
-  if(switches.length<2)return {name,pieces:[],problem:`The ${name} region outline has no common tangents: one form contains the others.`};
   const pieces=[],count={};
+  // One form contains the others: the region's outline is that form's whole boundary, with no common tangents. It is kept
+  // as four quarter arcs, split by normal direction like any retained arc, so every piece spans less than half the form.
+  if(!switches.length){const b=shapes[act[0]],key=`${name}:${b.id}`;for(let k=0;k<4;k++){const phi=k*TAU/4,from=support(b.shape,dir(phi)).at,to=support(b.shape,dir(phi+TAU/4)).at,{t0,sweep}=arcBetween(b.shape,from,to);pieces.push({kind:'arc',id:k?`${key}#${k+1}`:key,on:b.id,shape:b.shape,from,to,t0,sweep,phi,span:TAU/4,relationship:b.joint?'joint boundary arc':'mass boundary arc'});}return {name,shapes,pieces,containedBy:b.id};}
   switches.forEach((w,k)=>{const m=dir(w.phi),a=shapes[w.from],b=shapes[w.to],next=switches[(k+1)%switches.length];
    pieces.push({kind:'line',id:`${name}:${a.id}→${b.id}`,from:support(a.shape,m).at,to:support(b.shape,m).at,normal:m,phi:w.phi,between:[a.id,b.id],relationship:'common tangent'});
    const from=support(b.shape,m).at,to=support(b.shape,dir(next.phi)).at,{t0,sweep}=arcBetween(b.shape,from,to),key=`${name}:${b.id}`;count[key]=(count[key]||0)+1;
@@ -102,12 +105,10 @@ const LimbConstruction=(()=>{
   const {joints,masses,inner}=k,problems=[],[j0,j1,j2]=chain.joints,[g0,g1]=chain.regions,jid=id=>`${id} joint`;
   const upperHull=beltHull(g0.name,[{id:jid(j0),shape:joints[j0],joint:true},{id:g0.massId,shape:masses[g0.name]},{id:jid(j1),shape:joints[j1],joint:true}]);
   const foreHull=beltHull(g1.name,[{id:jid(j1),shape:joints[j1],joint:true},{id:g1.massId,shape:masses[g1.name]},{id:jid(j2),shape:joints[j2],joint:true}]);
-  for(const H of [upperHull,foreHull])if(H.problem)problems.push(H.problem);
   const massOf=Object.fromEntries(chain.regions.map(g=>[g.name,g.massId]));
   const intersections=k.seating.flatMap(s=>s.crossings.map((at,i)=>({id:`${s.joint}-joint×${massOf[s.mass].replace(/ /g,'-')}-${i+1}`,at,of:[jid(s.joint),massOf[s.mass]]})));
   const contacts=[{id:`${j0}-tip`,at:masses[g0.name].tip,of:[g0.massId,jid(j0)]},{id:`${j1}-tip`,at:masses[g1.name].tip,of:[g1.massId,jid(j1)]}];
   const base={hulls:{[g0.name]:upperHull,[g1.name]:foreHull},contacts,intersections,exterior:[],segments:[],corners:[],problems};
-  if(problems.length)return base;
   for(const H of [upperHull,foreHull])for(const q of H.pieces)if(q.kind==='line')contacts.push({id:`${q.id} (from)`,at:q.from,of:[q.id,q.between[0]]},{id:`${q.id} (to)`,at:q.to,of:[q.id,q.between[1]]});
   splitShared(upperHull,foreHull);
   const trace=traceUnion(upperHull,foreHull);
