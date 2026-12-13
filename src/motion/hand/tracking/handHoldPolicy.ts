@@ -41,7 +41,7 @@ export const DEFAULT_HOLD: HandHoldOptions = { holdMs: 400 };
 export class HandHoldPolicy {
   private readonly lastSolved = new Map<BodySide, SolvedHandPose>();
 
-  constructor(private readonly options: HandHoldOptions = DEFAULT_HOLD) {}
+  constructor(readonly options: HandHoldOptions = DEFAULT_HOLD) {}
 
   update(evaluation: HandEvaluation, timestampMs: number): HandOutput {
     if (evaluation.status === "solved") {

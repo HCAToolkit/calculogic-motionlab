@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import type { FrameSource } from "../capture/capturedFrame";
 import { FakeDirectoryHandle } from "../testSupport/fakeFileSystem";
 import { FakeProvider, FakeVmcBridge, ManualSessionTimer, ManualReplaySource, ManualSource, deferred, flush, makeFrame } from "../testSupport/fakes";
-import { POSES, handObservation } from "../testSupport/syntheticHand";
+import { POSES, SYNTHETIC_MOTION_SCRIPT, SYNTHETIC_RECORDING_PROVIDER, handObservation, syntheticClip, syntheticHolisticOutput, type SyntheticClipFrame } from "../testSupport/syntheticHand";
+import { normalizeHolisticOutput } from "../perception/providers/mediapipe/holistic/normalizeHolisticOutput";
+import { analyzeRecordedClip, prepareRecordedClip } from "./offline-motion-quality.logic";
 import type { RecorderResult } from "../recording/clipRecorder";
 import { DEFAULT_VMC_BRIDGE_URL, PerceptionApp, type ClipRecorderLike, type PerceptionAppDependencies } from "./perceptionApp";
 
@@ -685,7 +687,7 @@ describe("PerceptionApp motion-quality session", () => {
     expect(app.pipeline.responsibilities).toEqual(expect.arrayContaining(["motion-output", "motion-quality"]));
     await camera.push(makeFrame(1));
     await camera.push(makeFrame(2, { missedSincePrevious: 3 }));
-    expect(report(app)).toMatchObject({ status: "in-progress", frames: { processed: 2, sourceMissed: 3 } });
+    expect(report(app)).toMatchObject({ status: "in-progress", frames: { processed: 2, sourceMissed: 3, recorderSkipped: 0 } });
 
     app.stopMotionQuality();
     expect(app.pipeline.responsibilities).not.toContain("motion-quality");
@@ -703,6 +705,9 @@ describe("PerceptionApp motion-quality session", () => {
   it("keeps the provenance captured during the session after the configuration changes", async () => {
     const { app, cameras, provider } = setup();
     withLeftFist(provider);
+    // The provider's original description, recorded once in the report: no field copied out of it, none duplicated.
+    const provenance = SYNTHETIC_RECORDING_PROVIDER.provenance!;
+    provider.ref = { id: "fake", model: "fake model", provenance };
     const camera = await startCamera(app, cameras);
     app.startMotionQuality();
     await camera.push(makeFrame(1));
@@ -710,13 +715,15 @@ describe("PerceptionApp motion-quality session", () => {
     await app.stopSource();
     await flush();
     await app.setDelegate("CPU");
+    provider.ref = { id: "fake", model: "fake model" };
     expect(app.state.getState().delegate).toBe("CPU");
     expect(report(app)!.provenance).toEqual({
       source: { kind: "camera", conditions: null },
-      provider: { model: "fake model", runtimeVersion: null, modelSha256: null, modelVerification: null },
-      delegate: "GPU",
-      faceBlendshapes: true,
+      inference: { provider: { id: "fake", model: "fake model" }, provenance },
     });
+    // In-app analysis says so, with the hold it used; it records no revision it doesn't know.
+    expect(report(app)!.analysis).toEqual({ mode: "in-app", revision: null, handHold: { holdMs: 400 } });
+    expect(report(app)!.version).toBe(2);
   });
 
   it("ends when its source ends, so it never spans two sources", async () => {
@@ -789,6 +796,65 @@ describe("PerceptionApp motion-quality session", () => {
     app.startMotionQuality();
     app.startMotionQuality();
     expect(app.state.getState().lastError).toMatch(/already running/);
+  });
+
+  it("gives the same measurements as offline analysis of the same observations: one path, no second interpretation", async () => {
+    const script = SYNTHETIC_MOTION_SCRIPT;
+    const { app, cameras, provider } = setup();
+    // Frame 0 starts the camera with no hand, so the hand stage starts empty, as offline.
+    provider.observationsFor = (frame) =>
+      frame.index === 0 ? [] : normalizeHolisticOutput(syntheticHolisticOutput(script[frame.index - 1]!), provider.ref, frame.index, frame.timestampMs);
+    const camera = await startCamera(app, cameras);
+    app.startMotionQuality();
+    for (const [i, frame] of script.entries()) {
+      await camera.push(makeFrame(i + 1, { timestampMs: frame.timestampMs, missedSincePrevious: frame.sourceMissedBefore ?? 0 }));
+    }
+    app.stopMotionQuality();
+    const inApp = report(app)!;
+
+    const clip = syntheticClip(script);
+    const prepared = prepareRecordedClip("clip", clip.manifestText);
+    if (!prepared.ok) throw new Error(prepared.error);
+    const offline = analyzeRecordedClip(prepared.clip, clip.observationsText, { createdAt: "t", revision: null, sha256: () => "" });
+    if (!offline.ok) throw new Error(offline.error);
+    expect(offline.report.hands).toEqual(inApp.hands);
+    expect(offline.report.settings).toEqual(inApp.settings);
+    expect(offline.report.analysis.handHold).toEqual(inApp.analysis.handHold);
+    const { timestampBases: _offlineBases, ...offlineFrames } = offline.report.frames;
+    const { timestampBases: _inAppBases, ...inAppFrames } = inApp.frames;
+    expect(offlineFrames).toEqual(inAppFrames);
+    // Only how the frames were timed and analysed differs.
+    expect([inApp.frames.timestampBases, offline.report.frames.timestampBases]).toEqual([{ "source-capture": 40 }, { recorded: 40 }]);
+    expect([inApp.analysis.mode, offline.report.analysis.mode]).toEqual(["in-app", "offline"]);
+    expect(inApp.hands.left.tracking.reacquisitions).toBeGreaterThan(0);
+  });
+
+  it("matches offline analysis only from the same initial hand state: a session can start with a hold already present", async () => {
+    // The hand is seen just before the session starts, then lost. The live
+    // stage carries that hold into the session; offline analysis of the
+    // session's frames starts fresh. Equivalence holds only when the session
+    // also starts without hold state (the test above).
+    const session: SyntheticClipFrame[] = [{ timestampMs: 66 }, { timestampMs: 132 }, { timestampMs: 198, left: POSES.flat }];
+    const { app, cameras, provider } = setup();
+    const before: SyntheticClipFrame = { timestampMs: 0, left: POSES.fist };
+    provider.observationsFor = (frame) => {
+      const scripted = frame.index === 0 ? before : session[frame.index - 1]!;
+      return normalizeHolisticOutput(syntheticHolisticOutput(scripted), provider.ref, frame.index, frame.timestampMs);
+    };
+    // startCamera delivers frame 0: the hand is seen before the session starts.
+    const camera = await startCamera(app, cameras);
+    app.startMotionQuality();
+    for (const [i, frame] of session.entries()) await camera.push(makeFrame(i + 1, { timestampMs: frame.timestampMs }));
+    app.stopMotionQuality();
+    const inApp = report(app)!;
+
+    const prepared = prepareRecordedClip("clip", syntheticClip(session).manifestText);
+    if (!prepared.ok) throw new Error(prepared.error);
+    const offline = analyzeRecordedClip(prepared.clip, syntheticClip(session).observationsText, { createdAt: "t", revision: null, sha256: () => "" });
+    if (!offline.ok) throw new Error(offline.error);
+    expect(inApp.hands.left.tracking.outputs).toMatchObject({ held: 2 });
+    expect(offline.report.hands.left.tracking.outputs.held ?? 0).toBe(0);
+    expect(offline.report.hands).not.toEqual(inApp.hands);
   });
 
   it("does not change motion output values (timing is measured separately, by the benchmark's per-responsibility times)", async () => {

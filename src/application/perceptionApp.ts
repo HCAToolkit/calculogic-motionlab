@@ -502,7 +502,8 @@ export class PerceptionApp {
       // The motion-output listener ran first for this frame; anything else is not this frame's result.
       if (this.motionQualitySession !== session || !snapshot || snapshot.frameIndex !== perception.frameIndex) return;
       session.provenance ??= this.motionQualityProvenance();
-      session.collector.add(snapshot, { basis: frame.timing.basis, missedSincePrevious: frame.missedSincePrevious });
+      // The app analyses every frame perception processed: nothing the recorder left out is missing here.
+      session.collector.add(snapshot, { basis: frame.timing.basis, missedSincePrevious: frame.missedSincePrevious, recorderSkippedSincePrevious: 0 });
       if (session.collector.full) this.endMotionQuality("frame-limit");
     });
     this.state.update({ motionQuality: { status: "active" }, lastError: null });
@@ -525,6 +526,8 @@ export class PerceptionApp {
     return motionQualityReport(session.collector.frames, {
       ...context,
       provenance: session.provenance,
+      // In-app reports don't know the code revision yet (docs/ARCHITECTURE.md, "Report version 2").
+      analysis: { mode: "in-app", revision: null, handHold: this.handMotion.hold },
       endedBy: motionQuality.status === "complete" ? motionQuality.endedBy : null,
       limit: session.collector.limit,
     });
@@ -541,19 +544,11 @@ export class PerceptionApp {
   }
 
   private motionQualityProvenance(): MotionQualityProvenance {
-    const { delegate, faceBlendshapes } = this.state.getState();
     const ref = this.pipeline.activeProvider.ref;
     const source = this.activeSource;
     return {
       source: { kind: source?.kind ?? "camera", conditions: source?.conditions?.() ?? null },
-      provider: {
-        model: ref.model,
-        runtimeVersion: ref.provenance?.runtime.version ?? null,
-        modelSha256: ref.provenance?.modelAsset.sha256 ?? null,
-        modelVerification: ref.provenance?.modelAsset.verification ?? null,
-      },
-      delegate,
-      faceBlendshapes,
+      inference: { provider: { id: ref.id, model: ref.model }, provenance: ref.provenance ?? null },
     };
   }
 
