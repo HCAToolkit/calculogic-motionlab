@@ -63,6 +63,43 @@ This slice preserves the head geometry, construction circles, reference ovals, j
 
 `diagram.build.js` and `diagram.build-style.css` provide shared fit, zoom and sticky diagram behavior. Head fit uses visible SVG geometry rather than the background rectangle; body fit uses visible geometry or regional focus. Zoom changes only the viewport. Both lessons retain their state and re-fit when shown. Head controls are grouped by region. The drawing stage stays visible during desktop document scrolling; controls no longer have their own scrollbar. The full SVG export behavior remains separate from the viewport.
 
+## Construction-derived arm study (experimental, #35)
+
+An opt-in study in the Arm forms lesson that builds the arm outline only from construction relationships. The existing ovals, connecting contours, contour stations and saved characters are unchanged, and the new layers start hidden; restarting the lesson keeps them hidden. Choose **Derived contour study** (arm lesson only) or turn on the individual layers.
+
+### Construction principle: joint-anchored masses
+
+Every mass constructed over a joint is anchored by its proximal tip to the joint's proximal boundary, on the segment axis (joint center − axis × joint radius), and extends distally along that axis. Width and length change the mass without moving the tip or the joint, so narrowing a mass never pushes its cap away from the joint. Full containment of the joint is secondary: it is reported, not enforced. With the tip shared, a joint of radius r fits inside a mass of semi-axes a (along the segment) and b exactly when a ≥ r and b ≥ √(a·r). Where the mass is narrower, the joint and mass boundaries intersect, and the joint's arc may form part of the outline. A mass shorter and narrower than its joint lies within it, touching only at the tip. The study names which of the three relationships holds. The arm study applies this now; the thigh, calf and later joint-anchored masses are to follow it when their regions are reworked.
+
+### Ownership and stages
+
+`body/arm-construction.logic.js` (`ArmConstruction`) owns the geometry in three stages:
+1. **Construction** (`construct`): joint circles and anchored masses, and for each pair its minimum containing half-width, whether it contains the joint, and where their boundaries cross.
+2. **Relationships and candidates** (`relate`):
+   - **Region outlines.** Each region (shoulder joint, shoulder mass and elbow joint; elbow joint, forearm mass and wrist joint) has a belt outline. This is the boundary of the region's convex hull: retained boundary arcs joined by common tangents.
+   - **Exterior.** The exterior is traced around both region outlines as one closed loop. An arc both outlines retain, such as the elbow joint's at the outer elbow, is treated as one shared boundary and never as a crossing.
+   - **Crease candidates.** Where the outlines cross at the inside of the bend, two crease candidates continue each outline into the other region, to the end of the piece it was on.
+   - **Corners.** Every turn between exterior pieces is measured: tangent joins and shared arcs are smooth, so sharp turns occur only at crossings.
+3. **Visibility** (`select`): a manually chosen planar overlap order selects among the candidates.
+   - *Upper arm nearer* keeps the upper-arm line through the crease.
+   - *Forearm nearer* keeps the forearm boundary.
+   - *Neutral* is an unresolved study: both candidates are drawn dashed, and neither is the contour.
+
+`resolve` keeps the last resolved construction, so a change of overlap order or layers reuses it instead of rebuilding. Nothing is derived while none of the study's layers is visible, so the existing arm lesson does no experimental work.
+
+### Rendering and inputs
+
+- **Rendering.** `body/body.results.js` draws exactly what the logic derives, as exact SVG lines and elliptical arcs. Each piece of geometry is its own layer: derived joint references (the joint circles the study uses, which follow its joint-radius inputs; the original Joint references are unchanged for comparison), anchored masses, common tangents, contact points and tips, intersections and shared boundaries, retained boundary arcs, the exterior contour, and the interior (crease) contour. Segments carry `data-segment` and `data-relationship`.
+- **Research inputs.** The **Derived study** panel holds these inputs, which are view state and are not saved with the character:
+  - overlap order;
+  - shoulder and elbow joint radius;
+  - shoulder and forearm mass length.
+
+  Mass widths come from the Shoulder and Forearm mass scale controls. The panel reports each mass's half-width against its minimum containing half-width, and every sharp exterior turn. In the arm lesson, controls that shape only the existing connecting contours are labeled "existing outline only".
+- **What it shows at the default proportions.** Both masses are narrower than containment: the shoulder mass is 0.42 and would need 0.54; the forearm mass is 0.32 and would need 0.39. The shoulder joint bulges slightly past the mass near the tip, and the outline bridges it with tangents. The outer elbow is the elbow joint's own arc, joined smoothly on both sides, and the only sharp turn is the inner crease. A wider forearm (1.3), a smaller elbow joint (0.6) or a shorter forearm mass (0.6) turns the outer elbow into a crossing with a kink of about 5.5°–7.3°.
+- **Not applied yet.** No artistic adjustment is applied: this is the unmodified derived baseline. Fullness, taper, softness and intentional departures are deferred until the geometry is approved.
+- **Not yet built:** the course-opening and in-lesson interactive previews, other regions, overlap inferred from a pose, or a general contour engine.
+
 ## Reproduce
 
 From this directory:
