@@ -447,23 +447,18 @@ const BodyGeometry = (()=>{
 if(typeof module!=='undefined')module.exports=BodyGeometry;
 
 ;
-/* Construction-derived arm contour, an experiment for #35. Planar, in the coordinates of BodyGeometry.armStudy.
+/* Two-segment limb construction: the geometry shared by the arm and leg studies (#35). Planar.
+ * A chain is three joints on two segments, with one mass anchored on each of the first two joints. The regional modules
+ * (arm-construction.logic.js, leg-construction.logic.js) own what the chain means: joint and mass identities, dimensions,
+ * study inputs and labels. This module knows none of them and holds no anatomical assumption.
  * Construction principle: a mass built over a joint is anchored by its proximal tip to the joint's proximal boundary,
  * on the segment axis, and extends distally along that axis. Width and length never move the tip. Containment of the
- * joint is reported, not enforced: the mass contains the joint, their boundaries intersect, or (when the mass is shorter and
- * narrower than the joint) the mass lies within the joint, touching it only at the tip.
- * Three stages, kept apart so that changing visibility never rebuilds the construction:
- *   1. construct – joints and anchored masses;
- *   2. relate    – the belt outline of each region (common tangents and retained boundary arcs), where the two regions
- *                  cross, contacts, intersections, corners, and the candidate contour segments;
- *   3. select    – which candidates are drawn, for a manually chosen planar overlap order at the elbow.
- * No artistic adjustment is applied. This is specific to the arm study, not a general contour engine. */
-const ArmConstruction=(()=>{
+ * joint is reported, not enforced.
+ * Stages: construct (joints and anchored masses), relate (belt outlines, crossings, contacts, intersections, corners and
+ * candidate segments) and select (which candidates are drawn for an explicit planar overlap order at the middle joint). */
+const LimbConstruction=(()=>{
  const P=(x,y)=>({x,y}),sub=(p,q)=>P(p.x-q.x,p.y-q.y),add=(p,q)=>P(p.x+q.x,p.y+q.y),mul=(p,s)=>P(p.x*s,p.y*s),dot=(p,q)=>p.x*q.x+p.y*q.y,cross=(p,q)=>p.x*q.y-p.y*q.x,norm=p=>Math.hypot(p.x,p.y),unit=p=>mul(p,1/norm(p));
  const TAU=2*Math.PI,wrap=t=>((t%TAU)+TAU)%TAU,dir=phi=>P(Math.cos(phi),Math.sin(phi));
- const overlapOrders=['upper','forearm','neutral'];
- // Research inputs for the study only; they are not character parameters and are not saved.
- const studyDefaults={shoulderJoint:1,elbowJoint:1,upperLength:1,foreLength:1};
 
  // A shape has semi-axis a along unit axis u and b along unit normal n: point(t) = c + u·a·cos t + n·b·sin t.
  // A joint circle is the same shape with a = b = r.
@@ -481,17 +476,16 @@ const ArmConstruction=(()=>{
  // Smallest half-width at which an anchored mass contains its joint. With the tip shared, the joint fits exactly when
  // a ≥ r and b² ≥ a·r (the mass's tip is at least as round as the joint); null when no width can, because the mass is too short.
  const containmentHalfWidth=(mass,joint)=>mass.a>=joint.r?Math.sqrt(mass.a*joint.r):null;
- function construct(l,p,{detailScale=1,scaleUnit=1,study={}}={}){
-  const s={...studyDefaults,...study};
-  for(const [k,v] of Object.entries(s))if(!(Number.isFinite(v)&&v>0))throw Error(`Study input ${k} must be a positive number.`);
-  const circle=(c,r,seg)=>({c,u:seg.u,n:seg.n,a:r,b:r,r});
-  const joints={shoulder:circle(l.shoulder,.32*detailScale*s.shoulderJoint,l.upper),elbow:circle(l.elbow,.20*detailScale*s.elbowJoint,l.fore),wrist:circle(l.wrist,.11*detailScale,l.fore)};
-  // Default lengths reach the distal ends of the original ovals (.38 and .55 of each segment from its joint centre).
-  const masses={upper:anchored(l.upper,joints.shoulder,(.38*l.upper.length+joints.shoulder.r)*s.upperLength,.42*p.arm*scaleUnit),forearm:anchored(l.fore,joints.elbow,(.55*l.fore.length+joints.elbow.r)*s.foreLength,.32*p.forearm*scaleUnit)};
-  const seating=[['upper','shoulder'],['forearm','elbow']].map(([mass,joint])=>{const m=masses[mass],j=joints[joint],min=containmentHalfWidth(m,j);const contained=min!==null&&m.b>=min,within=!contained&&contains(j,m);return {mass,joint,halfWidth:m.b,containmentHalfWidth:min,contains:contained,relationship:contained?'mass contains joint':within?'mass within joint':'boundaries intersect',crossings:boundaryCrossings(j,m).filter(at=>norm(sub(at,m.tip))>1e-6)};});
-  // The inner side of the bend is the rotational side the forearm turns toward; `inner` is that side as a unit normal per segment.
-  const turn=Math.sign(cross(l.upper.u,l.fore.u))||1,toward=u=>mul(P(-u.y,u.x),turn);
-  return {study:s,joints,masses,seating,inner:{upper:toward(l.upper.u),forearm:toward(l.fore.u)}};
+ // spec: {segments:[proximal, distal], joints:[{id,c,r}×3], regions:[{name,massId,length,halfWidth}×2]}. Joint 0 lies on the
+ // proximal segment, joints 1 and 2 on the distal one; region i's mass is anchored on joint i along segment i.
+ function construct(spec){
+  const [s0,s1]=spec.segments,circle=(c,r,seg)=>({c,u:seg.u,n:seg.n,a:r,b:r,r});
+  const joints=Object.fromEntries(spec.joints.map((j,i)=>[j.id,circle(j.c,j.r,i===0?s0:s1)]));
+  const masses=Object.fromEntries(spec.regions.map((g,i)=>[g.name,anchored(i===0?s0:s1,joints[spec.joints[i].id],g.length,g.halfWidth)]));
+  const seating=spec.regions.map((g,i)=>[g.name,spec.joints[i].id]).map(([mass,joint])=>{const m=masses[mass],j=joints[joint],min=containmentHalfWidth(m,j);const contained=min!==null&&m.b>=min,within=!contained&&contains(j,m);return {mass,joint,halfWidth:m.b,containmentHalfWidth:min,contains:contained,relationship:contained?'mass contains joint':within?'mass within joint':'boundaries intersect',crossings:boundaryCrossings(j,m).filter(at=>norm(sub(at,m.tip))>1e-6)};});
+  // The inner side of the bend is the rotational side the distal segment turns toward; `inner` is that side as a unit normal per segment.
+  const turn=Math.sign(cross(s0.u,s1.u))||1,toward=u=>mul(P(-u.y,u.x),turn);
+  return {joints,masses,seating,inner:{[spec.regions[0].name]:toward(s0.u),[spec.regions[1].name]:toward(s1.u)}};
  }
 
  // Pieces are lines or arcs on a shape (t0 and signed sweep). Each can be evaluated, split and reversed.
@@ -549,24 +543,26 @@ const ArmConstruction=(()=>{
  }
 
  // 2. Relationships and candidate segments, derived only from the construction.
- function relate(k){
-  const {joints,masses,inner}=k,problems=[];
-  const upperHull=beltHull('upper',[{id:'shoulder joint',shape:joints.shoulder,joint:true},{id:'shoulder mass',shape:masses.upper},{id:'elbow joint',shape:joints.elbow,joint:true}]);
-  const foreHull=beltHull('forearm',[{id:'elbow joint',shape:joints.elbow,joint:true},{id:'forearm mass',shape:masses.forearm},{id:'wrist joint',shape:joints.wrist,joint:true}]);
+ // chain: {joints:[id×3], regions:[{name,massId,title}×2]} names the parts; it adds no geometry.
+ function relate(k,chain){
+  const {joints,masses,inner}=k,problems=[],[j0,j1,j2]=chain.joints,[g0,g1]=chain.regions,jid=id=>`${id} joint`;
+  const upperHull=beltHull(g0.name,[{id:jid(j0),shape:joints[j0],joint:true},{id:g0.massId,shape:masses[g0.name]},{id:jid(j1),shape:joints[j1],joint:true}]);
+  const foreHull=beltHull(g1.name,[{id:jid(j1),shape:joints[j1],joint:true},{id:g1.massId,shape:masses[g1.name]},{id:jid(j2),shape:joints[j2],joint:true}]);
   for(const H of [upperHull,foreHull])if(H.problem)problems.push(H.problem);
-  const intersections=k.seating.flatMap(s=>s.crossings.map((at,i)=>({id:`${s.joint}-joint×${s.mass==='upper'?'shoulder':'forearm'}-mass-${i+1}`,at,of:[`${s.joint} joint`,`${s.mass==='upper'?'shoulder':'forearm'} mass`]})));
-  const contacts=[{id:'shoulder-tip',at:masses.upper.tip,of:['shoulder mass','shoulder joint']},{id:'elbow-tip',at:masses.forearm.tip,of:['forearm mass','elbow joint']}];
-  const base={hulls:{upper:upperHull,forearm:foreHull},contacts,intersections,exterior:[],segments:[],corners:[],problems};
+  const massOf=Object.fromEntries(chain.regions.map(g=>[g.name,g.massId]));
+  const intersections=k.seating.flatMap(s=>s.crossings.map((at,i)=>({id:`${s.joint}-joint×${massOf[s.mass].replace(/ /g,'-')}-${i+1}`,at,of:[jid(s.joint),massOf[s.mass]]})));
+  const contacts=[{id:`${j0}-tip`,at:masses[g0.name].tip,of:[g0.massId,jid(j0)]},{id:`${j1}-tip`,at:masses[g1.name].tip,of:[g1.massId,jid(j1)]}];
+  const base={hulls:{[g0.name]:upperHull,[g1.name]:foreHull},contacts,intersections,exterior:[],segments:[],corners:[],problems};
   if(problems.length)return base;
   for(const H of [upperHull,foreHull])for(const q of H.pieces)if(q.kind==='line')contacts.push({id:`${q.id} (from)`,at:q.from,of:[q.id,q.between[0]]},{id:`${q.id} (to)`,at:q.to,of:[q.id,q.between[1]]});
   splitShared(upperHull,foreHull);
   const trace=traceUnion(upperHull,foreHull);
   if(trace.problem){problems.push(trace.problem);return base;}
   const crossings=trace.switches.filter(w=>w.kind==='crossing');
-  if(!crossings.length){problems.push('The upper-arm and forearm outlines do not cross, so there is no crease to derive.');return base;}
+  if(!crossings.length){problems.push(`The ${g0.title} and ${g1.title} outlines do not cross, so there is no crease to derive.`);return base;}
   // The inner crossing is the crease at the inside of the bend.
-  const bend=add(inner.upper,inner.forearm),X=crossings.slice().sort((p,q)=>dot(sub(q.at,joints.elbow.c),bend)-dot(sub(p.at,joints.elbow.c),bend))[0];
-  for(const w of trace.switches)intersections.push({id:w===X?'inner-crease':w.kind==='crossing'?'outer-elbow':`shared-${w.from}-${w.to}`,at:w.at,of:['upper-arm outline','forearm outline'],kind:w.kind});
+  const bend=add(inner[g0.name],inner[g1.name]),X=crossings.slice().sort((p,q)=>dot(sub(q.at,joints[j1].c),bend)-dot(sub(p.at,joints[j1].c),bend))[0];
+  for(const w of trace.switches)intersections.push({id:w===X?'inner-crease':w.kind==='crossing'?`outer-${j1}`:`shared-${w.from}-${w.to}`,at:w.at,of:[`${g0.title} outline`,`${g1.title} outline`],kind:w.kind});
   const ids={},exterior=trace.exterior.map(q=>{ids[q.id]=(ids[q.id]||0)+1;return {...q,id:ids[q.id]>1?`${q.id}#${ids[q.id]}`:q.id,source:q.id,role:'exterior',shared:!!q.shared};});
   // Crease candidates continue each outline past the inner crossing, inside the other region, to the end of the piece it was on.
   // The trace arrives on one outline and leaves on the other: the arriving outline continues forward, the leaving one backward.
@@ -574,7 +570,7 @@ const ArmConstruction=(()=>{
   const inside=(q,O)=>{const g=s=>signedDistance(O,pieceAt(q,s)),S=16;for(let k=1;k<=S;k++)if(g(k/S)>1e-7){let lo=(k-1)/S,hi=k/S;for(let it=0;it<50;it++){const mid=(lo+hi)/2;if(g(mid)>0)hi=mid;else lo=mid;}return subPiece(q,0,lo);}return q;};
   const arriving=X.fromPiece,leaving=X.toPiece,ahead=inside(subPiece(arriving.hull.pieces[arriving.index],arriving.s,1),leaving.hull),behind=inside(reversed(subPiece(leaving.hull.pieces[leaving.index],0,leaving.s)),arriving.hull);
   const continuation={[arriving.hull.name]:ahead,[leaving.hull.name]:behind};
-  const creases=[{...continuation.upper,source:continuation.upper.id,id:'crease-upper',role:'upper',relationship:'crease'},{...continuation.forearm,source:continuation.forearm.id,id:'crease-forearm',role:'forearm',relationship:'crease'}];
+  const creases=chain.regions.map(g=>({...continuation[g.name],source:continuation[g.name].id,id:`crease-${g.name}`,role:g.name,relationship:'crease'}));
   // Corners: the turn between consecutive exterior pieces. Belt joins and shared arcs are smooth; a crossing turns sharply.
   const corners=exterior.map((q,i)=>{const next=exterior[(i+1)%exterior.length],a=pieceDir(q,1),b=pieceDir(next,0);return {at:q.to,between:[q.id,next.id],turn:Math.atan2(cross(a,b),dot(a,b))*180/Math.PI};});
   return {...base,innerCrease:X.at,exterior,segments:[...exterior,...creases],corners};
@@ -582,16 +578,59 @@ const ArmConstruction=(()=>{
 
  // 3. Visibility. The form nearer the viewer keeps its boundary through the crease; the farther form's line stops at it.
  // 'neutral' is an unresolved study: both crease candidates are returned as unresolved, not as a contour.
- function select(r,order){
-  if(!overlapOrders.includes(order))throw Error(`Overlap order must be one of: ${overlapOrders.join(', ')}.`);
+ function select(r,order,orders){
+  if(!orders.includes(order))throw Error(`Overlap order must be one of: ${orders.join(', ')}.`);
   const exterior=r.segments.filter(s=>s.role==='exterior'),crease=r.segments.filter(s=>s.role!=='exterior');
   return order==='neutral'?{order,exterior,interior:[],unresolved:crease}:{order,exterior,interior:crease.filter(s=>s.role===order),unresolved:[]};
  }
+ // A small cache of resolved constructions, so a visibility change (overlap order, layers) reuses one instead of rebuilding.
+ function cache(size){const entries=[];return (key,make)=>{const hit=entries.find(e=>e.key===key);if(hit)return hit.value;const value=make();entries.unshift({key,value});entries.length=Math.min(entries.length,size);return value;};}
+ return {point,param,level,support,contains,containmentHalfWidth,beltHull,signedDistance,pieceAt,pieceDir,construct,relate,select,cache};
+})();
+if(typeof module!=='undefined')module.exports=LimbConstruction;
+
+;
+/* Construction-derived arm contour, an experiment for #35. Planar, in the coordinates of BodyGeometry.armStudy.
+ * The arm owns its meaning: the shoulder, elbow and wrist joints, the shoulder and forearm masses, their dimensions and
+ * the study's research inputs. The geometry (anchoring, containment, tangents, intersections, the exterior and the
+ * crease candidates) is the shared two-segment limb construction in limb-construction.logic.js.
+ * Construction principle: a mass built over a joint is anchored by its proximal tip to the joint's proximal boundary,
+ * on the segment axis, and extends distally along that axis. Width and length never move the tip. Containment of the
+ * joint is reported, not enforced: the mass contains the joint, their boundaries intersect, or (when the mass is shorter and
+ * narrower than the joint) the mass lies within the joint, touching it only at the tip.
+ * Three stages, kept apart so that changing visibility never rebuilds the construction:
+ *   1. construct – joints and anchored masses;
+ *   2. relate    – the belt outline of each region (common tangents and retained boundary arcs), where the two regions
+ *                  cross, contacts, intersections, corners, and the candidate contour segments;
+ *   3. select    – which candidates are drawn, for a manually chosen planar overlap order at the elbow.
+ * No artistic adjustment is applied. */
+const ArmConstruction=(()=>{
+ const L=LimbConstruction;
+ const overlapOrders=['upper','forearm','neutral'];
+ // Research inputs for the study only; they are not character parameters and are not saved.
+ const studyDefaults={shoulderJoint:1,elbowJoint:1,upperLength:1,foreLength:1};
+ // The arm's parts, as the shared construction names them.
+ const chain={joints:['shoulder','elbow','wrist'],regions:[{name:'upper',massId:'shoulder mass',title:'upper-arm'},{name:'forearm',massId:'forearm mass',title:'forearm'}]};
+
+ // 1. Construction: the arm's dimensions.
+ function construct(l,p,{detailScale=1,scaleUnit=1,study={}}={}){
+  const s={...studyDefaults,...study};
+  for(const [k,v] of Object.entries(s))if(!(Number.isFinite(v)&&v>0))throw Error(`Study input ${k} must be a positive number.`);
+  const r={shoulder:.32*detailScale*s.shoulderJoint,elbow:.20*detailScale*s.elbowJoint,wrist:.11*detailScale};
+  // Default lengths reach the distal ends of the original ovals (.38 and .55 of each segment from its joint centre).
+  const k=L.construct({segments:[l.upper,l.fore],joints:[{id:'shoulder',c:l.shoulder,r:r.shoulder},{id:'elbow',c:l.elbow,r:r.elbow},{id:'wrist',c:l.wrist,r:r.wrist}],
+   regions:[{name:'upper',massId:'shoulder mass',length:(.38*l.upper.length+r.shoulder)*s.upperLength,halfWidth:.42*p.arm*scaleUnit},{name:'forearm',massId:'forearm mass',length:(.55*l.fore.length+r.elbow)*s.foreLength,halfWidth:.32*p.forearm*scaleUnit}]});
+  return {study:s,...k};
+ }
+ const relate=k=>L.relate(k,chain);
+ // 3. Visibility, for the arm's overlap orders.
+ const select=(r,order)=>L.select(r,order,overlapOrders);
  // The last resolved construction is kept, so a visibility change (overlap order, layers) reuses it instead of rebuilding.
- let last={key:null,value:null};
- function resolve(l,p,opts={}){const o={detailScale:opts.detailScale??1,scaleUnit:opts.scaleUnit??1,study:{...studyDefaults,...opts.study}},key=JSON.stringify([l.shoulder,l.elbow,l.wrist,p.arm,p.forearm,o]);if(last.key!==key){const construction=construct(l,p,o);last={key,value:{construction,relations:relate(construction)}};}return last.value;}
+ const cached=L.cache(1);
+ function resolve(l,p,opts={}){const o={detailScale:opts.detailScale??1,scaleUnit:opts.scaleUnit??1,study:{...studyDefaults,...opts.study}},key=JSON.stringify([l.shoulder,l.elbow,l.wrist,p.arm,p.forearm,o]);return cached(key,()=>{const construction=construct(l,p,o);return {construction,relations:relate(construction)};});}
  function derive(l,p,opts={}){const r=resolve(l,p,opts);return {...r,selection:r.relations.problems.length?null:select(r.relations,opts.overlap||'neutral')};}
- return {overlapOrders,studyDefaults,point,param,level,support,contains,containmentHalfWidth,beltHull,signedDistance,pieceAt,pieceDir,construct,relate,select,resolve,derive};
+ const {point,param,level,support,contains,containmentHalfWidth,beltHull,signedDistance,pieceAt,pieceDir}=L;
+ return {overlapOrders,studyDefaults,chain,point,param,level,support,contains,containmentHalfWidth,beltHull,signedDistance,pieceAt,pieceDir,construct,relate,select,resolve,derive};
 })();
 if(typeof module!=='undefined')module.exports=ArmConstruction;
 

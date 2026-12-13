@@ -83,7 +83,11 @@ Every mass constructed over a joint is anchored by its proximal tip to the joint
 
 ### Ownership and stages
 
-`body/arm-construction.logic.js` (`ArmConstruction`) owns the geometry in three stages:
+The geometry is split between a shared limb construction and the regional definition that uses it:
+- `body/limb-construction.logic.js` (`LimbConstruction`) owns the two-segment limb geometry: anchoring, containment, belt outlines, the traced exterior, crossings, crease candidates, corners and selection. A chain is three joints on two segments, with one mass anchored on each of the first two joints. It knows no joint or mass by name and holds no anatomical assumption.
+- `body/arm-construction.logic.js` (`ArmConstruction`) owns the arm: its joints (shoulder, elbow, wrist), masses (shoulder, forearm), their dimensions, the study's research inputs and the overlap orders. It describes the arm as a chain and calls the shared construction.
+
+The stages are:
 1. **Construction** (`construct`): joint circles and anchored masses, and for each pair its minimum containing half-width, whether it contains the joint, and where their boundaries cross.
 2. **Relationships and candidates** (`relate`):
    - **Region outlines.** Each region (shoulder joint, shoulder mass and elbow joint; elbow joint, forearm mass and wrist joint) has a belt outline. This is the boundary of the region's convex hull: retained boundary arcs joined by common tangents.
