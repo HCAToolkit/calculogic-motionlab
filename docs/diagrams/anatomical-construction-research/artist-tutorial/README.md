@@ -120,7 +120,7 @@ Outlines are selected from the construction, not drawn near it. These are distin
 
 The common tangents describe the outer envelope. Inner lines come from intersections and from **overlap order**: the form closer to the viewer keeps its boundary, and lines of the farther form end at it. In the flat front view, overlap order is an explicit input. A form contained in another may have no usable tangent; containment is detected, not forced into the outline.
 
-**Masses hug their joints.** A joint sits inside the near end of its mass: the shoulder joint inside the top of the shoulder mass, the elbow joint inside the top of the forearm mass.
+**Masses hug their joints: shared proximal tip.** A mass constructed over a joint shares its proximal tip with the joint: the shoulder mass starts at the shoulder joint's far edge, the forearm mass at the elbow joint's. The shared tip is the placement rule; a mass is never extended past its joint to contain it. Containment is reported (the mass contains the joint, their boundaries intersect, or the mass lies within the joint), not required.
 
 **Artistic adjustments** (fullness, width, taper) become departures from the derived outline, not its definition.
 
@@ -135,7 +135,7 @@ The common tangents describe the outer envelope. Inner lines come from intersect
 | Thorax and waist | Tangent central forms; refine positions of fullness, taper and regional transitions | Inspectable contours around unchanged masses |
 | Pelvis and buttocks | Heart-shaped reference, paired masses and hip joints; refine groin and outer thigh attachment | Smooth, connected pelvic transition |
 | Thighs, knees and calves | Joint-relative ovals and new regional station controls — implemented, review and refine default curves | Width and distribution adjustments with fixed joints |
-| Upper arm and forearm (first, #35) | Masses seated on their joints; outline derived from boundary arcs, common tangents and intersections beside the existing outline; inspectable construction layers; overlap order selects inner lines; geometry in `body.logic.js`, SVG in `body.results.js` | Tests for contact, tangency, resizing, containment and crease selection; saved characters unchanged |
+| Upper arm and forearm (first, #35) | Masses anchored on their joints (shared proximal tip); outline derived from boundary arcs, common tangents and intersections beside the existing outline; inspectable construction layers; overlap order selects inner lines; specialized geometry in `body/arm-construction.logic.js`, SVG in `body.results.js` | Tests for the shared tip, tangency, resizing, reported containment and crease selection; saved characters unchanged |
 | Hands and feet | Current placeholders; develop their own construction lessons | Reusable regional forms |
 | Combined form checkpoint | Shared head/body parameters, construction and contour layers | Character reference with save/export and region-level controls |
 | Basic planar posing | Attach and rotate forms in the drawing plane; maintain lengths and identity | Combined planar posing experiment |
