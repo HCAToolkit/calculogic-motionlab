@@ -32,7 +32,7 @@ const entryMarkup=(e,svgs)=>`<article class="entry${e.featured?' featured':''}" 
 export function buildLanding(svgs=coursePreviews()){
   const sections=landingSections.map(s=>`<section class="directory" aria-labelledby="${s.id}-title"><h2 id="${s.id}-title">${esc(s.title)}</h2><div class="entries">${s.entries.map(e=>entryMarkup(e,svgs)).join('')}</div></section>`).join('');
   const about=`<section class="about" aria-labelledby="about-title"><h2 id="about-title">${esc(landingAbout.title)}</h2>${landingAbout.paragraphs.map(p=>`<p>${esc(p)}</p>`).join('')}</section>`;
-  const rights=`<p class="motto">${esc(landingRights.motto)}</p><p>${esc(landingRights.summary)} <a href="${esc(landingRights.terms.href)}">${esc(landingRights.terms.label)}</a>.</p><p class="scope">${esc(landingRights.scope)}</p>`;
+  const rights=`<p class="motto">${esc(landingRights.motto)}</p><p>${esc(landingRights.summary)} <a href="${esc(landingRights.terms.href)}">${esc(landingRights.terms.label)}</a>.</p><p class="scope">${esc(landingRights.scope)} ${esc(landingRights.previews)}</p>`;
   const id=landingIdentity;
   return read('landing.template.html').replace('<!--HEADER-->',()=>`<p class="presenter">${esc(id.presenter)} presents</p><h1>${esc(id.title)}</h1><p class="tagline">${esc(id.tagline)}</p><p class="creator">Created by ${esc(id.creator)}</p>`).replace('<!--DIRECTORY-->',()=>sections+about).replace('<!--RIGHTS-->',()=>rights+`<p class="signature">${esc(id.presenter)} · ${esc(id.title)} · ${esc(id.creator)}</p>`);
 }
