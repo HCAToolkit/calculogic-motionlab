@@ -187,6 +187,8 @@ Tree: two advisory `TREE_UNEXPECTED_TOP_LEVEL_FOLDER` findings, `bridge/` and `d
 
 **After the construction-derived arm study:** canonical +1 (`artist-tutorial/body/arm-construction.logic.js`); Tree unchanged.
 
+**After the offline rotation filtering (issue #49):** canonical +7 (the four `motion/hand/filters/` modules, `diagnostics/filter-comparison.logic.ts` and `.results.ts`, `application/offline-filter-comparison.logic.ts`), allowed special case +6 (their tests and `motion/math/quaternion.logic.test.ts`); legacy exception unchanged. The working checkout now reports canonical 66, allowed special case 58 and legacy exception 68; Tree unchanged (the `bridge/` and `dist/` advisories).
+
 **After the shared limb construction:** canonical +1 (`artist-tutorial/body/limb-construction.logic.js`); Tree unchanged.
 
 **After the construction-derived leg study:** canonical +1 (`artist-tutorial/body/leg-construction.logic.js`); Tree unchanged.
@@ -502,7 +504,80 @@ These are the owner's first representative recordings for the motion-quality inv
 
 **Decisions this supports:** no recorder change. Keep recording the failure details; if `InvalidStateError` recurs often enough to cost material, revisit it then with the stage timings and the destination folder's conditions.
 
-**Motion-quality measurements from these clips** are not recorded here yet. Preliminary reports were produced outside the repository by running the clips' recorded GPU observations through the current hand reconstruction, solver and report code, without re-inference. They will be recorded once a reviewed, reproducible path produces them, with provenance that separates the original inference configuration from the offline analysis (proposal: #33).
+### Motion-quality baseline measurements from these clips
+
+Reproduced with the offline runner (see "Offline analysis of recorded observations"); derived statistics only. The clips, their observations and the reports stay on the owner's machine.
+
+**Provenance:**
+- *Original inference* (each report's `provenance.inference`, read from the clips): provider `mediapipe.holistic`, model `holistic_landmarker float16 v1 (GPU)`, verified model asset, configuration `{ delegate: "GPU", runningMode: "VIDEO", outputFaceBlendshapes: true, outputPoseSegmentationMasks: false }`; capture 640×360.
+- *Offline analysis* (`analysis`): mode `offline`, revision `cdb9fd2` (the merge of #39) with `modified: false`, hand hold 400 ms; report version 2 with the default settings (reference half-window 150 ms, low-motion speed 30°/s for at least 500 ms, extension threshold 10°).
+- *Command:* `npm run diagnose:motion-quality -- <folder of the seven clips> --out <folder outside it> --created-at 2026-12-13T00:00:00Z`. All seven clips were analysed, each over all its committed frames (clip 6: 626 of 626, with no excluded observation lines), and no report reached the collection limit.
+- *Reproducibility:* a second run gave byte-identical reports. The hand, settings and frame values (29,435 compared values) are identical to the reports of the reviewed runner before merge and to the preliminary reports made before the runner existed.
+- *Inputs:* the SHA-256 fingerprints below identify the analysed inputs. They let a later experiment show it ran on the same population without sharing the recordings.
+
+| Clip | Manifest SHA-256 | Committed observations SHA-256 |
+|---|---|---|
+| 1 | `942bf65fb0b9f881687d1ac4bab6be2d8964b465ca3c817bede71b3436b3b192` | `a7d5c5c51aeb54599f0037ceb678c625345c0b973613d083f3ddb23e631a8f05` |
+| 2 | `cd7c56074564e68498d0f0743a0fbad274a6e04f1662055a962557ba4160c6de` | `808a632b28f9aaa0535135a3f635f5ef937951060af86dfd35b1f4ae0568993c` |
+| 3 | `3bbcfbed16d46ddc934ece5febfcc320f7288597fede03c3039b80402fe51c45` | `45a61c030e6a5950aa5c1d893b086db8d73b0561f2e6028b4a52c59182c17e59` |
+| 4 | `7dacc0674cec313ee972bb1c2858238a67bcf60557f8f8b6ac17612d295ba369` | `0cefbc3625ba89d3e9d9c5464f5f9b4c334b137719302ffd07afac58f6953480` |
+| 5 | `cac9a12b8ba51f8bd946906ef5b57df4fb821a7c8c4429ea28f85185ee9e7e29` | `2750d12d9b21433db8822b854734a33622241fb82874cc7de40bc97eab896a92` |
+| 6 | `7e9133b8dd1e2d1baa97c5a4d105a61aa0676494a51b8d8298dcb6ed0c4552d9` | `1f5b19a94f8a4b2ce59e45eab097b69294d2715d5393db63d17169b90ed0aeba` |
+| 7 | `2f8dbac2c23ab4f54d2c3162be86d5e356cf0d84e3598153549521ffef6dbe43` | `a84b724d6cd0b017a0da6ea574c1ca9ac4e14effd5a9046d8cbce8c01d9b4e5a` |
+
+The manifests don't record what movement each clip shows, so the statistics below are not tied to particular movements.
+
+**Tracking continuity** (`hands.<side>.tracking`; counts are frames unless noted). *Evaluations* are what the solver produced for each frame; *outputs* are what was sent after the hold policy (released frames include frames before the hand was first seen); a *release* is a transition into the released output state, from solved or held. A hold running out is one cause; a hand lost more than the hold after its last fresh solution, or at a timestamp earlier than it, is released at once; a *reacquisition jump* is the largest absolute change over the channels between the last solved frame before a gap and the first after it; the table gives the median and maximum of those per-reacquisition values.
+
+| Clip | Left solved / missing | Left held / released | Left reacquisitions (after release) | Left jump p50 / max | Right solved / missing | Right reacquisitions (after release) |
+|---|---|---|---|---|---|---|
+| 1 | 251 / 2 | 2 / 0 | 2 (0) | 5.8° / 12.9° | 27 / 225 | 12 (5) |
+| 2 | 276 / 0 | 0 / 0 | 0 | – | 6 / 270 | 4 (3) |
+| 3 | 615 / 35 | 26 / 9 | 8 (4) | 19.5° / 49.7° | 5 / 644 | 1 (1) |
+| 4 | 249 / 109 | 85 / 24 | 27 (4) | 55.3° / 95.9° | 3 / 355 | 2 (2) |
+| 5 | 596 / 122 | 50 / 72 | 20 (3) | 25.3° / 74.1° | 55 / 662 | 35 (18) |
+| 6 | 511 / 105 | 72 / 43 | 32 (2) | 80.1° / 183.5° | 40 / 586 | 29 (10) |
+| 7 | 145 / 190 | 54 / 138 | 14 (5) | 35.8° / 149.4° | 12 / 323 | 10 (9) |
+
+A few frames were *degenerate* (a hand detected but not solvable): left 10 in clip 6 and 2 in clip 7; right at most 2 per clip.
+
+- **Measured:** the right hand was solved in 0.8–10.7% of each clip's frames, and the left hand in 43–100%. In clips 1 and 2 the left hand was tracked almost without a break. In clips 3–7 it was lost and found again 8–32 times per clip, and the median of the reacquisition jumps (each the largest channel change) was 19–80°.
+- **Not established:** why the right hand was rarely detected (out of view, occluded, or not detected while visible). Whether a reacquisition jump is a tracking error or real movement during the gap: a jump spans a gap of 126 ms to 4.4 s (left), and the hand can move in that time.
+
+**Variation within continuous tracking** (left hand, `hands.left.pooled`, all 19 channels pooled; measured only between fresh samples within a segment, never across a held or absent hand):
+
+| Clip | Fresh samples | Segments | Step p50 / p95 | Reference residual p50 / p95 | Low-motion windows | Low-motion SD p50 / p95 | Low-motion range p50 |
+|---|---|---|---|---|---|---|---|
+| 1 | 4,769 | 57 | 0.61° / 1.96° | 0.49° / 1.51° | 38 | 0.74° / 1.13° | 2.96° |
+| 2 | 5,244 | 19 | 0.96° / 5.01° | 0.77° / 4.61° | 62 | 1.33° / 2.65° | 6.12° |
+| 3 | 11,685 | 171 | 1.16° / 7.34° | 0.86° / 5.32° | 220 | 2.79° / 7.05° | 10.75° |
+| 4 | 4,731 | 532 | 4.62° / 28.12° | 3.66° / 20.94° | 46 | 1.73° / 3.33° | 5.51° |
+| 5 | 11,324 | 399 | 1.77° / 11.36° | 1.41° / 8.21° | 298 | 2.21° / 3.90° | 8.10° |
+| 6 | 9,709 | 627 | 3.14° / 29.47° | 2.55° / 23.82° | 160 | 2.52° / 4.13° | 8.84° |
+| 7 | 2,755 | 285 | 2.28° / 15.27° | 1.78° / 10.71° | 49 | 2.31° / 4.93° | 9.34° |
+
+*Step* is the change between consecutive fresh samples. *Reference residual* is the departure from a straight-line fit through neighbouring samples within ±150 ms. *Low-motion windows* are stretches where that fit's slope stays under 30°/s for at least 500 ms, and *SD* and *range* are the variation of the channel within each window.
+
+- **Measured:** within estimated low-motion windows, the median per-window standard deviation was 0.74° in clip 1 and 1.3–2.8° in the other clips. The median per-window range was 3.0–10.8°.
+- **What it means and doesn't:** low-motion variation is evidence relevant to jitter. It is not an independently established noise floor: the windows are estimated from the same observations, a slow deliberate movement under 30°/s also counts as low motion, and per-channel variation includes the solver's response to landmark changes. The reference residual is derived from the same samples, so it is not ground truth either; fast deliberate movement departs from a straight-line fit too.
+- The right hand gives too few continuous samples (at most 1,045 pooled fresh samples per clip, 1.0–2.5 per segment on average, and no low-motion windows) for a variation measurement.
+
+**Solver fit** (`hands.<side>.fit`). It shows how far solutions depart from the solver's representation, not measured solver error:
+- Hinge residual is the sideways bend that the PIP and DIP hinges discard. For the left hand its median per finger was −6.2° to 13.6°, and its 95th percentile reached about 35° (little finger in clips 2 and 5).
+- Extension beyond 10° is flexion below −10°. In clips 3–6 the left little-finger MCP was beyond it in 21–34% of fresh frames, and in clip 6 every measured left-hand flexion channel was beyond it in 6–33% of frames. The check applies to finger flexion only, not to abduction or thumb bend. The right hand's shares (up to 100%) rest on 3–55 solved frames per clip and don't support a conclusion.
+- These are excursions beyond a configured angle, not anatomical impossibilities. Whether they come from the landmarks or from the solver's geometry is not isolated here.
+
+**Measurement limitations:**
+- One person, seven recordings made one after another on one day with one capture configuration, GPU inference. Camera position and lighting were not recorded. Replaying the images on another machine or delegate could give different observations; this analysis reuses the recorded ones.
+- The capture cadence is about 15 per second, so every temporal statistic is limited to that sampling. Each clip's source misses (5–17) are counted over the analysed frames (`frames.sourceMissed`). Only misses that fall inside a measured interval between fresh samples affect the channel statistics; `intervalsSpanningMissedFrames` counts those affected channel intervals (summed over channels when pooled), not the misses themselves.
+- The derived reference and the low-motion windows come from the same observations. None of these statistics is ground truth.
+- Measurements are per channel. The pooled values combine 19 channels with different ranges and roles, so they describe the population, not any single joint.
+- The hold duration (400 ms) shapes the held, released and reacquisition counts. Another hold duration would split the same gaps differently.
+
+**Decisions this supports:**
+- Temporal filtering can be evaluated on the left hand of all seven clips: there is a fixed, fingerprinted population with 38–298 low-motion windows per clip, and a variation baseline to compare against.
+- A filter cannot be judged on the right hand. It also cannot address tracking discontinuities: a held or released hand and a reacquisition jump are separate problems from variation within a segment, owned by the hold policy and by reliability work. A filter must restart, not smooth, across them, and its evaluation must report jumps apart from within-segment variation.
+- Fit excursions are solver and anatomy questions. A temporal filter can attenuate their visible effects without correcting their underlying cause.
 
 ## Perception benchmark diagnostics
 
@@ -607,7 +682,7 @@ Issue #29. These diagnostics measure hand motion quality before any smoothing is
 | Observed landmarks, as the provider reported them | `perception/` | built |
 | Anatomical reconstruction (`HandAnatomy`) | `motion/hand/anatomy/` | built |
 | Solved pose, unfiltered (`SolvedHandPose`): the baseline for any filter | `motion/hand/solvers/` | built |
-| Filtered pose: a separate result beside the unfiltered pose, never in its place | future filtering slice | not built |
+| Filtered pose (`FilteredHandPose`): a separate result beside the unfiltered pose, never in its place | `motion/hand/filters/` | built for offline comparison only (#49); nothing live uses it |
 | Motion-quality evaluation: derived statistics about the above | `diagnostics/` | this section |
 | Retargeted output (`RetargetedPose`) | `motion/retargeting/` | built |
 
@@ -651,10 +726,11 @@ Issue #29. These diagnostics measure hand motion quality before any smoothing is
 
 **Comparison of two versions of one channel** (same module): a candidate (for example a filtered channel) against its baseline (the unfiltered channel). It reports the mean absolute difference at zero lag and at the estimated lag, each with its paired samples and coverage, and the ratio of their 95th-percentile angular speeds (how much fast movement survives). Guardrails:
 - the lag search is trailing only (0 to 300 ms in 5 ms steps): a candidate is assumed to trail its baseline, never to lead it;
-- each lag pairs whichever candidate samples fall inside the baseline's segments once shifted, so different lags can compare different sample populations; the selected lag reports its own paired count and coverage, and needs at least half of the candidate's samples;
+- pairing is segment-aware: a candidate sample is compared only within the baseline segment that spans its own time, so a sample just after a reacquisition is never paired with the baseline before the gap; a candidate sample outside every baseline segment stays unpaired;
+- each lag pairs whichever candidate samples still fall inside their own baseline segment once shifted, so different lags can compare different sample populations; the selected lag reports its own paired count and coverage, and needs at least half of the candidate's samples;
 - a lag is *unidentifiable*, never zero, when the baseline barely moves (95th-percentile speed under 30°/s), when no lag pairs enough samples, or when the best match is at the search limit;
 - settings that would never finish or mean nothing are rejected: a step that isn't positive, a coverage outside (0, 1], or more than 1,000 lags (for example a tiny positive step).
-Nothing produces a filtered channel yet, so the session report doesn't use the comparison.
+The session report doesn't use the comparison; the offline filter comparison does (see "Offline rotation filtering" below).
 
 **Hand report** (`diagnostics/hand-motion-quality.logic.ts`, `.results.ts`). For each hand:
 - *tracking:* frames by evaluation (solved, degenerate, missing) and by output (solved, held, released); held runs and their durations; releases; reacquisitions found from the hand's tracking transitions. Each reacquisition runs from the last solved frame before the gap to the first after it, and each channel's jump is taken at exactly those two frames; a channel without a finite value at either frame is left out of that jump. The report gives, for the measured jumps, over how many of the 19 channels each was taken and how many were partial, so a maximum over one channel isn't read as one over all, and counts reacquisitions with no measurable jump;
@@ -750,6 +826,112 @@ The report's `frames.sourceMissed` keeps its meaning (source misses only) and `f
 Recordings, raw observations and reports from real clips are personal data (see section 11 of `AGENTS.md`): the runner runs locally and nothing it reads or writes belongs in the repository. Its tests use synthetic clips only.
 
 **Not in this slice:** filtering, interpolation, observation replay in the app, recorder or clip format changes, other providers' payloads, body and face channels, and any batch framework beyond one folder of clips.
+
+### Offline rotation filtering (One Euro)
+
+Issue #49; the adopted direction is the review recorded on that issue. This slice is **offline only**: it compares a filtered hand pose with the unfiltered one on recorded observations. Nothing live, no VMC output, no production default and no interpolation is part of it.
+
+**Representations, each kept apart:**
+
+| Representation | Owner | Holds |
+|---|---|---|
+| Unfiltered solved pose (`SolvedHandPose`) | `motion/hand/solvers/` | rotations, their angles, and the solver's fit evidence (`hingeResidual`) |
+| Filtered pose (`FilteredHandPose`) | `motion/hand/filters/` | filtered rotations; bend, flexion, abduction and curl derived from those rotations; the rotation each joint constraint discarded. It has no `hingeResidual`: fit to the observation is evidence about the unfiltered solution, and filtering doesn't measure it again |
+| Filter state | `motion/hand/filters/` (`HandPoseFilter`) | per hand and joint: previous raw rotation, previous constrained output, smoothed rotational speed, last timestamp |
+| Comparison | `diagnostics/` | measurements of the filtered pose against the unfiltered one; a separate report, not the motion-quality report |
+
+**Algorithm: MotionLab's rotation adaptation of the One Euro filter.** The One Euro filter (Casiez, Roussel and Vogel, "1€ Filter: A Simple Speed-based Low-pass Filter for Noisy Input in Interactive Systems", CHI 2012) is a first-order low-pass filter for scalars whose cutoff rises with the estimated speed. MotionLab applies it to each joint's parent-relative rotation. Per joint, at each fresh solution with elapsed time Δt (seconds):
+1. *Speed:* the shortest-arc angle between the previous **raw** rotation and this raw rotation (independent of quaternion sign: 2·acos(|q₁·q₂|)), over Δt, in °/s. The upstream scalar filter differentiates against its previous filtered value; MotionLab uses consecutive raw rotations, as adopted.
+2. *Derivative smoothing:* ŝ = ŝ₋ + α_d (s − ŝ₋), with α_d from `derivativeCutoffHz`. It starts at 0 after every reset, as upstream. Speed is a magnitude, so this smooths rotational speed, not a signed derivative.
+3. *Cutoff:* f_c = `minCutoffHz` + `beta` · ŝ, with `beta` in Hz per °/s.
+4. *Smoothing coefficient:* α = r / (1 + r), r = 2π f_c Δt, as upstream. α is below 1 for every finite cutoff: a cutoff above the 7.5 Hz Nyquist frequency of 15 samples per second smooths less, not "not at all".
+5. *Interpolation:* spherical linear interpolation from the previous constrained output toward the new raw rotation by α, along the shorter path (the target's sign is flipped when the quaternions' dot product is negative). Nearly equal rotations use normalized linear interpolation. Every result is normalized. At exactly 180° apart (dot product 0) both paths are equally short: both quaternions are then put in canonical sign (first non-zero of w, x, y, z positive), so the path, and the result, is the same rotation whichever sign either input is written with.
+6. *Joint constraint:* the result is projected onto the joint's model (below). The **constrained** rotation is both the output and the state the next step starts from; no unconstrained history is kept. A passthrough (below) keeps the solver's own rotation, which the solver already built by the joint's model.
+
+**Joint models** come from the solver's contract, not from new anatomy:
+- *Hinges* (finger PIP and DIP): a rotation about −radial. The projection keeps the angle about that axis, θ = 2·atan2(v·a, w) with w made non-negative, wrapped to (−180°, 180°]. The rotation discarded is the angle between the input and its projection.
+- *Swings* (finger MCPs, from the distal axis; the three thumb joints, from `assumptions.thumbRestDirection` in each parent frame): zero twist about the rest direction r. The projection is the shortest arc from r to the rotated r, the solver's own construction, which discards the twist. When the rotated r is opposite r (a 180° swing), the arc's axis is the solver's deterministic choice.
+- *Derived angles* use the solver's own formulas on the constrained rotation: for finger MCPs, flexion atan2(d_z, d_x) and abduction asin(d_y) of d, the rotated distal axis; for hinges, flexion θ and bend |θ|; for swings, bend is the rotation angle. Curl is the sum of a finger's flexions. Applied to an unfiltered pose, these formulas reproduce the solver's stored values (tested).
+
+**Lifecycle:**
+- State is per hand and per joint, created fresh for each clip.
+- A hand's filter state resets whenever the hand isn't freshly solved (missing or degenerate). The first fresh pose after a reset passes through unchanged: the solver's rotations, only normalized, not projected again (a projection next to a 180° swing could choose a different rotation), with nothing discarded.
+- Timestamps follow the diagnostics' rule (`validTimestamps`): valid when finite and later than the last valid one. Each hand keeps its last valid timestamp apart from its filter state and its retained output, so the filter must see every frame of each hand, solved or not. A fresh pose at an invalid timestamp passes through, marked `timestampValid: false`, and resets the state; its timestamp never becomes the history later steps measure from. For example 100, 90, 95, 110 ms gives: start, invalid, invalid, start again.
+- A joint whose step isn't finite (a speed, cutoff or coefficient that overflows, for example over a subnormal interval) starts over with a passthrough, alone.
+- Passthrough is marked where it happens. The pose's `passedThrough` means the whole pose passed through (no state to filter from: a reset or an invalid timestamp). Each joint's `passedThrough` is true for a whole-pose passthrough and for a joint that restarted alone; the other joints of that pose may be filtered.
+- Source misses, recorder omissions and long intervals are **not** resets: they lengthen Δt, as they lengthen intervals in the measurements.
+- Held output: when the hold policy holds a hand, the filtered output repeats the last filtered pose, without feeding it to the filter. Released output is released, and forgets that pose. Resetting the filter state and retaining the last filtered output for a hold are separate.
+- Deterministic: the same poses, timestamps and parameters give the same output.
+
+**Parameters** (`OneEuroRotationParameters`): `minCutoffHz` (0 < x ≤ 100), `beta` (0 ≤ x ≤ 10, Hz per °/s), `derivativeCutoffHz` (0 < x ≤ 100). Each set has a deterministic identity, for example `one-euro-mc1-b0.02-dc1`. The exploratory grid adopted in #49 is `minCutoffHz` ∈ {0.5, 1, 2, 4} × `beta` ∈ {0, 0.005, 0.02, 0.05, 0.1}, `derivativeCutoffHz` 1: twenty sets. These are starting points for comparison, **not defaults and not tuned values**. No acceptance thresholds are adopted; the clips used to explore the grid are not independent validation evidence.
+
+**Comparison** (`diagnostics/filter-comparison.logic.ts`, `.results.ts`), per hand, per channel and pooled:
+- *Tracking:* the filtered sequence must make the same tracking decisions as the unfiltered one at every frame (evaluation, degeneracy and output), not just the same counts. The report gives the flag and both versions' counts, the whole-pose passthroughs, the joints that restarted alone (`jointRestarts`), and the largest rotation between a passed-through joint and its unfiltered rotation, over exactly the joints that passed through (both causes); filtered joints of the same pose don't enter it.
+- *Variation in fixed windows:* low-motion windows are estimated on the **unfiltered** channel (the same rule as the motion-quality report), and both versions are measured at the same frames. The report gives per-window standard deviation and range for both, the per-window ratio filtered/unfiltered, and paired coverage. The candidate never chooses its own windows.
+- *Lag and responsiveness:* `compareChannels` per channel (mean absolute difference at zero and estimated lag, segment-aware pairing, 95th-percentile speed ratio). Pooled values are not averages of lags: the report gives the distribution of measured lags across channels, the count of each unidentifiable reason, and the distribution of speed ratios. `at-search-limit` means the best match lies at the search limit (300 ms by default): the lag is not established beyond it.
+- *Discontinuities:* unfiltered and filtered reacquisition jumps (the largest channel change between the gap's boundary frames, flexion by its shortest periodic difference), measured separately at the same frames (the last solved frame before a gap, the first after) and paired by those boundary frames, never by order; a reacquisition without a counterpart is counted as unpaired. The first filtered pose after a reset equals the unfiltered one, but the filtered pose before the gap may differ, so the two jumps can differ.
+- *Rotations:* per joint, the shortest-arc angle between the filtered and unfiltered rotation of the same frame; the rotation step between consecutive fresh frames for both versions; and the rotation each constraint discarded. These see changes of swing direction that the thumb's unsigned bend channel cannot.
+- *Periodic channels:* flexion is a signed angle in (−180°, 180°], so near ±180° a tiny rotation can change the scalar by almost 360°. Each kind of measurement has its own periodic meaning:
+  - *same-frame differences* (the zero-lag and lagged differences): the shortest periodic difference, whatever either value's branch;
+  - *speeds, interpolation and window variation:* values continuous within each segment. Each version continues from its own previous value, so its speeds are its own; the filtered version starts each segment on the branch of the same frame's unfiltered value. (Unfiltered values continue across gaps too, which changes nothing: no measurement pairs or differences values across a gap.)
+  - *reacquisition jumps:* the shortest periodic difference between the gap's two boundary frames, per version, whatever branch each version is on.
+
+  The report counts the values moved by whole turns. Window membership is still decided on the unfiltered **scalar**, exactly as in the motion-quality report. That report (version 2) keeps measuring the scalar as it is, so near ±180° its values can differ from the comparison's. Abduction (within ±90°) and bends (0° to 180°) aren't periodic. The quaternion measurements below don't depend on any of this.
+- *Population:* only fresh frames of the analysed clip are measured; the report repeats the clip's fingerprints and provenance.
+- *Retention:* replay hands each frame to its caller. The motion-quality analysis keeps only its collector's derived angles, as before. The comparison keeps the clip's solved sequence (hand stage snapshots, observations and anatomy included) while its sets run, plus one set's comparison frames at a time. Measured on the largest baseline clip (718 frames, a 41.5 MB observation file), with heap measured after garbage collection: about 9.2 MB for the snapshots, 2.8 MB for one set's frames, and 0.9 MB for the collector. Scaled linearly, the 18,000-frame limit would be about 230 MB of snapshots; that has not been measured. No streaming or worker machinery is added.
+
+**Comparison report** (`calculogic-motionlab.filter-comparison`, version 1): its own format, separate from the motion-quality report, which stays at version 2 and keeps describing the unfiltered pose. It carries the recording's original inference, the clip's provenance and fingerprints, the analysis revision and hold, the filter's algorithm, parameters and identity, the measurement and comparison settings, and the evaluated population and coverage.
+
+**Runner option.** `npm run diagnose:motion-quality -- <clips> --out <folder> --one-euro <minCutoffHz>:<beta>:<derivativeCutoffHz>` (repeatable), or `--one-euro-grid` for the twenty exploratory sets, writes one `<clip>.filter-comparison.<parameter set>.json` per clip and set instead of the motion-quality report. At most 50 sets per run. Each clip is read and solved once; every set filters the same solved sequence. Without these options the runner's output is unchanged. Inputs stay read only, outputs are created exclusively, and comparison files are personal data, as the reports are: only derived statistics go into the repository.
+
+**Exploratory grid on the December clips (derived evidence, issue #49).** Measured, not decided: no set is adopted, nothing here is a threshold, and these clips explored the grid, so they are not validation evidence for any set.
+
+*Conditions.* The seven clips of the motion-quality baseline above (same fingerprints), analysed offline at `1eeb857` with a clean tree: `npm run diagnose:motion-quality -- <clips> --out <folder> --created-at 2026-12-13T00:00:00Z --one-euro-grid`. That gave 140 comparisons, about 12 s in a Linux container, byte-identical when run twice. At the same revision, the clips' motion-quality reports are identical to those of `cdb9fd2` apart from the revision, so the unfiltered baseline is unchanged. Hold 400 ms; measurement and comparison settings are the defaults each report records. Left hand only: the right hand is solved in 148 frames across all seven clips, too few to say anything. Left-hand population: 2,643 solved frames (145–615 per clip), 873 unfiltered low-motion windows, and 103 reacquisitions.
+
+*Invariants, every set and clip, both hands:* frame-level tracking correspondence in 140 of 140 comparisons, and no unpaired reacquisition. 4,200 whole-pose passthroughs and no joint restarts; the largest rotation between a passed-through joint and the unfiltered one is 0.00°. The largest rotation discarded by a joint projection is 0.00° (reports round to 0.01°). Paired window coverage is 1 everywhere.
+
+*Periodic channels.* The clips do cross the flexion branch boundary: in the motion-quality reports, five flexion channels of one clip (four left, one right) have a step above 180°. Over the seven clips and both hands, 1,394 unfiltered flexion values per set were moved by whole turns (once a channel crosses, its later values continue on the other branch), and 1,389–1,395 filtered values. Rounded to the table's precision, the table below is the same with these semantics as with the scalar, and as with an earlier revision of this branch that aligned every filtered value to the same frame's unfiltered branch. The difference shows in single channels of the clip that crosses. With `minCutoffHz` 1 and `beta` 0.02, against the scalar: a left middle DIP flexion lag of 10 ms becomes 15 ms, and the largest left unfiltered reacquisition jump of 183.51° becomes 176.49°; a right index PIP flexion peak-speed ratio is 0.82 on the scalar and 0.84 here. The earlier frame-by-frame alignment gave 1.19 for that ratio and a filtered jump of 181.99° in the same comparison: it moved filtered values by a whole turn within a segment, an artefact of that alignment, not of the filter. Across the grid it gave filtered jumps above 180° in 12 comparisons (at most 326.38°); with shortest periodic jumps, the largest is 179.67°.
+
+*Per set,* left hand. Each clip's pooled value is taken first; the table gives the median over the seven clips and, in brackets, their range. "Std ratio" is the p50 of the per-window ratio filtered/unfiltered in the unfiltered low-motion windows. "Lag" is the p50 of the measured channel lags. "Unidentifiable" counts channel lags out of 133 (7 clips × 19 channels) as low motion / best match at the 300 ms search limit (the lag is not established beyond it). "Peak speed" is the p50 over channels of the 95th-percentile speed ratio. "Distance" is the p50 and p95 of the shortest-arc angle between filtered and unfiltered joint rotations. "Step" is the p50 rotation between consecutive fresh frames: the unfiltered value is 2.51° for every set.
+
+| Set | Std ratio | Lag ms | Unidentifiable | Peak speed | Distance p50 / p95 ° | Filtered step ° |
+|---|---|---|---|---|---|---|
+| mc0.5 b0 | 0.70 (0.41–0.87) | 170 (35–235) | 14 / 11 | 0.21 (0.13–0.29) | 2.90 / 19.17 | 0.72 |
+| mc0.5 b0.005 | 0.63 (0.43–0.89) | 45 (30–165) | 14 / 0 | 0.36 (0.15–0.50) | 2.36 / 12.71 | 0.85 |
+| mc0.5 b0.02 | 0.65 (0.46–0.89) | 30 (15–40) | 14 / 0 | 0.55 (0.21–0.72) | 1.69 / 7.37 | 1.06 |
+| mc0.5 b0.05 | 0.76 (0.51–0.91) | 20 (10–30) | 14 / 0 | 0.71 (0.30–0.86) | 1.20 / 4.17 | 1.34 |
+| mc0.5 b0.1 | 0.83 (0.56–0.93) | 15 (5–25) | 14 / 0 | 0.80 (0.41–0.92) | 0.81 / 2.58 | 1.64 |
+| mc1 b0 | 0.69 (0.49–0.92) | 100 (30–105) | 14 / 0 | 0.35 (0.23–0.43) | 2.03 / 13.99 | 1.01 |
+| mc1 b0.005 | 0.67 (0.50–0.91) | 35 (30–100) | 14 / 0 | 0.44 (0.25–0.57) | 1.86 / 10.56 | 1.06 |
+| mc1 b0.02 | 0.69 (0.53–0.91) | 25 (15–30) | 14 / 0 | 0.59 (0.29–0.74) | 1.45 / 6.41 | 1.22 |
+| mc1 b0.05 | 0.78 (0.56–0.92) | 20 (10–25) | 14 / 0 | 0.72 (0.36–0.86) | 1.06 / 3.90 | 1.45 |
+| mc1 b0.1 | 0.84 (0.61–0.94) | 15 (5–20) | 14 / 0 | 0.80 (0.45–0.92) | 0.75 / 2.47 | 1.71 |
+| mc2 b0 | 0.72 (0.58–0.93) | 35 (25–35) | 14 / 0 | 0.49 (0.37–0.55) | 1.42 / 9.15 | 1.33 |
+| mc2 b0.005 | 0.72 (0.59–0.93) | 30 (25–30) | 14 / 0 | 0.54 (0.38–0.60) | 1.36 / 7.66 | 1.36 |
+| mc2 b0.02 | 0.74 (0.60–0.93) | 25 (15–25) | 14 / 0 | 0.64 (0.41–0.77) | 1.14 / 5.29 | 1.44 |
+| mc2 b0.05 | 0.81 (0.63–0.94) | 15 (10–20) | 14 / 0 | 0.75 (0.46–0.87) | 0.88 / 3.42 | 1.61 |
+| mc2 b0.1 | 0.86 (0.67–0.95) | 15 (5–20) | 14 / 0 | 0.82 (0.53–0.93) | 0.66 / 2.25 | 1.80 |
+| mc4 b0 | 0.80 (0.68–0.95) | 25 (20–25) | 14 / 0 | 0.62 (0.53–0.68) | 0.92 / 5.53 | 1.65 |
+| mc4 b0.005 | 0.80 (0.69–0.95) | 20 (20–20) | 14 / 0 | 0.65 (0.54–0.72) | 0.88 / 4.98 | 1.66 |
+| mc4 b0.02 | 0.82 (0.70–0.95) | 20 (15–20) | 14 / 0 | 0.72 (0.56–0.83) | 0.79 / 3.90 | 1.71 |
+| mc4 b0.05 | 0.85 (0.72–0.96) | 15 (10–20) | 14 / 0 | 0.81 (0.59–0.89) | 0.66 / 2.81 | 1.81 |
+| mc4 b0.1 | 0.88 (0.74–0.96) | 10 (5–15) | 14 / 0 | 0.85 (0.63–0.93) | 0.53 / 1.95 | 1.93 |
+
+*What was measured:*
+- No set reduced variation in the unfiltered low-motion windows without also adding lag and losing peak speed. Raising `minCutoffHz` or `beta` always gave less (or equal) lag, more peak speed and a smaller distance from the unfiltered pose. The std ratio mostly rose toward 1, with the exceptions below.
+- With `beta` 0 the lag grows quickly as `minCutoffHz` falls: a median of 25 ms at 4 Hz, 170 ms at 0.5 Hz. At 0.5 Hz, 11 channel lags have their best match at the 300 ms search limit, so their lag isn't established. A small `beta` removes most of it: at 0.5 Hz, 45 ms with `beta` 0.005 and 30 ms with 0.02.
+- At the lowest cutoffs the std ratio isn't monotonic in `beta`. At 0.5 Hz it is 0.70 with `beta` 0, 0.63 with 0.005 and 0.65 with 0.02. At 1 Hz it is 0.69, 0.67 and 0.69. With `beta` 0 it is 0.70 at 0.5 Hz and 0.69 at 1 Hz. The comparison doesn't isolate why. One possible explanation, not tested: a long lag carries movement from before a window into it.
+- The spread between clips is wide in every set (for example a std ratio of 0.41–0.87 for one set), so a single median doesn't describe the clips.
+- The same 14 channel lags are unidentifiable for low baseline motion in every set: the unfiltered channel barely moves there.
+- Reacquisition jumps change little: each clip's median change (filtered minus unfiltered) lies between −1.64° and 2.37° in every set.
+
+*What this doesn't establish:*
+- A std ratio below 1 is less variation in windows estimated from the unfiltered channel. It isn't verified noise removal: those windows also contain slow deliberate movement, and nothing here is ground truth.
+- Lag is relative to the unfiltered channel, which carries the tracking noise itself.
+- The thumb's channels are unsigned bends. The rotation distance and step see thumb swing changes the bends don't.
+- These measurements don't show how a filtered pose looks on the avatar, or what the VMC receiver does with it. That needs a live slice, which is not authorized.
+
+**Not in this slice:** live filtering, VMC output, a default parameter set, acceptance thresholds, interpolation, landmark filtering, solver, hold-policy, recorder or clip-format changes, and right-hand conclusions (the baseline clips track it too rarely).
 
 ## Deferred on purpose
 

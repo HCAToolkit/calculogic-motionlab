@@ -10,7 +10,10 @@ import {
   observationByteLimit,
   prepareRecordedClip,
 } from "../src/application/offline-motion-quality.logic";
+import { compareRecordedClipFilters, MAX_PARAMETER_SETS, validateParameterSets } from "../src/application/offline-filter-comparison.logic";
+import type { FilterComparisonReport } from "../src/diagnostics/filter-comparison.results";
 import type { AnalysisRevision, MotionQualityReport } from "../src/diagnostics/hand-motion-quality.results";
+import { EXPLORATORY_ONE_EURO_GRID, type OneEuroRotationParameters } from "../src/motion/hand/filters/filtered-hand-pose.contracts";
 import { CLIP_FILES } from "../src/recording/clipFormat";
 
 /**
@@ -20,6 +23,11 @@ import { CLIP_FILES } from "../src/recording/clipFormat";
  * hands each clip to analyzeRecordedClip, which owns the analysis.
  *
  *   npm run diagnose:motion-quality -- <clip-or-folder-of-clips> --out <folder> [--created-at <ISO time>]
+ *     [--one-euro <minCutoffHz>:<beta>:<derivativeCutoffHz>]... [--one-euro-grid]
+ *
+ * With --one-euro or --one-euro-grid (issue #49), each clip gets one offline
+ * filter comparison per parameter set (compareRecordedClipFilters) instead of
+ * the motion-quality report: <clip>.filter-comparison.<parameter set>.json.
  *
  * Clips are read only. Reports go to the output folder, never into a clip
  * folder, and never replace an existing file. Real clips and their reports
@@ -33,7 +41,8 @@ import { CLIP_FILES } from "../src/recording/clipFormat";
 
 type PlatformPath = typeof nodePath.posix;
 
-const USAGE = "Usage: npm run diagnose:motion-quality -- <clip-or-folder-of-clips> --out <folder> [--created-at <ISO time>]";
+const USAGE =
+  "Usage: npm run diagnose:motion-quality -- <clip-or-folder-of-clips> --out <folder> [--created-at <ISO time>] [--one-euro <minCutoffHz>:<beta>:<derivativeCutoffHz>]... [--one-euro-grid]";
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /** What decides the analysis: a change here makes the recorded revision "modified". */
 const ANALYSIS_PATHS = ["src", "scripts", "package.json", "package-lock.json", "tsconfig.json", "tsconfig.scripts.json"];
@@ -47,15 +56,36 @@ interface Options {
   readonly input: string;
   readonly out: string;
   readonly createdAt: string | null;
+  /** Empty: the motion-quality report. Otherwise one filter comparison per set. */
+  readonly parameterSets: readonly OneEuroRotationParameters[];
+}
+
+const DECIMAL = /^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+
+/** "<minCutoffHz>:<beta>:<derivativeCutoffHz>", three plain decimal numbers; null when malformed. Ranges are checked later. */
+export function parseOneEuroSet(text: string): OneEuroRotationParameters | null {
+  const parts = text.split(":");
+  if (parts.length !== 3 || !parts.every((p) => DECIMAL.test(p))) return null;
+  const [minCutoffHz, beta, derivativeCutoffHz] = parts.map(Number) as [number, number, number];
+  return { minCutoffHz, beta, derivativeCutoffHz };
 }
 
 function parseArgs(argv: readonly string[]): Options | string {
   let input: string | null = null;
   let out: string | null = null;
   let createdAt: string | null = null;
+  const parameterSets: OneEuroRotationParameters[] = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
-    if (arg === "--out" || arg === "--created-at") {
+    if (arg === "--one-euro-grid") {
+      parameterSets.push(...EXPLORATORY_ONE_EURO_GRID);
+    } else if (arg === "--one-euro") {
+      const value = argv[++i];
+      if (value === undefined) return `${arg} needs a value.`;
+      const set = parseOneEuroSet(value);
+      if (!set) return "--one-euro takes <minCutoffHz>:<beta>:<derivativeCutoffHz>, three decimal numbers.";
+      parameterSets.push(set);
+    } else if (arg === "--out" || arg === "--created-at") {
       const value = argv[++i];
       if (value === undefined) return `${arg} needs a value.`;
       if (arg === "--out") out = value;
@@ -71,7 +101,14 @@ function parseArgs(argv: readonly string[]): Options | string {
   if (input === null) return "no clip folder given.";
   if (out === null) return "--out is required: reports are never written next to the clips.";
   if (createdAt !== null && Number.isNaN(Date.parse(createdAt))) return "--created-at must be an ISO date and time.";
-  return { input, out, createdAt };
+  if (parameterSets.length > 0) {
+    try {
+      validateParameterSets(parameterSets);
+    } catch (error) {
+      return `filter parameter sets: ${(error as Error).message} (at most ${MAX_PARAMETER_SETS}; see docs/ARCHITECTURE.md for the ranges).`;
+    }
+  }
+  return { input, out, createdAt, parameterSets };
 }
 
 /**
@@ -137,6 +174,21 @@ function summary(report: MotionQualityReport): string {
   return `${report.frames.processed} frames analysed, ${excluded} excluded observation lines; ${hand("left")}; ${hand("right")}`;
 }
 
+function comparisonSummary(reports: readonly FilterComparisonReport[]): string {
+  const disagreements = reports.filter((r) => !r.hands.left.tracking.equal || !r.hands.right.tracking.equal).length;
+  return `${reports.length} parameter sets compared over ${reports[0]?.frames.processed ?? 0} frames; tracking differs in ${disagreements}`;
+}
+
+/** Writes a new file; never replaces one. */
+function writeExclusive(target: string, value: unknown): void {
+  try {
+    writeFileSync(target, `${JSON.stringify(value, null, 2)}\n`, { flag: "wx" });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error(`${basename(target)} already exists in the output folder; it was not replaced.`);
+    throw error;
+  }
+}
+
 /** Runs the command; returns the process exit code (0: every clip analysed; 1: a clip failed; 2: usage or setup). */
 export function runOfflineMotionQuality(argv: readonly string[], io: RunnerIo, revision: () => AnalysisRevision | null = gitRevision): number {
   const options = parseArgs(argv);
@@ -174,16 +226,21 @@ export function runOfflineMotionQuality(argv: readonly string[], io: RunnerIo, r
         CLIP_FILES.rawObservations,
         true,
       );
-      const result = analyzeRecordedClip(prepared.clip, observationsText, context);
-      if (!result.ok) throw new Error(result.error);
-      const target = join(out, `${name}.motion-quality.json`);
-      try {
-        writeFileSync(target, `${JSON.stringify(result.report, null, 2)}\n`, { flag: "wx" });
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error(`${basename(target)} already exists in the output folder; it was not replaced.`);
-        throw error;
+      if (options.parameterSets.length > 0) {
+        const result = compareRecordedClipFilters(prepared.clip, observationsText, options.parameterSets, context);
+        if (!result.ok) throw new Error(result.error);
+        const targets = result.reports.map((r) => join(out, `${name}.filter-comparison.${r.parameterSetId}.json`));
+        // Refuse before writing any, so a collision doesn't leave this clip half written.
+        const existing = targets.find((target) => existsSync(target));
+        if (existing) throw new Error(`${basename(existing)} already exists in the output folder; nothing was written for this clip.`);
+        result.reports.forEach((r, i) => writeExclusive(targets[i]!, r.report));
+        io.log(`ok      ${name}: ${comparisonSummary(result.reports.map((r) => r.report))}`);
+      } else {
+        const result = analyzeRecordedClip(prepared.clip, observationsText, context);
+        if (!result.ok) throw new Error(result.error);
+        writeExclusive(join(out, `${name}.motion-quality.json`), result.report);
+        io.log(`ok      ${name}: ${summary(result.report)}`);
       }
-      io.log(`ok      ${name}: ${summary(result.report)}`);
     } catch (error) {
       failed++;
       io.error(`failed  ${name}: ${error instanceof Error ? error.message : String(error)}`);
