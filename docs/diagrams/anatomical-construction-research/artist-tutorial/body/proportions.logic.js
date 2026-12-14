@@ -16,7 +16,11 @@ const BodyProportions=(()=>{
   olderAdult:{"label":"Older adult \u00b7 upright study","category":"development","height":7.25,"shoulder":1.39,"neckPit":1.24,"chest":1.93,"lowerRib":2.56,"waist":2.82,"navel":2.85,"upperPelvis":3.12,"pelvicCenter":3.4,"hip":3.56,"crotch":3.79,"elbow":2.95,"wrist":3.93,"fingertip":4.64,"knee":5.34,"ankle":6.95,"shoulderSpan":1.95,"thoraxWidth":1.43,"waistWidth":1.18,"pelvisWidth":1.45,"neckWidth":0.39,"thighWidth":0.51,"calfWidth":0.35,"kneeWidth":0.31,"ankleWidth":0.22,"detailScale":1,"neckDepth":0.3}
  });
  const ids=[...Object.keys(bases),'original'];
- function dimensions(p,headTop,H){
+ // The basis's own leg share: the fraction of the below-head length (chin to sole) from the crotch to the sole.
+ const basisLegShare=q=>(q.height-q.crotch)/(q.height-1);
+ // Upper body as the chart and the regional controls construct it, before redistribution: every landmark from the chin to
+ // the crotch, the arms and the foot depth, in cranial radii. These are the lengths the artist's regional controls set.
+ function regions(p,headTop,H){
   const q=bases[p.basis];if(!q)throw Error('Unknown proportional basis');
   const y=n=>headTop+n*H, detail=q.detailScale??1, f=H/(1+Math.SQRT2)*detail, scale=p.thorax/1.35, neckDepth=q.neckDepth??.32;
   const neckR=neckDepth/2*H*p.neck,neckHalfWidth=q.neckWidth*H/2*p.neckWidth,neckY=y(q.neckDepth?1+neckDepth*.43:1.13)+neckDepth/2*H*(p.neck-1);
@@ -27,11 +31,31 @@ const BodyProportions=(()=>{
   const pelvicCenter=q.pelvicCenter??3.6, pelvisRY=(pelvicCenter-(2*q.waist-q.lowerRib))*H*scale*p.pelvisHeight,pelvisY=waistY+waistRY+pelvisRY;
   const chestRX=q.thoraxWidth*H/2*scale*p.thoraxWidth,waistRX=q.waistWidth*H/2/1.14*scale*p.waistWidth,pelvisRX=pelvisRY;
   const hipY=pelvisY+(q.hip-pelvicCenter)*H*p.pelvisHeight,crotchY=pelvisY+(q.crotch-pelvicCenter)*H*p.pelvisHeight;
-  const requestedFoot=y(p.height),footDepth=(q.height-q.ankle)*H,footY=Math.max(requestedFoot,hipY+1.6*detail+footDepth),ankleY=footY-footDepth;
-  const balance=(q.knee-q.hip)/(q.ankle-q.hip)+p.legBalance-.51,kneeY=hipY+(ankleY-hipY)*balance;
   const shoulderY=y(q.shoulder)+neckDepth*H*(p.neck-1),elbowY=shoulderY+(q.elbow-q.shoulder)*H*p.armLength*p.upperArmLength,wristY=elbowY+(q.wrist-q.elbow)*H*p.armLength*p.forearmLength;
-  const shoulderHalf=Math.max(.3*detail,q.shoulderSpan*H/2*p.shoulders/1.53-.42*f),pelvisHalf=q.pelvisWidth*H/2*p.pelvis/1.55;
-  return {detailScale:detail,minLegSpan:1.6*detail,navelY:waistY+(q.navel-q.waist+p.navelOffset)*H,neckR,neckHalfWidth,neckY,chestTop,chestRX,chestRY,chestY,waistRX,waistRY,waistY,pelvisRX,pelvisRY,pelvisY,hipY,crotchY,footY,ankleY,kneeY,shoulderY,elbowY,wristY,shoulderHalf,pelvisHalf,pelvisShapeScale:(crotchY-pelvisY)/.76,handLength:(q.fingertip-q.wrist)*H,footDepth,scaleUnit:f,hipHalf:pelvisHalf*.72*p.hipJoint/.86,kneeHalf:pelvisHalf*.46*p.kneeSpan,ankleHalf:pelvisHalf*.45*p.ankleSpan,thighRadius:q.thighWidth*H/2,calfRadius:q.calfWidth*H/2,kneeRadius:q.kneeWidth*H/2,ankleRadius:q.ankleWidth*H/2,reference:q};
+  return {q,detail,f,chin:y(1),neckR,neckHalfWidth,neckY,chestTop,chestRY,chestY,waistRY,waistY,pelvisRY,pelvisY,chestRX,waistRX,pelvisRX,hipY,crotchY,shoulderY,elbowY,wristY,navelY:waistY+(q.navel-q.waist+p.navelOffset)*H,handLength:(q.fingertip-q.wrist)*H,footDepth:(q.height-q.ankle)*H};
  }
- return {bases,ids,dimensions};
+ // Whole-body redistribution. The requested height N (head units) and the leg share describe the basis frame: below the chin,
+ // N - 1 head units divided into the upper body (chin to crotch) and the legs (crotch to sole). The basis upper body, the chart
+ // with every regional vertical control neutral, is scaled about the chin by one factor s to its share; the legs take the rest.
+ // Regional vertical controls then add or remove only their own length, scaled by the same s, and never rescale another
+ // region: a taller thorax lowers the crotch and the sole by its own increase. The actual height and leg share are derived
+ // from the result and reported. Widths, joint radii, mass widths and the foot depth stay in head units throughout.
+ const orderEpsilon=1e-6;
+ const regionalNeutral={neck:1,thorax:1.35,thoraxHeight:1,waistHeight:1,pelvisHeight:1};
+ function dimensions(p,headTop,H){
+  const r=regions(p,headTop,H),basis=regions({...p,...regionalNeutral},headTop,H),{q,detail,f,chin}=r,share=p.legShare??basisLegShare(q);
+  const s=(p.height-1)*(1-share)*H/(basis.crotchY-chin),legLength=(p.height-1)*share*H,at=v=>chin+(v-chin)*s;
+  const [neckY,chestTop,chestY,waistY,pelvisY,hipY,crotchY,shoulderY,elbowY,wristY,navelY]=[r.neckY,r.chestTop,r.chestY,r.waistY,r.pelvisY,r.hipY,r.crotchY,r.shoulderY,r.elbowY,r.wristY,r.navelY].map(at);
+  // The requested leg length places the sole below the crotch. Validity is the thigh contours' attachment order: the inner contour runs from the groin (on the crotch
+  // line) to the inner side of the knee, so along the femur the groin must come before that knee point. The legs never shorten below that order, nor below
+  // the version 1 floor of a 1.6 detail-unit hip–ankle span; every character version 1 rendered keeps its legs. When a minimum binds, the sole moves down and
+  // the actual height and leg share are reported. Widths, masses and regional adjustments are never changed to compensate.
+  const balance=(q.knee-q.hip)/(q.ankle-q.hip)+p.legBalance-.51,shoulderHalf=Math.max(.3*detail,q.shoulderSpan*H/2*p.shoulders/1.53-.42*f),pelvisHalf=q.pelvisWidth*H/2*p.pelvis/1.55;
+  const hipHalf=pelvisHalf*.72*p.hipJoint/.86,kneeHalf=pelvisHalf*.46*p.kneeSpan,groinHalf=.13*detail,kneeRadius=q.kneeWidth*H/2,kneeContourOffset=kneeRadius*.83;
+  // Groin before inner knee, with the knee drop k below the hip: (1-e)k² - gap·k + ((1-e)dx - w - gx)·dx ≥ 0, in side coordinates.
+  const dx=kneeHalf-hipHalf,gx=groinHalf-hipHalf,gap=crotchY-hipY,a=1-orderEpsilon,c=(a*dx-kneeContourOffset-gx)*dx,disc=gap*gap-4*a*c,minKneeDrop=disc>0?(gap+Math.sqrt(disc))/(2*a):0;
+  const minLegSpan=Math.max(1.6*detail,minKneeDrop/balance),requestedFoot=crotchY+legLength,footY=Math.max(requestedFoot,hipY+minLegSpan+r.footDepth),ankleY=footY-r.footDepth,kneeY=hipY+(ankleY-hipY)*balance;
+  return {detailScale:detail,minLegSpan,legMinimumBinds:footY>requestedFoot+1e-9,requestedFootY:requestedFoot,legShare:share,effectiveLegShare:(footY-crotchY)/(footY-chin),basisLegShare:basisLegShare(q),upperScale:s,unscaled:{crotchY:r.crotchY,hipY:r.hipY},navelY,neckR:r.neckR,neckHalfWidth:r.neckHalfWidth,neckY,chestTop,chestRX:r.chestRX,chestRY:r.chestRY*s,chestY,waistRX:r.waistRX,waistRY:r.waistRY*s,waistY,pelvisRX:r.pelvisRX,pelvisRY:r.pelvisRY*s,pelvisY,hipY,crotchY,footY,ankleY,kneeY,shoulderY,elbowY,wristY,shoulderHalf,pelvisHalf,pelvisShapeScale:(crotchY-pelvisY)/.76,handLength:r.handLength*s,footDepth:r.footDepth,scaleUnit:f,hipHalf,kneeHalf,groinHalf,ankleHalf:pelvisHalf*.45*p.ankleSpan,thighRadius:q.thighWidth*H/2,calfRadius:q.calfWidth*H/2,kneeRadius,kneeContourOffset,ankleRadius:q.ankleWidth*H/2,reference:q};
+ }
+ return {bases,ids,regionalNeutral,basisLegShare,regions,dimensions};
 })();
