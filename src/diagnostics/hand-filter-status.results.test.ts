@@ -30,8 +30,10 @@ describe("hand filter status wording", () => {
     expect(describeHandFilter(ON, sample("filtered", "filtered", EPOCH - 1), EPOCH, CONNECTED)).toBe(NOTHING_YET);
   });
 
-  it("says when nothing is being sent", () => {
-    expect(describeHandFilter(ON, sample("filtered", "none"), EPOCH, { status: "off" })).toMatch(/· not sent \(VMC output not connected\)$/);
+  it("describes the connection now, not whether the retained selection was sent", () => {
+    const text = describeHandFilter(ON, sample("filtered", "none"), EPOCH, { status: "off" })!;
+    expect(text).toMatch(/ · VMC output currently not connected$/);
+    expect(text).not.toMatch(/not sent/);
   });
 
   it("never claims what the receiver applied", () => {
