@@ -4,7 +4,7 @@ function mountBodyLesson(root=document,shared=HeadProfile.createStore()){
  DiagramView.stage(root,'stepTitle');root.addEventListener('lesson-visible',()=>update());
  let courseLesson=null;
  // Lessons with a construction-derived study, each resolved by its own region's construction module (#35).
- const derivedStudies={arm:{logic:ArmConstruction,resolve:(m,s)=>[ArmConstruction.resolve(G.armStudy(m.p),m.p,{detailScale:m.detailScale,scaleUnit:m.scaleUnit,study:s})]},legs:{logic:LegConstruction,resolve:(m,s)=>m.sides.map(l=>LegConstruction.resolve(l,m,{study:s}))}};
+ const derivedStudies={arm:{logic:ArmConstruction,resolve:(m,s)=>[ArmConstruction.resolve(G.armStudy(m.p),m.p,{detailScale:m.detailScale,scaleUnit:m.scaleUnit,detailUnit:m.detailUnit,study:s})]},legs:{logic:LegConstruction,resolve:(m,s)=>m.sides.map(l=>LegConstruction.resolve(l,m,{study:s}))}};
  const studyDefaults=()=>Object.fromEntries(Object.entries(derivedStudies).map(([k,d])=>[k,{...d.logic.studyDefaults}]));
  // Study inputs and overlap orders are view state for each lesson; they are not character parameters and are not saved.
  let overlap=Object.fromEntries(Object.keys(derivedStudies).map(k=>[k,'neutral'])),study=studyDefaults(),kind='combined',step=1,params={...G.defaults,...BodyProfile.load(shared.get())},layers={},focus='whole',zoom=1,fullView='';
