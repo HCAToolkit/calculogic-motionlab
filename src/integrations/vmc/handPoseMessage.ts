@@ -1,18 +1,19 @@
-import type { HandOutput } from "../../motion/hand/tracking/handHoldPolicy";
-import { retargetHandToUnity } from "../../motion/retargeting/unityHumanoid/retargetHand";
+import { retargetHandToUnity, type HandJointRotations } from "../../motion/retargeting/unityHumanoid/retargetHand";
 import { BRIDGE_PROTOCOL_VERSION, type BridgePoseMessage } from "./bridgeProtocol";
 
 /**
- * Turns this frame's hand outputs into one bridge message: solved and held
- * hands are retargeted onto the Unity normalized humanoid; released hands
- * contribute nothing (the receiver keeps or resets them by its own rules).
+ * Turns this frame's selected hand poses into one bridge message: each pose
+ * is retargeted onto the Unity normalized humanoid; a hand with no selected
+ * pose (null: released) contributes nothing, and the receiver keeps or resets
+ * it by its own rules. Which pose is selected (unfiltered, filtered or a
+ * fallback) is the application's decision, not this module's.
  * Returns null when there is nothing to send.
  */
-export function handPoseMessage(outputs: readonly HandOutput[]): BridgePoseMessage | null {
-  const bones = outputs.flatMap((output) =>
-    output.status === "released"
+export function handPoseMessage(poses: readonly (HandJointRotations | null)[]): BridgePoseMessage | null {
+  const bones = poses.flatMap((pose) =>
+    pose === null
       ? []
-      : retargetHandToUnity(output.pose).bones.map((bone) => ({
+      : retargetHandToUnity(pose).bones.map((bone) => ({
           name: bone.name,
           rotation: [bone.rotation.x, bone.rotation.y, bone.rotation.z, bone.rotation.w] as const,
         })),

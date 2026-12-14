@@ -2,10 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 import type { FrameSource } from "../capture/capturedFrame";
 import { FakeDirectoryHandle } from "../testSupport/fakeFileSystem";
 import { FakeProvider, FakeVmcBridge, ManualSessionTimer, ManualReplaySource, ManualSource, deferred, flush, makeFrame } from "../testSupport/fakes";
-import { POSES, SYNTHETIC_MOTION_SCRIPT, SYNTHETIC_RECORDING_PROVIDER, handObservation, syntheticClip, syntheticHolisticOutput, type SyntheticClipFrame } from "../testSupport/syntheticHand";
+import { POSES, SYNTHETIC_MOTION_SCRIPT, curledBy, SYNTHETIC_RECORDING_PROVIDER, handObservation, syntheticClip, syntheticHolisticOutput, type SyntheticClipFrame } from "../testSupport/syntheticHand";
 import { normalizeHolisticOutput } from "../perception/providers/mediapipe/holistic/normalizeHolisticOutput";
 import { analyzeRecordedClip, prepareRecordedClip } from "./offline-motion-quality.logic";
 import type { RecorderResult } from "../recording/clipRecorder";
+import { handPoseMessage } from "../integrations/vmc/handPoseMessage";
+import { HAND_FILTER_SHORTLIST } from "./hand-filter-shortlist.knowledge";
 import { DEFAULT_VMC_BRIDGE_URL, PerceptionApp, type ClipRecorderLike, type PerceptionAppDependencies } from "./perceptionApp";
 
 function fakeRecorder(onFinish: () => void = () => {}, finishResult: Pick<RecorderResult, "status" | "failure"> = { status: "complete" }): ClipRecorderLike & { captured: number; aborted: boolean } {
@@ -874,5 +876,174 @@ describe("PerceptionApp motion-quality session", () => {
     const measured = await run(true);
     expect(measured.sent).toEqual(plain.sent);
     expect(measured.latest).toEqual(plain.latest);
+  });
+});
+
+describe("PerceptionApp live hand filter", () => {
+  const shortlisted = (role: string) => HAND_FILTER_SHORTLIST.find((c) => c.role === role)!.parameters;
+  const STRONGER = shortlisted("stronger");
+  const MIDDLE = shortlisted("middle");
+  /** A hand that keeps moving, so a filtered pose differs from the unfiltered one. */
+  const withMovingHands = (provider: FakeProvider, sides: () => ("left" | "right")[]) => {
+    provider.observationsFor = (frame) =>
+      sides().map((side) =>
+        handObservation(side, curledBy(0.5 + 0.4 * Math.sin(frame.index / 2)), {}, { frameIndex: frame.index, timestampMs: frame.timestampMs }),
+      );
+  };
+  const connected = async (sides: () => ("left" | "right")[] = () => ["left"]) => {
+    const { app, cameras, provider, bridges } = setup();
+    withMovingHands(provider, sides);
+    app.enableVmcOutput();
+    bridges[0]!.report({ status: "connected" });
+    const camera = await startCamera(app, cameras);
+    return { app, camera, bridge: bridges[0]!, cameras };
+  };
+  const lastSent = (bridge: FakeVmcBridge) => bridge.sent.at(-1)!.bones;
+  const unfilteredMessage = (app: PerceptionApp) => {
+    const output = app.handMotion.latest!.hands.left.output;
+    return handPoseMessage([output.status === "released" ? null : output.pose])!.bones;
+  };
+  /** A passed-through pose is the solver's rotation renormalized: equal up to rounding. */
+  const expectPassedThrough = (sent: readonly { name: string; rotation: readonly number[] }[], unfiltered: typeof sent) => {
+    expect(sent.map((b) => b.name)).toEqual(unfiltered.map((b) => b.name));
+    sent.forEach((b, i) => b.rotation.forEach((c, j) => expect(c).toBeCloseTo(unfiltered[i]!.rotation[j]!, 12)));
+  };
+  const filteredMessage = (app: PerceptionApp) => {
+    const filtered = app.handMotion.latest!.hands.left.filtered!;
+    if (filtered.status === "released" || !filtered.pose) throw new Error("no filtered pose");
+    return handPoseMessage([filtered.pose])!.bones;
+  };
+
+  it("is off on load and sends exactly the unfiltered output; turning it on and off again changes nothing", async () => {
+    const plain = await connected();
+    const toggled = await connected();
+    expect(plain.app.state.getState().handFilter).toEqual({ status: "off" });
+    toggled.app.setHandFilter(MIDDLE);
+    toggled.app.setHandFilter(null);
+    for (let i = 1; i <= 6; i++) {
+      await plain.camera.push(makeFrame(i));
+      await toggled.camera.push(makeFrame(i));
+      expect(lastSent(plain.bridge)).toEqual(unfilteredMessage(plain.app));
+      expect(plain.app.handMotion.latest!.hands.left.filtered).toBeNull();
+    }
+    expect(toggled.bridge.sent).toEqual(plain.bridge.sent);
+    expect(plain.app.handOutputSelection).toEqual({ left: "unfiltered", right: "none" });
+  });
+
+  it("on: the first fresh pose passes through, then the filtered pose is sent, not the unfiltered one", async () => {
+    const { app, camera, bridge } = await connected();
+    app.setHandFilter(MIDDLE);
+    expect(app.state.getState().handFilter).toEqual({ status: "on", parameterSetId: "one-euro-mc1-b0.05-dc1", parameters: MIDDLE });
+    expect(app.handOutputSelection).toBeNull();
+    await camera.push(makeFrame(1));
+    expectPassedThrough(lastSent(bridge), unfilteredMessage(app));
+    expect(app.handOutputSelection).toEqual({ left: "filtered", right: "none" });
+    await camera.push(makeFrame(2));
+    expect(lastSent(bridge)).toEqual(filteredMessage(app));
+    expect(lastSent(bridge)).not.toEqual(unfilteredMessage(app));
+  });
+
+  it("holds the retained filtered pose, then sends nothing once the hand is released", async () => {
+    let sides: ("left" | "right")[] = ["left"];
+    const { app, camera, bridge } = await connected(() => sides);
+    app.setHandFilter(MIDDLE);
+    await camera.push(makeFrame(1));
+    await camera.push(makeFrame(2));
+    const filteredBones = lastSent(bridge);
+    sides = [];
+    await camera.push(makeFrame(3));
+    expect(app.handMotion.latest!.hands.left.output.status).toBe("held");
+    expect(app.handOutputSelection!.left).toBe("filtered");
+    expect(lastSent(bridge)).toEqual(filteredBones);
+    const sentBefore = bridge.sent.length;
+    await camera.push(makeFrame(30));
+    expect(app.handOutputSelection!.left).toBe("none");
+    expect(bridge.sent).toHaveLength(sentBefore);
+  });
+
+  it("enabled during a hold: sends the held pose as an unfiltered fallback until the next fresh pose, which passes through", async () => {
+    let sides: ("left" | "right")[] = ["left"];
+    const { app, camera, bridge } = await connected(() => sides);
+    sides = [];
+    await camera.push(makeFrame(1));
+    const heldUnfiltered = lastSent(bridge);
+    app.setHandFilter(MIDDLE);
+    await camera.push(makeFrame(2));
+    expect(app.handOutputSelection!.left).toBe("unfiltered-fallback");
+    expect(lastSent(bridge)).toEqual(heldUnfiltered);
+    sides = ["left"];
+    await camera.push(makeFrame(3));
+    expect(app.handOutputSelection!.left).toBe("filtered");
+    expectPassedThrough(lastSent(bridge), unfilteredMessage(app));
+  });
+
+  it("treats identical parameters as no operation, and restarts the filter for different ones", async () => {
+    const { app, camera, bridge } = await connected();
+    app.setHandFilter(MIDDLE);
+    await camera.push(makeFrame(1));
+    const state = app.state.getState();
+    app.setHandFilter({ ...MIDDLE });
+    expect(app.state.getState()).toBe(state);
+    expect(app.handOutputSelection).not.toBeNull();
+    await camera.push(makeFrame(2));
+    expect(app.handMotion.latest!.hands.left.filtered).toMatchObject({ status: "solved", pose: { passedThrough: false } });
+
+    app.setHandFilter(STRONGER);
+    expect(app.state.getState().handFilter).toMatchObject({ status: "on", parameterSetId: "one-euro-mc0.5-b0.02-dc1" });
+    await camera.push(makeFrame(3));
+    expect(app.handMotion.latest!.hands.left.filtered).toMatchObject({ status: "solved", pose: { passedThrough: true } });
+    expectPassedThrough(lastSent(bridge), unfilteredMessage(app));
+  });
+
+  it("off again: the next frame sends the hold output unfiltered", async () => {
+    const { app, camera, bridge } = await connected();
+    app.setHandFilter(MIDDLE);
+    await camera.push(makeFrame(1));
+    await camera.push(makeFrame(2));
+    app.setHandFilter(null);
+    expect(app.state.getState().handFilter).toEqual({ status: "off" });
+    await camera.push(makeFrame(3));
+    expect(app.handOutputSelection).toEqual({ left: "unfiltered", right: "none" });
+    expect(lastSent(bridge)).toEqual(unfilteredMessage(app));
+  });
+
+  it("keeps the configuration across sources, resetting only the filter's temporal state", async () => {
+    const { app, camera, cameras } = await connected();
+    app.setHandFilter(MIDDLE);
+    await camera.push(makeFrame(1));
+    await camera.push(makeFrame(2));
+    await app.stopSource();
+    camera.stop();
+    await flush();
+    expect(app.handOutputSelection).toBeNull();
+    expect(app.state.getState().handFilter).toMatchObject({ status: "on", parameterSetId: "one-euro-mc1-b0.05-dc1" });
+
+    await app.startCamera();
+    await flush();
+    await cameras[1]!.push(makeFrame(0));
+    expect(app.handMotion.latest!.hands.left.filtered).toMatchObject({ status: "solved", pose: { passedThrough: true } });
+  });
+
+  it("refuses invalid parameters without changing the configuration", async () => {
+    const { app } = setup();
+    app.setHandFilter(MIDDLE);
+    app.setHandFilter({ minCutoffHz: 0, beta: 0, derivativeCutoffHz: 1 });
+    expect(app.state.getState().lastError).toMatch(/^Hand filter not changed: minCutoffHz/);
+    expect(app.state.getState().handFilter).toMatchObject({ parameterSetId: "one-euro-mc1-b0.05-dc1" });
+    expect(app.handMotion.filterParameters).toEqual(MIDDLE);
+  });
+
+  it("filters the output only: the viewers' snapshot keeps the unfiltered evaluation and hold output", async () => {
+    const plain = await connected();
+    const filtered = await connected();
+    filtered.app.setHandFilter(STRONGER);
+    for (let i = 1; i <= 4; i++) {
+      await plain.camera.push(makeFrame(i));
+      await filtered.camera.push(makeFrame(i));
+      const a = plain.app.handMotion.latest!.hands.left;
+      const b = filtered.app.handMotion.latest!.hands.left;
+      expect(b.evaluation).toEqual(a.evaluation);
+      expect(b.output).toEqual(a.output);
+    }
   });
 });
