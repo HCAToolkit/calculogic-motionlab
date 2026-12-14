@@ -13,7 +13,7 @@ import {
   replayRecordedClip,
   type OfflineAnalysisContext,
   type PreparedClip,
-  type ReplayedClip,
+  type ReplayedFrame,
 } from "./offline-motion-quality.logic";
 
 /**
@@ -25,6 +25,12 @@ import {
  * sequence with a fresh HandPoseFilter, fed by the hold policy's decisions,
  * and is compared with it. Nothing here changes the unfiltered sequence. Pure:
  * the caller reads the files and writes the reports.
+ *
+ * Retention: unlike the motion-quality analysis, this keeps the clip's whole
+ * solved sequence (each frame's hand stage snapshot, observations and
+ * anatomy included) while the sets run, and one set's comparison frames at a
+ * time. Measured on the largest baseline clip (718 frames), see
+ * docs/ARCHITECTURE.md, "Offline rotation filtering (One Euro)".
  */
 
 /** At most this many parameter sets per run: each filters and measures the whole clip. */
@@ -53,10 +59,10 @@ export function validateParameterSets(sets: readonly OneEuroRotationParameters[]
 }
 
 /** The solved sequence filtered with one parameter set, both versions side by side. */
-export function filteredComparisonFrames(replay: ReplayedClip, parameters: OneEuroRotationParameters): ComparisonFrame[] {
+export function filteredComparisonFrames(frames: readonly ReplayedFrame[], parameters: OneEuroRotationParameters): ComparisonFrame[] {
   // A fresh filter per clip and set: no filter state crosses either boundary.
   const filter = new HandPoseFilter(parameters);
-  return replay.frames.map(({ snapshot, missedSincePrevious, recorderSkippedSincePrevious }) => {
+  return frames.map(({ snapshot, missedSincePrevious, recorderSkippedSincePrevious }) => {
     const hands = {} as Record<BodySide, ComparisonFrame["hands"][BodySide]>;
     for (const side of HAND_SIDES) {
       const hand = snapshot.hands[side];
@@ -73,16 +79,17 @@ export function compareRecordedClipFilters(
   context: OfflineAnalysisContext,
 ): FilterComparisonResult {
   validateParameterSets(parameterSets);
-  const replayed = replayRecordedClip(clip, observationsText);
+  const frames: ReplayedFrame[] = [];
+  const replayed = replayRecordedClip(clip, observationsText, (frame) => frames.push(frame));
   if (!replayed.ok) return replayed;
   const { replay } = replayed;
-  const provenance = recordedClipProvenance(clip, replay, replay.frames.length, context.sha256);
+  const provenance = recordedClipProvenance(clip, replay, replay.frames, context.sha256);
   const analysis = { mode: "offline" as const, revision: context.revision, handHold: replay.handHold };
   return {
     ok: true,
     reports: parameterSets.map((parameters) => ({
       parameterSetId: oneEuroParameterSetId(parameters),
-      report: filterComparisonReport(filteredComparisonFrames(replay, parameters), { createdAt: context.createdAt, provenance, analysis, parameters }),
+      report: filterComparisonReport(filteredComparisonFrames(frames, parameters), { createdAt: context.createdAt, provenance, analysis, parameters }),
     })),
   };
 }
