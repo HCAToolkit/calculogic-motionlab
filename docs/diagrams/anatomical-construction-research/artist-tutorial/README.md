@@ -302,7 +302,7 @@ Verification: see the pull request for #43.
 | Unlocked (default) | U = H₀ · bodyScale |
 | Locked | U = H₀ · bodyScale · H / headRef |
 
-H₀ is the default head height, H the resolved head height (crown to chin, so the facial regions and head studies count exactly like the height control), and headRef the resolved head height when the lock was set. Both are stored in the character, so a head changed on the head page while the body page is closed gives the same result as one changed beside it. Head scale, H/U, is derived and shown, not stored. Locking stores the current head height; unlocking stores the current U/H₀ as bodyScale, so neither moves the figure. If unlocking would leave bodyScale outside its range, the page keeps the lock and says why. The lock relates only the head height to the body; internal head shape, regional body adjustments and presets are independent of it.
+H₀ is the default head height, H the resolved head height (crown to chin, so the facial regions and head studies count exactly like the height control), and headRef the resolved head height when the lock was set. Both are stored in the character, so a head changed on the head page while the body page is closed gives the same result as one changed beside it. Head scale, H/U, is derived and shown, not stored. Locking stores the current head height; unlocking stores the current U/H₀ as bodyScale, so neither moves the figure, whatever value that gives (see Controls). The lock relates only the head height to the body; internal head shape, regional body adjustments and presets are independent of it.
 
 **Heights.** Height and leg share are in body units. With neutral regions and legs above the minimum, the crown-to-sole length is H + (N − 1)·U, so the actual height is 1 + (N − 1)/headScale heads. The page reports the actual height, leg share and head scale from the resolved crown, chin and sole, so regional adjustments and the leg minimum are included.
 
@@ -318,7 +318,7 @@ Checked against main: 1,200 version 2 and 399 version 1 characters (eight bases 
 
 **The legacy imported construction** keeps the head height as its unit; the lock is shown as not available there.
 
-**Controls.** Body unit (× default head height, 0.40 to 1.80, which holds every version 2 head: H/H₀ ranges from 0.44 to 1.74 across the head-height and facial-region controls) joins Height and Leg share in the Overall group; Lock body size to head sits under the basis status.
+**Controls.** Body unit (× default head height) joins Height and Leg share in the Overall group; Lock body size to head sits under the basis status. Its slider runs from 0.40 to 1.80, which holds every version 2 head (H/H₀ ranges from 0.44 to 1.74 across the head-height and facial-region controls). That is the everyday adjustment range, not the valid domain, following the distinction in #47: the construction scales as a whole, so any positive, finite body unit is valid and is saved as it is. Values beyond the slider are reached through the lock: locking at the smallest resolved head and enlarging it to the largest gives about 3.9, the reverse about 0.25, and repeated locking and unlocking can go further. Unlocking always keeps the figure and stores that value; the slider then sits at its end, its readout shows the stored value and says it lies beyond the slider, and moving the slider sets a value in range. No general parameter-domain framework is added here.
 
 Not in this slice: the body-unit and lock controls in the guided proportions lesson, and the planar posing and contour work tracked in #51.
 

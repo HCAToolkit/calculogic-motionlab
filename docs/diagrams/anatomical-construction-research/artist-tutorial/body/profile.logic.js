@@ -3,8 +3,9 @@
    Older profiles (browser storage and character files) are migrated once, version by version, from their resolved geometry, so a saved character keeps its proportions. */
 const BodyProfile=(()=>{
  const key='motionlab.artist.body.v3',olderKeys=[['motionlab.artist.body.v2',2],['motionlab.artist.body.v1',1]],headKeys=Object.keys(BodyHeadProxies);
- // headRef and detailReference are stored state with no slider: any positive, finite value.
- const positive=['headRef','detailReference'];
+ // A slider's range is the everyday adjustment range, not the valid domain (#47). The body unit is valid at any positive size: the lock and
+ // unlocking reach values beyond its slider, and a saved character keeps them. headRef and detailReference are stored state with no slider.
+ const positive=['bodyScale','headRef','detailReference'];
  function normalize(raw){if(!raw||typeof raw!=='object'||Array.isArray(raw))throw Error('Invalid body profile');const p={basis:raw.basis??BodyGeometry.defaults.basis};if(!BodyProportions.ids.includes(p.basis))throw Error('Invalid basis');for(const [k,v] of Object.entries(BodyGeometry.defaults)){if(headKeys.includes(k)||k==='basis')continue;const n=Object.hasOwn(raw,k)?raw[k]:v;if(['legShare','headRef','detailReference'].includes(k)&&n===null){p[k]=null;continue;}if(positive.includes(k)){if(typeof n!=='number'||!Number.isFinite(n)||n<=0)throw Error('Invalid '+k);p[k]=n;continue;}const [,min,max]=BodyControls[k];if(typeof n!=='number'||!Number.isFinite(n)||n<min||n>max)throw Error('Invalid '+k);p[k]=n;}return p;}
  // Version 1 placed the sole at the requested height and moved only the foot, except where the hip–ankle span fell below 1.6 detail units.
  // That rule is frozen here. Migration reproduces the version 1 sole and the character's own upper body, then expresses them in the basis
