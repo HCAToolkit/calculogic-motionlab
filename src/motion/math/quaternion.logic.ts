@@ -68,6 +68,45 @@ export function fromTwoVectors(from: Vec3, to: Vec3): Quat {
   return normalizeQuat({ x: c.x, y: c.y, z: c.z, w: 1 + d });
 }
 
+export const dotQuat = (a: Quat, b: Quat): number => a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+
+const negateQuat = (q: Quat): Quat => ({ x: -q.x, y: -q.y, z: -q.z, w: -q.w });
+
+/**
+ * Shortest-arc angle in radians, in [0, pi], between the rotations a and b.
+ * q and -q are the same rotation, so the sign of either doesn't matter.
+ */
+export const angularDistance = (a: Quat, b: Quat): number =>
+  2 * Math.acos(Math.min(1, Math.abs(dotQuat(normalizeQuat(a), normalizeQuat(b)))));
+
+/** Below this angle between the quaternions, slerp's sin(θ) is too small to divide by; nlerp is used. */
+const SLERP_NLERP_THRESHOLD = 1e-6;
+
+/**
+ * Spherical linear interpolation from rotation a (t = 0) to rotation b (t = 1),
+ * along the shorter path: b's sign is flipped when the dot product is negative.
+ * Nearly equal rotations use normalized linear interpolation. The result is
+ * normalized. Opposite rotations (180° apart, dot 0) are interpolated without
+ * a sign flip, so the path is deterministic.
+ */
+export function slerp(a: Quat, b: Quat, t: number): Quat {
+  const qa = normalizeQuat(a);
+  let qb = normalizeQuat(b);
+  let d = dotQuat(qa, qb);
+  if (d < 0) {
+    qb = negateQuat(qb);
+    d = -d;
+  }
+  const theta = Math.acos(Math.min(1, d));
+  if (theta < SLERP_NLERP_THRESHOLD) {
+    return normalizeQuat({ x: qa.x + (qb.x - qa.x) * t, y: qa.y + (qb.y - qa.y) * t, z: qa.z + (qb.z - qa.z) * t, w: qa.w + (qb.w - qa.w) * t });
+  }
+  const sin = Math.sin(theta);
+  const wa = Math.sin((1 - t) * theta) / sin;
+  const wb = Math.sin(t * theta) / sin;
+  return normalizeQuat({ x: wa * qa.x + wb * qb.x, y: wa * qa.y + wb * qb.y, z: wa * qa.z + wb * qb.z, w: wa * qa.w + wb * qb.w });
+}
+
 /** Rotation angle in radians, in [0, pi]. */
 export const rotationAngle = (q: Quat): number => 2 * Math.acos(Math.min(1, Math.abs(normalizeQuat(q).w)));
 
