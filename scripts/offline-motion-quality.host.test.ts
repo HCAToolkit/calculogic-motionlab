@@ -5,7 +5,7 @@ import { join, posix, win32 } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SYNTHETIC_MOTION_SCRIPT, syntheticClip } from "../src/testSupport/syntheticHand";
 import { MAX_OBSERVATION_BYTES_PER_LINE } from "../src/application/offline-motion-quality.logic";
-import { gitRevision, isInside, runOfflineMotionQuality } from "./offline-motion-quality.host";
+import { gitRevision, isInside, parseOneEuroSet, runOfflineMotionQuality } from "./offline-motion-quality.host";
 
 const sha256 = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
 const REVISION = () => ({ commit: "d".repeat(40), modified: false });
@@ -180,5 +180,82 @@ describe("offline motion-quality runner", () => {
     const imports = [...source.matchAll(/^import .* from "(.+)";$/gm)].map((match) => match[1]!);
     expect(imports.length).toBeGreaterThan(0);
     expect(imports.filter((path) => /tasks-vision|visionRuntime|modelAsset|holisticProvider/.test(path))).toEqual([]);
+  });
+});
+
+describe("offline filter comparison options", () => {
+  const run = (...args: string[]) => runOfflineMotionQuality([join(root, "clips"), "--out", join(root, "reports"), "--created-at", "2026-01-01T00:00:00Z", ...args], io(), REVISION);
+
+  it("writes one comparison per clip and parameter set instead of the motion-quality report, leaving the clips untouched", () => {
+    writeClip("clip-a");
+    writeClip("clip-b");
+    const before = snapshot(join(root, "clips"));
+    expect(run("--one-euro", "1:0.02:1", "--one-euro", "4:0:1")).toBe(0);
+    expect(snapshot(join(root, "clips"))).toEqual(before);
+    expect(readdirSync(join(root, "reports")).sort()).toEqual([
+      "clip-a.filter-comparison.one-euro-mc1-b0.02-dc1.json",
+      "clip-a.filter-comparison.one-euro-mc4-b0-dc1.json",
+      "clip-b.filter-comparison.one-euro-mc1-b0.02-dc1.json",
+      "clip-b.filter-comparison.one-euro-mc4-b0-dc1.json",
+    ]);
+    const report = JSON.parse(readFileSync(join(root, "reports", "clip-a.filter-comparison.one-euro-mc4-b0-dc1.json"), "utf8"));
+    expect(report.format).toBe("calculogic-motionlab.filter-comparison");
+    expect(report.filter.parameters).toEqual({ minCutoffHz: 4, beta: 0, derivativeCutoffHz: 1 });
+    expect(report.provenance.source.clip.fingerprints.manifest).toBe(sha256(readFileSync(join(root, "clips", "clip-a", "manifest.json"), "utf8")));
+    expect(lines.log[0]).toMatch(/^ok {6}clip-a: 2 parameter sets compared over 10 frames; tracking differs in 0$/);
+  });
+
+  it("runs the twenty exploratory sets with --one-euro-grid, deterministically", () => {
+    writeClip("clip-a");
+    expect(run("--one-euro-grid")).toBe(0);
+    const first = readdirSync(join(root, "reports")).sort();
+    expect(first).toHaveLength(20);
+    const texts = first.map((name) => readFileSync(join(root, "reports", name), "utf8"));
+    rmSync(join(root, "reports"), { recursive: true });
+    expect(run("--one-euro-grid")).toBe(0);
+    expect(first.map((name) => readFileSync(join(root, "reports", name), "utf8"))).toEqual(texts);
+  });
+
+  it("refuses malformed, out-of-range, repeated or too many parameter sets before reading any clip", () => {
+    writeClip("clip-a");
+    for (const args of [
+      ["--one-euro"],
+      ["--one-euro", "1:0.02"],
+      ["--one-euro", "1:0.02:1:3"],
+      ["--one-euro", "1:-0.02:1"],
+      ["--one-euro", "0x10:0:1"],
+      ["--one-euro", "1:abc:1"],
+      ["--one-euro", "0:0:1"],
+      ["--one-euro", "1:11:1"],
+      ["--one-euro", "1:0:1", "--one-euro", "1.0:0:1"],
+      ["--one-euro-grid", "--one-euro-grid", "--one-euro-grid"],
+    ]) {
+      expect(run(...args)).toBe(2);
+    }
+    expect(existsSync(join(root, "reports"))).toBe(false);
+    expect(lines.error.join("\n")).toMatch(/more than once/);
+    expect(lines.error.join("\n")).toMatch(/at most 50/);
+  });
+
+  it("parses three plain decimal numbers", () => {
+    expect(parseOneEuroSet("0.5:0.005:1")).toEqual({ minCutoffHz: 0.5, beta: 0.005, derivativeCutoffHz: 1 });
+    expect(parseOneEuroSet("1e-1:0:1")).toEqual({ minCutoffHz: 0.1, beta: 0, derivativeCutoffHz: 1 });
+    for (const bad of ["", "1:2", " 1:0:1", "1:0:1 ", "NaN:0:1", "Infinity:0:1", "-1:0:1", "1::1"]) expect(parseOneEuroSet(bad)).toBeNull();
+  });
+
+  it("never replaces an existing comparison, writes nothing for that clip, and goes on with the others", () => {
+    writeClip("clip-a");
+    writeClip("clip-b");
+    const out = join(root, "reports");
+    mkdirSync(out);
+    writeFileSync(join(out, "clip-a.filter-comparison.one-euro-mc4-b0-dc1.json"), "unrelated");
+    expect(run("--one-euro", "1:0.02:1", "--one-euro", "4:0:1")).toBe(1);
+    expect(readFileSync(join(out, "clip-a.filter-comparison.one-euro-mc4-b0-dc1.json"), "utf8")).toBe("unrelated");
+    expect(lines.error).toEqual(["failed  clip-a: clip-a.filter-comparison.one-euro-mc4-b0-dc1.json already exists in the output folder; nothing was written for this clip."]);
+    expect(readdirSync(out).sort()).toEqual([
+      "clip-a.filter-comparison.one-euro-mc4-b0-dc1.json",
+      "clip-b.filter-comparison.one-euro-mc1-b0.02-dc1.json",
+      "clip-b.filter-comparison.one-euro-mc4-b0-dc1.json",
+    ]);
   });
 });

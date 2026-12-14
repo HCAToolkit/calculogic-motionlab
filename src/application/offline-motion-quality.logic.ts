@@ -2,6 +2,7 @@ import { HandMotionQualityCollector, MAX_COLLECTION_FRAMES, type CollectionLimit
 import {
   motionQualityReport,
   type AnalysisRevision,
+  type MotionQualityProvenance,
   type MotionQualityReport,
   type RecordedClipProvenance,
 } from "../diagnostics/hand-motion-quality.results";
@@ -12,7 +13,8 @@ import { checkHolisticRecordedOutput, holisticRecordingProblem } from "../percep
 import { CLIP_FORMAT, CLIP_FORMAT_VERSION, type ClipManifest } from "../recording/clipFormat";
 import { readRecordedObservations } from "../recording/recorded-observations.logic";
 import { validateClipManifest } from "../recording/validateClipManifest";
-import { HandMotionStage } from "./handMotionStage";
+import type { HandHoldOptions } from "../motion/hand/tracking/handHoldPolicy";
+import { HandMotionStage, type HandMotionSnapshot } from "./handMotionStage";
 
 /**
  * Offline motion-quality analysis of one recorded clip (issue #33;
@@ -115,27 +117,53 @@ export function observationByteLimit(clip: PreparedClip): number {
   return Math.min(MAX_OBSERVATION_FILE_BYTES, lines * MAX_OBSERVATION_BYTES_PER_LINE);
 }
 
-/** `observationsText`: the whole `raw-observations.jsonl`, including any lines after the committed ones. */
-export function analyzeRecordedClip(clip: PreparedClip, observationsText: string, context: OfflineAnalysisContext): OfflineClipResult {
-  const { manifest } = clip;
-  // Every record's provider equals the manifest's (checked above), so the records' provider is valid and Holistic's too.
-  const read = readRecordedObservations(manifest, observationsText);
-  if (!read.ok) return read;
+/** One replayed frame: the hand stage's snapshot and the frame's accounting. */
+export interface ReplayedFrame {
+  readonly snapshot: HandMotionSnapshot;
+  readonly missedSincePrevious: number;
+  readonly recorderSkippedSincePrevious: number;
+}
 
-  // A fresh stage and collector per clip: no hold or measurement state crosses a clip boundary.
+/** A clip's committed frames, replayed through a fresh hand stage, with what provenance needs. */
+export interface ReplayedClip {
+  readonly frames: readonly ReplayedFrame[];
+  readonly handHold: HandHoldOptions;
+  readonly excludedObservationLines: number;
+  readonly committedObservationsText: string;
+}
+
+/**
+ * Reads the committed observations and replays them through the Holistic
+ * perception-frame assembly and a fresh hand stage: no hold state crosses a
+ * clip boundary. Shared by every offline analysis, so they all measure the
+ * same solved sequence.
+ */
+export function replayRecordedClip(
+  clip: PreparedClip,
+  observationsText: string,
+): { readonly ok: true; readonly replay: ReplayedClip } | { readonly ok: false; readonly error: string } {
+  // Every record's provider equals the manifest's (checked above), so the records' provider is valid and Holistic's too.
+  const read = readRecordedObservations(clip.manifest, observationsText);
+  if (!read.ok) return read;
   const stage = new HandMotionStage();
-  const collector = new HandMotionQualityCollector(OFFLINE_ANALYSIS_LIMIT);
+  const frames: ReplayedFrame[] = [];
   for (const { entry, record } of read.frames) {
     const check = checkHolisticRecordedOutput(record.output);
     if (!check.ok) return { ok: false, error: `observation line ${entry.index + 1} (committed frame ${entry.index}): ${check.error}` };
     const perception = holisticPerceptionFrame(check.output, clip.provider, entry, record.inferenceMs);
-    collector.add(stage.process(perception), {
-      basis: "recorded",
-      missedSincePrevious: entry.sourceMissedBefore,
-      recorderSkippedSincePrevious: entry.recorderSkippedBefore,
-    });
+    frames.push({ snapshot: stage.process(perception), missedSincePrevious: entry.sourceMissedBefore, recorderSkippedSincePrevious: entry.recorderSkippedBefore });
   }
+  return { ok: true, replay: { frames, handHold: stage.hold, excludedObservationLines: read.excludedLines, committedObservationsText: read.committedText } };
+}
 
+/** The recorded clip's provenance and the recording's inference, for any offline report on it. */
+export function recordedClipProvenance(
+  clip: PreparedClip,
+  replay: ReplayedClip,
+  analyzedFrames: number,
+  sha256: (text: string) => string,
+): MotionQualityProvenance {
+  const { manifest } = clip;
   const originalTimestampBases: Record<string, number> = {};
   for (const entry of manifest.frames) originalTimestampBases[entry.timing.basis] = (originalTimestampBases[entry.timing.basis] ?? 0) + 1;
   const { capture, failure } = manifest;
@@ -144,8 +172,8 @@ export function analyzeRecordedClip(clip: PreparedClip, observationsText: string
     status: manifest.status ?? "complete",
     capture: manifest.source,
     failure: failure ? { operation: failure.operation, frameIndex: failure.frameIndex ?? null, name: failure.name } : null,
-    frames: { committed: manifest.frames.length, analyzed: collector.frames.length },
-    excludedObservationLines: read.excludedLines,
+    frames: { committed: manifest.frames.length, analyzed: analyzedFrames },
+    excludedObservationLines: replay.excludedObservationLines,
     accounting: {
       sourceFramesMissed: capture.sourceFramesMissed,
       framesSkipped: capture.framesSkipped,
@@ -154,19 +182,37 @@ export function analyzeRecordedClip(clip: PreparedClip, observationsText: string
       framesAbandoned: capture.framesAbandoned ?? null,
     },
     originalTimestampBases,
-    fingerprints: { algorithm: "sha256", manifest: context.sha256(clip.manifestText), committedObservations: context.sha256(read.committedText) },
+    fingerprints: { algorithm: "sha256", manifest: sha256(clip.manifestText), committedObservations: sha256(replay.committedObservationsText) },
   };
+  return {
+    source: { kind: "recorded-observations", clip: recorded },
+    inference: { provider: { id: clip.provider.id, model: clip.provider.model }, provenance: clip.provider.provenance ?? null },
+  };
+}
+
+/** `observationsText`: the whole `raw-observations.jsonl`, including any lines after the committed ones. */
+export function analyzeRecordedClip(clip: PreparedClip, observationsText: string, context: OfflineAnalysisContext): OfflineClipResult {
+  const replayed = replayRecordedClip(clip, observationsText);
+  if (!replayed.ok) return replayed;
+  const { replay } = replayed;
+
+  // A fresh collector per clip: no measurement state crosses a clip boundary.
+  const collector = new HandMotionQualityCollector(OFFLINE_ANALYSIS_LIMIT);
+  for (const frame of replay.frames) {
+    collector.add(frame.snapshot, {
+      basis: "recorded",
+      missedSincePrevious: frame.missedSincePrevious,
+      recorderSkippedSincePrevious: frame.recorderSkippedSincePrevious,
+    });
+  }
 
   return {
     ok: true,
     report: motionQualityReport(collector.frames, {
       createdAt: context.createdAt,
       annotation: { label: clip.name, note: "" },
-      provenance: {
-        source: { kind: "recorded-observations", clip: recorded },
-        inference: { provider: { id: clip.provider.id, model: clip.provider.model }, provenance: clip.provider.provenance ?? null },
-      },
-      analysis: { mode: "offline", revision: context.revision, handHold: stage.hold },
+      provenance: recordedClipProvenance(clip, replay, collector.frames.length, context.sha256),
+      analysis: { mode: "offline", revision: context.revision, handHold: replay.handHold },
       endedBy: "source-ended",
       limit: collector.limit,
     }),
