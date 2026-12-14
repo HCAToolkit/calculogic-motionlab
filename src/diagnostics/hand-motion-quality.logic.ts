@@ -1,7 +1,7 @@
 import type { HandMotionSnapshot } from "../application/handMotionStage";
 import type { TimestampBasis } from "../capture/capturedFrame";
 import { FINGER_NAMES, type FingerName, type HandDegeneracy } from "../motion/hand/anatomy/handAnatomy";
-import { JOINT_NAMES, type SolvedFinger } from "../motion/hand/solvers/solvedHandPose";
+import { JOINT_NAMES } from "../motion/hand/solvers/solvedHandPose";
 import type { BodySide } from "../perception/observations/landmarkObservations";
 import {
   DEFAULT_MOTION_QUALITY_SETTINGS,
@@ -50,10 +50,25 @@ export const HAND_CHANNELS: readonly HandChannel[] = FINGER_NAMES.flatMap((finge
   return [channel(0, "flexion"), channel(0, "abduction"), channel(1, "flexion"), channel(2, "flexion")];
 });
 
-function channelValueDeg(finger: SolvedFinger, channel: HandChannel): number | undefined {
-  const joint = finger.joints[channel.joint];
+/** The angles a channel reads: a solved finger's, or a filtered finger's derived from its own rotations. */
+export interface ChannelSourceFinger {
+  readonly joints: readonly { readonly bend: number; readonly flexion?: number; readonly abduction?: number }[];
+}
+
+function channelValueDeg(finger: ChannelSourceFinger, channel: HandChannel): number | undefined {
+  const joint = finger.joints[channel.joint]!;
   const radians = channel.component === "bend" ? joint.bend : joint[channel.component];
   return radians === undefined ? undefined : radians * DEG;
+}
+
+/** Channel key -> degrees, for every channel the fingers give a value for. One derivation for every pose measured. */
+export function channelAnglesDeg(fingers: Readonly<Record<FingerName, ChannelSourceFinger>>): Record<string, number> {
+  const anglesDeg: Record<string, number> = {};
+  for (const channel of HAND_CHANNELS) {
+    const value = channelValueDeg(fingers[channel.finger], channel);
+    if (value !== undefined) anglesDeg[channel.key] = value;
+  }
+  return anglesDeg;
 }
 
 /** What one hand did in one frame, reduced to the values measured here. Image- and landmark-free. */
@@ -93,11 +108,7 @@ export function handFrameOf(side: HandMotionSnapshot["hands"][BodySide]): HandFr
       output: output.status,
     };
   }
-  const anglesDeg: Record<string, number> = {};
-  for (const channel of HAND_CHANNELS) {
-    const value = channelValueDeg(evaluation.pose.fingers[channel.finger], channel);
-    if (value !== undefined) anglesDeg[channel.key] = value;
-  }
+  const anglesDeg = channelAnglesDeg(evaluation.pose.fingers);
   const hingeResidualDeg: Partial<Record<FingerName, number[]>> = {};
   for (const finger of FINGER_NAMES) {
     const residuals = evaluation.pose.fingers[finger].joints
@@ -333,6 +344,12 @@ function reacquisitionsOf(frames: readonly CollectedFrame[], side: BodySide, val
     released = false;
   });
   return result;
+}
+
+/** A hand's tracking measurements alone: counts, holds, releases and reacquisitions with their jumps. */
+export function measureHandTracking(frames: readonly CollectedFrame[], side: BodySide): HandTrackingMeasurements {
+  const valid = validTimestamps(frames.map((frame) => frame.timestampMs));
+  return { ...trackingOf(frames, side, valid), reacquisitions: reacquisitionsOf(frames, side, valid) };
 }
 
 export function measureHand(
