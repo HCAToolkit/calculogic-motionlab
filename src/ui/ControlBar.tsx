@@ -1,10 +1,15 @@
+import { HAND_FILTER_SHORTLIST } from "../application/hand-filter-shortlist.knowledge";
+import { oneEuroParameterSetId } from "../motion/hand/filters/filtered-hand-pose.contracts";
 import type { InferenceDelegate } from "../perception/providers/mediapipe/visionRuntime";
 import type { ReplayPacing } from "../recording/clipReplaySource";
 import { useAppState, usePerceptionApp } from "./appContext";
 
+/** The shortlist only (D2): no free numeric entry. */
+const FILTER_CHOICES = HAND_FILTER_SHORTLIST.map((c) => ({ ...c, id: oneEuroParameterSetId(c.parameters) }));
+
 export function ControlBar() {
   const app = usePerceptionApp();
-  const { source, provider, delegate, faceBlendshapes, recording, replayPacing, clipStorageSupported, vmcOutput } = useAppState();
+  const { source, provider, delegate, faceBlendshapes, recording, replayPacing, clipStorageSupported, vmcOutput, handFilter } = useAppState();
   const vmcActive = vmcOutput.status === "connecting" || vmcOutput.status === "connected";
   const idle = source.status === "idle";
   const ready = provider.status === "ready";
@@ -42,6 +47,20 @@ export function ControlBar() {
             onChange={(e) => (e.target.checked ? app.enableVmcOutput() : app.disableVmcOutput())}
           />
           VMC fingers
+        </label>
+        <label title="Experimental One Euro filtering of the finger pose sent to VMC, against the unfiltered reference. Not a default; viewers and diagnostics stay unfiltered.">
+          Finger filter
+          <select
+            value={handFilter.status === "on" ? handFilter.parameterSetId : "off"}
+            onChange={(e) => app.setHandFilter(FILTER_CHOICES.find((c) => c.id === e.target.value)?.parameters ?? null)}
+          >
+            <option value="off">Off (unfiltered)</option>
+            {FILTER_CHOICES.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.label} ({c.id})
+              </option>
+            ))}
+          </select>
         </label>
       </div>
 
