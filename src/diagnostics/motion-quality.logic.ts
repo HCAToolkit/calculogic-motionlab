@@ -504,10 +504,25 @@ function segmentPairing(segments: readonly (readonly FreshPoint[])[]): (t: numbe
 
 const round = (value: number) => Math.round(value * 100) / 100;
 
+/** a − b as the shortest angular change, in (−180°, 180°]: the difference of two periodic angles, whatever their branches. */
+export function periodicDifferenceDeg(a: number, b: number): number {
+  const d = (a - b) % 360;
+  if (d > 180) return d - 360;
+  if (d <= -180) return d + 360;
+  return d;
+}
+
+/**
+ * Compares a candidate channel with a baseline. With `periodic`, the channel
+ * is an angle with period 360°: each paired difference is the shortest
+ * periodic difference. Speeds and interpolation read the values as given, so
+ * a periodic channel must be continuous within each segment.
+ */
 export function compareChannels(
   baseline: readonly ChannelSample[],
   candidate: readonly ChannelSample[],
   settings: ComparisonSettings = DEFAULT_COMPARISON_SETTINGS,
+  periodic = false,
 ): ChannelComparison {
   validateComparisonSettings(settings);
   const baseSegments = segmentChannel(baseline).segments;
@@ -519,7 +534,7 @@ export function compareChannels(
     for (const p of points) {
       const b = base(p.t, lagMs);
       if (b === undefined) continue;
-      total += Math.abs(p.v - b);
+      total += Math.abs(periodic ? periodicDifferenceDeg(p.v, b) : p.v - b);
       paired++;
     }
     return { paired, total };

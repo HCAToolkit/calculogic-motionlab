@@ -8,13 +8,16 @@ import {
   measureFilterComparison,
   toUnfilteredBranch,
   continuousVersions,
+  gapJumpDeg,
+  PERIODIC_CHANNEL_KEYS,
   trackingCorresponds,
   versionFrames,
   type ComparisonFrame,
   type ComparisonHandFrame,
 } from "./filter-comparison.logic";
 import { channelSamples, HAND_CHANNELS, type HandFrame } from "./hand-motion-quality.logic";
-import { estimateLowMotionWindows } from "./motion-quality.logic";
+import { estimateLowMotionWindows, periodicDifferenceDeg } from "./motion-quality.logic";
+import { fromAxisAngle, IDENTITY_QUAT } from "../motion/math/quaternion.logic";
 
 const DT = 66;
 const KEY = "index.PIP.flexion";
@@ -253,5 +256,100 @@ describe("tracking correspondence", () => {
     expect(m.tracking.equal).toBe(true);
     expect(m.tracking.reacquisitionPairs).toHaveLength(2);
     expect(m.tracking.unpairedReacquisitions).toBe(0);
+  });
+});
+
+/** Left-hand frames where only the flexion channels carry the values (null: not solved); every other channel stays at 0. */
+function flexionFrames(unfiltered: readonly (number | null)[], filtered: readonly (number | null)[]): ComparisonFrame[] {
+  const frame = (value: number | null): HandFrame =>
+    value === null
+      ? { evaluation: "missing", output: "held" }
+      : { evaluation: "solved", output: "solved", anglesDeg: Object.fromEntries(HAND_CHANNELS.map((c) => [c.key, PERIODIC_CHANNEL_KEYS.has(c.key) ? value : 0])) };
+  return frames(unfiltered, filtered).map((f, i) => ({ ...f, hands: { ...f.hands, left: { ...f.hands.left, unfiltered: frame(unfiltered[i]!), filtered: frame(filtered[i]!) } } }));
+}
+
+describe("periodic semantics by measurement", () => {
+  it("takes the shortest periodic difference as a same-frame difference", () => {
+    expect(periodicDifferenceDeg(170, -30)).toBe(-160);
+    expect(periodicDifferenceDeg(-170, 170)).toBe(20);
+    expect(periodicDifferenceDeg(30 + 720, 0)).toBe(30);
+    expect(periodicDifferenceDeg(180, 0)).toBe(180);
+    expect(periodicDifferenceDeg(0, 180)).toBe(180);
+  });
+
+  it("measures each version's reacquisition jump as the shortest change between the gap's boundary frames", () => {
+    // Before the gap: unfiltered 0°, filtered −30°. After it both are 170° (the filtered pose passes through).
+    const m = measureFilterComparison(flexionFrames([0, 0, 0, 0, null, null, 170, 170], [0, -10, -20, -30, null, null, 170, 170]), "left");
+    expect(m.tracking.reacquisitionPairs).toEqual([{ unfilteredJumpDeg: 170, filteredJumpDeg: 160 }]);
+    expect(m.tracking.gapJumps.filtered).toEqual([{ lastSolvedPosition: 3, reacquiredPosition: 6, jumpDeg: 160 }]);
+  });
+
+  it("measures a gap jump of a non-periodic channel as its plain change", () => {
+    const before: HandFrame = { evaluation: "solved", output: "solved", anglesDeg: { "thumb.MCP.bend": 10, [KEY]: 179 } };
+    const after: HandFrame = { evaluation: "solved", output: "solved", anglesDeg: { "thumb.MCP.bend": 15, [KEY]: -179 } };
+    expect(gapJumpDeg(before, after)).toBe(5);
+  });
+
+  it("keeps the filtered sequence continuous within a segment when its difference from the unfiltered one passes 180°", () => {
+    // Unfiltered 0, 100, 200, 300 (reported 0, 100, −160, −60); filtered 0, 10, 20, 30, falling behind past 180°.
+    const unfiltered = [0, 100, -160, -60];
+    const filtered = [0, 10, 20, 30];
+    const versions = continuousVersions(flexionFrames(unfiltered, filtered), "left");
+    expect(versions.filtered.map((f) => f.hands.left.anglesDeg![KEY])).toEqual([0, 10, 20, 30]);
+    expect(versions.unfiltered.map((f) => f.hands.left.anglesDeg![KEY])).toEqual([0, 100, 200, 300]);
+    const c = measureFilterComparison(flexionFrames(unfiltered, filtered), "left").channels[KEY]!.comparison;
+    expect(c.peakSpeedRatio).toBeCloseTo(0.1, 6);
+    // Same-frame differences the short way round: 0, 90, 180, 90.
+    expect(c.zeroLag.meanAbsDifferenceDeg).toBe(90);
+  });
+
+  it("starts each filtered segment on the branch of the same frame's unfiltered value", () => {
+    // The filtered segment after the gap starts at the unfiltered value's branch, not where its own last value would put it.
+    const versions = continuousVersions(flexionFrames([170, 175, null, -175, -170], [170, 175, null, -175, -170]), "left");
+    expect(versions.unfiltered.map((f) => f.hands.left.anglesDeg?.[KEY])).toEqual([170, 175, undefined, 185, 190]);
+    expect(versions.filtered.map((f) => f.hands.left.anglesDeg?.[KEY])).toEqual([170, 175, undefined, 185, 190]);
+  });
+});
+
+describe("passthrough population", () => {
+  const turned = fromAxisAngle({ x: 1, y: 0, z: 0 }, Math.PI / 6);
+  /** One solved frame whose joint 0 passed through and the others were filtered 30° away. */
+  const withRotations = (wholePose: boolean, jointPassed: readonly boolean[]): ComparisonFrame[] =>
+    frames([10, 20]).map((f) => ({
+      ...f,
+      hands: {
+        ...f.hands,
+        left: {
+          ...f.hands.left,
+          passedThrough: wholePose,
+          rotations: {
+            unfiltered: JOINT_KEYS.map(() => IDENTITY_QUAT),
+            filtered: JOINT_KEYS.map((_, j) => (jointPassed[j] ? IDENTITY_QUAT : turned)),
+            discardedRad: JOINT_KEYS.map(() => 0),
+            passedThrough: jointPassed,
+          },
+        },
+      },
+    }));
+
+  it("counts a joint that restarted alone apart from a whole-pose passthrough, and measures only joints that passed through", () => {
+    const m = measureFilterComparison(withRotations(false, JOINT_KEYS.map((_, j) => j === 0)), "left");
+    expect(m.tracking.passthroughs).toBe(0);
+    expect(m.tracking.jointRestarts).toBe(2);
+    expect(m.tracking.passthroughMaxDistanceDeg).toBe(0);
+  });
+
+  it("measures a whole-pose passthrough over all its joints and counts no restarts", () => {
+    const m = measureFilterComparison(withRotations(true, JOINT_KEYS.map(() => true)), "left");
+    expect(m.tracking.passthroughs).toBe(2);
+    expect(m.tracking.jointRestarts).toBe(0);
+    expect(m.tracking.passthroughMaxDistanceDeg).toBe(0);
+  });
+
+  it("reports nothing when no joint passed through", () => {
+    const m = measureFilterComparison(withRotations(false, JOINT_KEYS.map(() => false)), "left");
+    expect(m.tracking.passthroughs).toBe(0);
+    expect(m.tracking.jointRestarts).toBe(0);
+    expect(m.tracking.passthroughMaxDistanceDeg).toBeNull();
   });
 });

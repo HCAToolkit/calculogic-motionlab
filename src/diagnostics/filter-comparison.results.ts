@@ -43,17 +43,17 @@ export const FILTER_COMPARISON_INTERPRETATION = {
   population:
     "Fresh (solved) frames of the analysed session only. Windows, pairing and rotation steps are chosen from the unfiltered version; the filtered version never chooses its own population.",
   tracking:
-    "The filter never changes tracking: equal says every frame's evaluation, degeneracy and output agree in both versions, not only their counts. A passthrough is the first fresh pose after a reset, or one at an invalid timestamp; passthroughMaxDistanceDeg should be 0.",
+    "The filter never changes tracking: equal says every frame's evaluation, degeneracy and output agree in both versions, not only their counts. A passthrough is a whole pose passed through: the first fresh pose after a reset, or one at an invalid timestamp. jointRestarts counts joints that started over alone because their step wasn't finite, in poses otherwise filtered. passthroughMaxDistanceDeg is taken over the joints that passed through, by either cause, and should be 0.",
   variation:
     "Estimated low-motion windows of the unfiltered channel (the motion-quality report's rule), measured in both versions at the same frames over the paired samples. A ratio below 1 means less variation in those windows; it does not say the remaining variation is noise, or that the removed variation was.",
   lag:
     "Lag of the filtered channel behind the unfiltered one, from segment-aware pairing (no pairing across a tracking discontinuity). Pooled values are distributions over channels, never an averaged lag; unidentifiable channels are counted by reason, not given a lag. at-search-limit means the best match is at maxLagMs: the lag is not established beyond it. peakSpeedRatio is the 95th-percentile speed of the filtered channel over the unfiltered one.",
   discontinuities:
-    "Reacquisition jumps (largest channel change across a gap, at its two boundary frames) of each version, measured separately and paired by the gap's boundary frames. The first filtered pose after a reset equals the unfiltered one, but the filtered pose before the gap may differ, so the two jumps can differ.",
+    "Reacquisition jumps (largest channel change across a gap, at its two boundary frames; flexion by its shortest periodic difference) of each version, measured separately and paired by the gap's boundary frames. The first filtered pose after a reset equals the unfiltered one, but the filtered pose before the gap may differ, so the two jumps can differ.",
   rotations:
     "Per joint: shortest-arc angle between the filtered and unfiltered rotation of the same frame; rotation between consecutive fresh frames in each version; and the rotation each joint constraint discarded. These see changes of swing direction that the thumb's unsigned bend channel cannot.",
   periodicChannels:
-    "Flexion is a signed angle in (−180°, 180°]. Every comparison statistic here reads continuous flexion: unfiltered values unwrapped along the hand's fresh frames (across gaps too, so a jump is the shortest angular change), filtered values put on the branch of the same frame's unfiltered value. The counts say how many values moved. The motion-quality report keeps measuring the scalar as it is, so its values near ±180° can differ from these; which frames are in a low-motion window is still decided on that scalar.",
+    "Flexion is a signed angle in (−180°, 180°]. Same-frame differences (lag pairing) are shortest periodic differences; speeds, interpolation and window variation read values continuous within each segment (each version continues from its own previous value; the filtered version starts each segment on the unfiltered value's branch); reacquisition jumps are shortest periodic differences between the gap's boundary frames. The counts say how many values were moved by whole turns. The motion-quality report keeps measuring the scalar as it is, so its values near ±180° can differ from these; which frames are in a low-motion window is still decided on that scalar.",
   exploratory:
     "Parameter sets are exploratory starting points, not defaults or tuned values. No acceptance thresholds are applied, and clips used to explore parameters are not independent validation evidence.",
 } as const;
@@ -105,6 +105,7 @@ export interface HandComparisonReport {
     readonly unfiltered: TrackingSummary;
     readonly filtered: TrackingSummary;
     readonly passthroughs: number;
+    readonly jointRestarts: number;
     readonly passthroughMaxDistanceDeg: number | null;
   };
   readonly variation: { readonly pooled: VariationSummary; readonly channels: Readonly<Record<string, VariationSummary>> };
@@ -192,18 +193,19 @@ function rotationSummary(joints: readonly JointRotationMeasurements[]): Rotation
 function handReport(frames: readonly ComparisonFrame[], side: BodySide, settings: FilterComparisonSettings): HandComparisonReport {
   const m = measureFilterComparison(frames, side, settings);
   const channels = HAND_CHANNELS.map((c) => [c.key, m.channels[c.key]!] as const);
-  const u = m.tracking.unfiltered.reacquisitions;
-  const f = m.tracking.filtered.reacquisitions;
+  const u = m.tracking.gapJumps.unfiltered;
+  const f = m.tracking.gapJumps.filtered;
   const jumpChange = m.tracking.reacquisitionPairs.flatMap((p) =>
     p.unfilteredJumpDeg !== null && p.filteredJumpDeg !== null ? [p.filteredJumpDeg - p.unfilteredJumpDeg] : [],
   );
-  const jumps = (list: typeof u) => distribution(list.flatMap((r) => (r.maxJumpDeg === null ? [] : [r.maxJumpDeg])));
+  const jumps = (list: typeof u) => distribution(list.flatMap((r) => (r.jumpDeg === null ? [] : [r.jumpDeg])));
   return {
     tracking: {
       equal: m.tracking.equal,
       unfiltered: trackingSummary(m.tracking.unfiltered),
       filtered: trackingSummary(m.tracking.filtered),
       passthroughs: m.tracking.passthroughs,
+      jointRestarts: m.tracking.jointRestarts,
       passthroughMaxDistanceDeg: m.tracking.passthroughMaxDistanceDeg === null ? null : round(m.tracking.passthroughMaxDistanceDeg),
     },
     variation: {

@@ -19,6 +19,7 @@ import {
   DEFAULT_MOTION_QUALITY_SETTINGS,
   compareChannels,
   estimateLowMotionWindows,
+  periodicDifferenceDeg,
   standardDeviation,
   validTimestamps,
   type ChannelComparison,
@@ -40,11 +41,15 @@ import {
  * Periodic channels. Flexion is a signed angle in (−180°, 180°]: near ±180°
  * a tiny rotation can change its value by almost 360°. The motion-quality
  * report (version 2) measures the scalar as it is, and keeps doing so. This
- * comparison measures continuous versions of the flexion channels instead
- * (continuousVersions): unfiltered values unwrapped along the hand's fresh
- * frames, filtered values put on the branch of the same frame's unfiltered
- * value. Every comparison statistic reads them: window variation, lag,
- * speeds and reacquisition jumps (which become the shortest angular change).
+ * comparison gives each kind of measurement its own periodic meaning:
+ * - same-frame differences (lag pairing, zero-lag difference): the shortest
+ *   periodic difference (compareChannels with periodic);
+ * - speeds, interpolation and window variation: continuous values within
+ *   each segment (continuousVersions): each version continues from its own
+ *   previous value, and the filtered version starts each segment on the
+ *   branch of the same frame's unfiltered value;
+ * - reacquisition jumps: the shortest periodic difference between the gap's
+ *   two boundary frames (gapJumpDeg), whatever either version's branch.
  * Which frames are in a low-motion window is still decided on the
  * unfiltered scalar channel exactly as the motion-quality report decides it.
  * Abduction (within ±90°) and bends (0° to 180°) are not periodic.
@@ -61,6 +66,8 @@ export interface FrameRotations {
   readonly filtered: readonly Quat[];
   /** Rotation each joint constraint discarded, radians. */
   readonly discardedRad: readonly number[];
+  /** Joints whose filtered rotation is the solver's own: all of them in a passed-through pose, or one that restarted alone. */
+  readonly passedThrough: readonly boolean[];
 }
 
 export interface ComparisonHandFrame {
@@ -68,7 +75,7 @@ export interface ComparisonHandFrame {
   readonly filtered: HandFrame;
   /** Fresh frames only. */
   readonly rotations?: FrameRotations;
-  /** The filtered pose passed through unfiltered (the first fresh pose after a reset, or one at an invalid timestamp). */
+  /** The whole filtered pose passed through unfiltered (the first fresh pose after a reset, or one at an invalid timestamp). */
   readonly passedThrough: boolean;
 }
 
@@ -99,6 +106,7 @@ export function comparisonHandFrame(hand: HandMotionSnapshot["hands"][BodySide],
     unfiltered: FINGER_NAMES.flatMap((finger) => evaluation.pose.fingers[finger].joints.map((j) => j.rotation)),
     filtered: FINGER_NAMES.flatMap((finger) => filtered.pose.fingers[finger].joints.map((j) => j.rotation)),
     discardedRad: FINGER_NAMES.flatMap((finger) => filtered.pose.fingers[finger].joints.map((j) => j.constraintDiscarded)),
+    passedThrough: FINGER_NAMES.flatMap((finger) => filtered.pose.fingers[finger].joints.map((j) => j.passedThrough)),
   };
   return {
     unfiltered,
@@ -118,21 +126,28 @@ export interface ContinuousVersions {
   readonly filtered: CollectedFrame[];
   /** Unfiltered flexion values moved by whole turns to continue from the hand's previous fresh value. */
   readonly unfilteredUnwrapped: number;
-  /** Filtered flexion values moved by whole turns onto the same frame's continuous unfiltered value. */
+  /** Filtered flexion values moved by whole turns: onto the unfiltered branch at a segment's start, or to continue the segment. */
   readonly filteredAligned: number;
 }
 
 /**
  * Both versions of one hand with continuous flexion channels (see the module
  * comment). The unfiltered value continues from the previous fresh value of
- * the hand, across gaps too, so a gap's jump is the shortest angular change.
- * The filtered value takes the branch of the same frame's continuous
- * unfiltered value, or, without one, continues from its own previous value.
- * Only finite values move; nothing else in the frames changes.
+ * the hand (across gaps too, which changes no measurement: nothing is paired
+ * or differenced across a gap). The filtered value continues from its own
+ * previous value within a segment, so its speeds are its own; at the first
+ * value of a segment it takes the branch of the same frame's continuous
+ * unfiltered value (without one, it continues from its last value). A
+ * segment ends where segmentChannel ends one: a frame that isn't solved, an
+ * invalid timestamp or a value that isn't finite. Only finite values move;
+ * nothing else in the frames changes.
  */
 export function continuousVersions(frames: readonly ComparisonFrame[], side: BodySide): ContinuousVersions {
   const lastU = new Map<string, number>();
   const lastF = new Map<string, number>();
+  /** Channels whose previous filtered value is in the current segment. */
+  const inSegment = new Set<string>();
+  const valid = validTimestamps(frames.map((frame) => frame.timestampMs));
   let unfilteredUnwrapped = 0;
   let filteredAligned = 0;
   const move = (frame: HandFrame, edit: (anglesDeg: Record<string, number>) => void): HandFrame => {
@@ -143,8 +158,9 @@ export function continuousVersions(frames: readonly ComparisonFrame[], side: Bod
   };
   const unfiltered: CollectedFrame[] = [];
   const filtered: CollectedFrame[] = [];
-  for (const { hands, ...frame } of frames) {
+  frames.forEach(({ hands, ...frame }, index) => {
     const hand = hands[side];
+    if (!valid[index] || hand.filtered.evaluation !== "solved") inSegment.clear();
     const u = move(hand.unfiltered, (angles) => {
       for (const key of PERIODIC_CHANNEL_KEYS) {
         const value = angles[key];
@@ -159,20 +175,49 @@ export function continuousVersions(frames: readonly ComparisonFrame[], side: Bod
     const f = move(hand.filtered, (angles) => {
       for (const key of PERIODIC_CHANNEL_KEYS) {
         const value = angles[key];
-        if (value === undefined || !Number.isFinite(value)) continue;
+        if (value === undefined || !Number.isFinite(value)) {
+          inSegment.delete(key);
+          continue;
+        }
         const sameFrame = u.anglesDeg?.[key];
-        const reference = sameFrame !== undefined && Number.isFinite(sameFrame) ? sameFrame : lastF.get(key);
+        const reference =
+          inSegment.has(key) || sameFrame === undefined || !Number.isFinite(sameFrame) ? lastF.get(key) : sameFrame;
         const moved = reference === undefined ? value : toUnfilteredBranch(value, reference);
         if (moved !== value) filteredAligned++;
         angles[key] = moved;
         lastF.set(key, moved);
+        if (valid[index]) inSegment.add(key);
       }
     });
     const other: BodySide = side === "left" ? "right" : "left";
     unfiltered.push({ ...frame, hands: { [side]: u, [other]: hands[other].unfiltered } as Record<BodySide, HandFrame> });
     filtered.push({ ...frame, hands: { [side]: f, [other]: hands[other].filtered } as Record<BodySide, HandFrame> });
-  }
+  });
   return { unfiltered, filtered, unfilteredUnwrapped, filteredAligned };
+}
+
+/**
+ * A reacquisition's jump: the largest change of any channel with a finite
+ * value at both boundary frames, periodic channels by their shortest
+ * periodic difference. Null when no channel has a value at both.
+ */
+export function gapJumpDeg(before: HandFrame, after: HandFrame): number | null {
+  let jump: number | null = null;
+  for (const channel of HAND_CHANNELS) {
+    const a = before.anglesDeg?.[channel.key];
+    const b = after.anglesDeg?.[channel.key];
+    if (a === undefined || b === undefined || !Number.isFinite(a) || !Number.isFinite(b)) continue;
+    const change = PERIODIC_CHANNEL_KEYS.has(channel.key) ? periodicDifferenceDeg(b, a) : b - a;
+    jump = Math.max(jump ?? 0, Math.abs(change));
+  }
+  return jump;
+}
+
+/** One version's jump at one gap, identified by the gap's boundary frames. */
+export interface GapJump {
+  readonly lastSolvedPosition: number;
+  readonly reacquiredPosition: number;
+  readonly jumpDeg: number | null;
 }
 
 /**
@@ -236,15 +281,23 @@ export interface HandComparisonMeasurements {
     readonly filtered: HandTrackingMeasurements;
     /** Every frame's evaluation, degeneracy and output agree (trackingCorresponds). */
     readonly equal: boolean;
+    /** Each version's jump at each of its reacquisitions (gapJumpDeg), in order. */
+    readonly gapJumps: { readonly unfiltered: readonly GapJump[]; readonly filtered: readonly GapJump[] };
     /**
      * Reacquisitions paired by their boundary frames: each version's jump at
      * the same gap. A reacquisition of either version without a counterpart is counted, not paired.
      */
     readonly reacquisitionPairs: readonly { readonly unfilteredJumpDeg: number | null; readonly filteredJumpDeg: number | null }[];
     readonly unpairedReacquisitions: number;
-    /** Fresh filtered poses that passed through after a reset. */
+    /** Fresh filtered poses that passed through whole (after a reset, or at an invalid timestamp). */
     readonly passthroughs: number;
-    /** Largest rotation between a passed-through filtered pose and the unfiltered one, degrees; null without passthroughs. */
+    /** Joints that restarted alone (a step that wasn't finite) in a pose that was otherwise filtered. */
+    readonly jointRestarts: number;
+    /**
+     * Largest rotation between a passed-through joint and its unfiltered
+     * rotation, over every joint that passed through (whole poses and
+     * individual restarts), degrees; null when none did. Filtered joints don't enter it.
+     */
     readonly passthroughMaxDistanceDeg: number | null;
   };
   readonly channels: Readonly<Record<string, ChannelComparisonMeasurements>>;
@@ -286,8 +339,9 @@ export function measureFilterComparison(
   // Window membership: the unfiltered scalar channel, exactly as the motion-quality report decides it.
   const scalarUnfiltered = versionFrames(frames, "unfiltered");
   const continuous = continuousVersions(frames, side);
-  const unfilteredTracking = measureHandTracking(continuous.unfiltered, side);
-  const filteredTracking = measureHandTracking(continuous.filtered, side);
+  const scalarFiltered = versionFrames(frames, "filtered");
+  const unfilteredTracking = measureHandTracking(scalarUnfiltered, side);
+  const filteredTracking = measureHandTracking(scalarFiltered, side);
 
   const channels: Record<string, ChannelComparisonMeasurements> = {};
   for (const channel of HAND_CHANNELS) {
@@ -299,21 +353,29 @@ export function measureFilterComparison(
     const windows = estimateLowMotionWindows(channelSamples(scalarUnfiltered, side, channel.key), settings.channel);
     channels[channel.key] = {
       windows: windows.map((w) => windowVariation(w.sampleIndices, u, f)),
-      comparison: compareChannels(baseline, candidate, settings.comparison),
+      comparison: compareChannels(baseline, candidate, settings.comparison, PERIODIC_CHANNEL_KEYS.has(channel.key)),
     };
   }
 
-  const filteredByGap = new Map(filteredTracking.reacquisitions.map((r) => [`${r.lastSolvedPosition}:${r.reacquiredPosition}`, r]));
+  const jumpsOf = (tracking: HandTrackingMeasurements, version: "unfiltered" | "filtered"): GapJump[] =>
+    tracking.reacquisitions.map(({ lastSolvedPosition, reacquiredPosition }) => ({
+      lastSolvedPosition,
+      reacquiredPosition,
+      jumpDeg: gapJumpDeg(frames[lastSolvedPosition]!.hands[side][version], frames[reacquiredPosition]!.hands[side][version]),
+    }));
+  const gapJumps = { unfiltered: jumpsOf(unfilteredTracking, "unfiltered"), filtered: jumpsOf(filteredTracking, "filtered") };
+  const filteredByGap = new Map(gapJumps.filtered.map((r) => [`${r.lastSolvedPosition}:${r.reacquiredPosition}`, r]));
   const reacquisitionPairs: { unfilteredJumpDeg: number | null; filteredJumpDeg: number | null }[] = [];
-  for (const r of unfilteredTracking.reacquisitions) {
+  for (const r of gapJumps.unfiltered) {
     const match = filteredByGap.get(`${r.lastSolvedPosition}:${r.reacquiredPosition}`);
-    if (match) reacquisitionPairs.push({ unfilteredJumpDeg: r.maxJumpDeg, filteredJumpDeg: match.maxJumpDeg });
+    if (match) reacquisitionPairs.push({ unfilteredJumpDeg: r.jumpDeg, filteredJumpDeg: match.jumpDeg });
   }
-  const unpairedReacquisitions = unfilteredTracking.reacquisitions.length + filteredTracking.reacquisitions.length - 2 * reacquisitionPairs.length;
+  const unpairedReacquisitions = gapJumps.unfiltered.length + gapJumps.filtered.length - 2 * reacquisitionPairs.length;
 
   const valid = validTimestamps(frames.map((frame) => frame.timestampMs));
   const rotations = JOINT_KEYS.map(() => ({ distanceDeg: [] as number[], unfilteredStepDeg: [] as number[], filteredStepDeg: [] as number[], discardedDeg: [] as number[] }));
   let passthroughs = 0;
+  let jointRestarts = 0;
   let passthroughMaxDistanceDeg: number | null = null;
   let previous: FrameRotations | null = null;
   frames.forEach((frame, index) => {
@@ -326,10 +388,12 @@ export function measureFilterComparison(
         rotations[j]!.distanceDeg.push(d);
         rotations[j]!.discardedDeg.push(r.discardedRad[j]! * DEG);
       });
-      if (hand.passedThrough) {
-        passthroughs++;
-        passthroughMaxDistanceDeg = Math.max(passthroughMaxDistanceDeg ?? 0, ...distances);
-      }
+      if (hand.passedThrough) passthroughs++;
+      r.passedThrough.forEach((passed, j) => {
+        if (!passed) return;
+        if (!hand.passedThrough) jointRestarts++;
+        passthroughMaxDistanceDeg = Math.max(passthroughMaxDistanceDeg ?? 0, distances[j]!);
+      });
     }
     // Steps only between consecutive fresh frames with valid timestamps: never across a gap or a broken timeline.
     if (previous && current) {
@@ -345,10 +409,12 @@ export function measureFilterComparison(
     tracking: {
       unfiltered: unfilteredTracking,
       filtered: filteredTracking,
-      equal: trackingCorresponds(scalarUnfiltered, versionFrames(frames, "filtered"), side),
+      equal: trackingCorresponds(scalarUnfiltered, scalarFiltered, side),
+      gapJumps,
       reacquisitionPairs,
       unpairedReacquisitions,
       passthroughs,
+      jointRestarts,
       passthroughMaxDistanceDeg,
     },
     channels,
