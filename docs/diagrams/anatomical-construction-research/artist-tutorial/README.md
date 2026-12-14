@@ -310,6 +310,8 @@ H₀ is the default head height, H the resolved head height (crown to chin, so t
 
 **Saved characters.** Profiles become version 3 (`motionlab.artist.body.v3`; files `version: 3`). Version 2 profiles migrate once, unlocked, with bodyScale = H/H₀ from their own resolved head, so their chart landmarks are unchanged. Version 1 profiles go through the version 2 migration first. Migrated browser entries are saved at once; older entries are kept. One deliberate difference: with a non-default head, the detail lengths listed above now follow the head (up to ±25% at the head-height extremes), and where the leg minimum binds, the sole moves with it (628 of 2,310 sampled characters with a 75% or 125% head, by at most 0.24 heads). Exact preservation would need a second stored scale for those lengths alone.
 
+**Rounding in two drawing decisions.** The ruler drew marks up to `Math.floor(effectiveHeight)`, so a height that the arithmetic left at 2.9999999999999996 lost its last mark (a super chibi at 3 heads with the default head did, on main), and a region was drawn as a circle only when its width and height were exactly equal, so last-bit differences switched it to an ellipse with a slightly heavier stroke. Both now allow 1e-8.
+
 **The legacy imported construction** keeps the head height as its unit; the lock is shown as not available there.
 
 **Controls.** Body unit (× default head height, 0.40 to 1.80, which holds every version 2 head: H/H₀ ranges from 0.44 to 1.74 across the head-height and facial-region controls) joins Height and Leg share in the Overall group; Lock body size to head sits under the basis status.
