@@ -1,11 +1,11 @@
 import type { BodySide } from "../../../perception/observations/landmarkObservations";
 import { fromMat3, multiplyMat3, toMat3, transposeMat3, type Mat3, type Quat } from "../../math/quaternion.logic";
-import { FINGER_NAMES } from "../../hand/anatomy/handAnatomy";
-import type { SolvedHandPose } from "../../hand/solvers/solvedHandPose";
+import { FINGER_NAMES, type FingerName } from "../../hand/anatomy/handAnatomy";
 import { unityFingerBoneName } from "./fingerBones";
 
 /**
- * Retargeting SolvedHandPose onto a Unity normalized humanoid.
+ * Retargeting a hand pose's joint rotations (HandJointRotations: a SolvedHandPose
+ * or a FilteredHandPose) onto a Unity normalized humanoid.
  *
  * Target convention (verified against the VMC protocol and Warudo docs):
  * - VMC bone rotations are local (parent-relative) rotations, in Unity's
@@ -23,6 +23,19 @@ import { unityFingerBoneName } from "./fingerBones";
  * diagonal thumb) is assumed to match the avatar's T-pose until avatar
  * calibration exists.
  */
+
+/**
+ * What retargeting reads from a hand pose: its side and timestamp, and each
+ * joint's parent-relative rotation in hand anatomical space (unit
+ * quaternions), three per finger in joint order. The unfiltered
+ * SolvedHandPose and the FilteredHandPose both satisfy it as they are;
+ * retargeting needs nothing else from either.
+ */
+export interface HandJointRotations {
+  readonly side: BodySide;
+  readonly timestampMs: number;
+  readonly fingers: Readonly<Record<FingerName, { readonly joints: readonly [{ readonly rotation: Quat }, { readonly rotation: Quat }, { readonly rotation: Quat }] }>>;
+}
 
 export interface RetargetedBone {
   /** Unity HumanBodyBones name, e.g. "LeftIndexProximal". */
@@ -57,7 +70,7 @@ export function toUnityRotation(side: BodySide, anatomical: Quat): Quat {
   return fromMat3(multiplyMat3(multiplyMat3(m, toMat3(anatomical)), transposeMat3(m)));
 }
 
-export function retargetHandToUnity(pose: SolvedHandPose): RetargetedPose {
+export function retargetHandToUnity(pose: HandJointRotations): RetargetedPose {
   const bones: RetargetedBone[] = [];
   for (const finger of FINGER_NAMES) {
     pose.fingers[finger].joints.forEach((joint, index) => {
