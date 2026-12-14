@@ -36,6 +36,18 @@ import {
  * from the filtered rotations by the same derivation. Every measurement is
  * taken at frames chosen from the unfiltered version, so the version being
  * judged never chooses its own population.
+ *
+ * Periodic channels. Flexion is a signed angle in (−180°, 180°]: near ±180°
+ * a tiny rotation can change its value by almost 360°. The motion-quality
+ * report (version 2) measures the scalar as it is, and keeps doing so. This
+ * comparison measures continuous versions of the flexion channels instead
+ * (continuousVersions): unfiltered values unwrapped along the hand's fresh
+ * frames, filtered values put on the branch of the same frame's unfiltered
+ * value. Every comparison statistic reads them: window variation, lag,
+ * speeds and reacquisition jumps (which become the shortest angular change).
+ * Which frames are in a low-motion window is still decided on the
+ * unfiltered scalar channel exactly as the motion-quality report decides it.
+ * Abduction (within ±90°) and bends (0° to 180°) are not periodic.
  */
 
 const DEG = 180 / Math.PI;
@@ -56,29 +68,24 @@ export interface ComparisonHandFrame {
   readonly filtered: HandFrame;
   /** Fresh frames only. */
   readonly rotations?: FrameRotations;
-  /** The filtered pose passed through unfiltered (the first fresh pose after a reset). */
+  /** The filtered pose passed through unfiltered (the first fresh pose after a reset, or one at an invalid timestamp). */
   readonly passedThrough: boolean;
-  /** Filtered flexion channels moved by 360° to the unfiltered value's branch in this frame. */
-  readonly wrapAdjustments: number;
 }
 
 export interface ComparisonFrame extends Omit<CollectedFrame, "hands"> {
   readonly hands: Readonly<Record<BodySide, ComparisonHandFrame>>;
 }
 
-/**
- * Moves a filtered angle by whole turns to within 180° of the unfiltered one:
- * flexion is an angle in (−180°, 180°], and a filtered value on the other
- * branch is the same rotation, not a large difference.
- */
-export function toUnfilteredBranch(filteredDeg: number, unfilteredDeg: number): number {
-  let value = filteredDeg;
-  while (value - unfilteredDeg > 180) value -= 360;
-  while (value - unfilteredDeg < -180) value += 360;
+/** Moves an angle by whole turns to within 180° of a reference: the same rotation, on the reference's branch. */
+export function toUnfilteredBranch(valueDeg: number, referenceDeg: number): number {
+  let value = valueDeg;
+  while (value - referenceDeg > 180) value -= 360;
+  while (value - referenceDeg < -180) value += 360;
   return value;
 }
 
-const FLEXION_KEYS = new Set(HAND_CHANNELS.filter((c) => c.component === "flexion").map((c) => c.key));
+/** The signed periodic channels: every flexion, in (−180°, 180°]. */
+export const PERIODIC_CHANNEL_KEYS: ReadonlySet<string> = new Set(HAND_CHANNELS.filter((c) => c.component === "flexion").map((c) => c.key));
 
 /** One hand's frame in both versions, from the stage's snapshot and the filter's output for it. */
 export function comparisonHandFrame(hand: HandMotionSnapshot["hands"][BodySide], filtered: FilteredHandOutput): ComparisonHandFrame {
@@ -86,16 +93,7 @@ export function comparisonHandFrame(hand: HandMotionSnapshot["hands"][BodySide],
   const { evaluation } = hand;
   if (evaluation.status !== "solved" || filtered.status !== "solved") {
     const { anglesDeg: _angles, hingeResidualDeg: _residuals, ...state } = unfiltered;
-    return { unfiltered, filtered: { ...state, output: filtered.status }, passedThrough: false, wrapAdjustments: 0 };
-  }
-  const anglesDeg = channelAnglesDeg(filtered.pose.fingers);
-  let wrapAdjustments = 0;
-  for (const key of Object.keys(anglesDeg)) {
-    const reference = unfiltered.anglesDeg?.[key];
-    if (!FLEXION_KEYS.has(key) || reference === undefined || !Number.isFinite(reference) || !Number.isFinite(anglesDeg[key]!)) continue;
-    const adjusted = toUnfilteredBranch(anglesDeg[key]!, reference);
-    if (adjusted !== anglesDeg[key]) wrapAdjustments++;
-    anglesDeg[key] = adjusted;
+    return { unfiltered, filtered: { ...state, output: filtered.status }, passedThrough: false };
   }
   const rotations: FrameRotations = {
     unfiltered: FINGER_NAMES.flatMap((finger) => evaluation.pose.fingers[finger].joints.map((j) => j.rotation)),
@@ -104,16 +102,93 @@ export function comparisonHandFrame(hand: HandMotionSnapshot["hands"][BodySide],
   };
   return {
     unfiltered,
-    filtered: { evaluation: "solved", output: "solved", anglesDeg },
+    filtered: { evaluation: "solved", output: "solved", anglesDeg: channelAnglesDeg(filtered.pose.fingers) },
     rotations,
     passedThrough: filtered.pose.passedThrough,
-    wrapAdjustments,
   };
 }
 
 /** One version of the frames, in the shape the motion-quality measurements read. */
 export function versionFrames(frames: readonly ComparisonFrame[], version: "unfiltered" | "filtered"): CollectedFrame[] {
   return frames.map(({ hands, ...frame }) => ({ ...frame, hands: { left: hands.left[version], right: hands.right[version] } }));
+}
+
+export interface ContinuousVersions {
+  readonly unfiltered: CollectedFrame[];
+  readonly filtered: CollectedFrame[];
+  /** Unfiltered flexion values moved by whole turns to continue from the hand's previous fresh value. */
+  readonly unfilteredUnwrapped: number;
+  /** Filtered flexion values moved by whole turns onto the same frame's continuous unfiltered value. */
+  readonly filteredAligned: number;
+}
+
+/**
+ * Both versions of one hand with continuous flexion channels (see the module
+ * comment). The unfiltered value continues from the previous fresh value of
+ * the hand, across gaps too, so a gap's jump is the shortest angular change.
+ * The filtered value takes the branch of the same frame's continuous
+ * unfiltered value, or, without one, continues from its own previous value.
+ * Only finite values move; nothing else in the frames changes.
+ */
+export function continuousVersions(frames: readonly ComparisonFrame[], side: BodySide): ContinuousVersions {
+  const lastU = new Map<string, number>();
+  const lastF = new Map<string, number>();
+  let unfilteredUnwrapped = 0;
+  let filteredAligned = 0;
+  const move = (frame: HandFrame, edit: (anglesDeg: Record<string, number>) => void): HandFrame => {
+    if (!frame.anglesDeg) return frame;
+    const anglesDeg = { ...frame.anglesDeg };
+    edit(anglesDeg);
+    return { ...frame, anglesDeg };
+  };
+  const unfiltered: CollectedFrame[] = [];
+  const filtered: CollectedFrame[] = [];
+  for (const { hands, ...frame } of frames) {
+    const hand = hands[side];
+    const u = move(hand.unfiltered, (angles) => {
+      for (const key of PERIODIC_CHANNEL_KEYS) {
+        const value = angles[key];
+        if (value === undefined || !Number.isFinite(value)) continue;
+        const previous = lastU.get(key);
+        const moved = previous === undefined ? value : toUnfilteredBranch(value, previous);
+        if (moved !== value) unfilteredUnwrapped++;
+        angles[key] = moved;
+        lastU.set(key, moved);
+      }
+    });
+    const f = move(hand.filtered, (angles) => {
+      for (const key of PERIODIC_CHANNEL_KEYS) {
+        const value = angles[key];
+        if (value === undefined || !Number.isFinite(value)) continue;
+        const sameFrame = u.anglesDeg?.[key];
+        const reference = sameFrame !== undefined && Number.isFinite(sameFrame) ? sameFrame : lastF.get(key);
+        const moved = reference === undefined ? value : toUnfilteredBranch(value, reference);
+        if (moved !== value) filteredAligned++;
+        angles[key] = moved;
+        lastF.set(key, moved);
+      }
+    });
+    const other: BodySide = side === "left" ? "right" : "left";
+    unfiltered.push({ ...frame, hands: { [side]: u, [other]: hands[other].unfiltered } as Record<BodySide, HandFrame> });
+    filtered.push({ ...frame, hands: { [side]: f, [other]: hands[other].filtered } as Record<BodySide, HandFrame> });
+  }
+  return { unfiltered, filtered, unfilteredUnwrapped, filteredAligned };
+}
+
+/**
+ * Whether the filtered version made the same tracking decisions as the
+ * unfiltered one at every frame: evaluation, degeneracy and output. Equal
+ * counts alone wouldn't show that the events are the same events.
+ */
+export function trackingCorresponds(unfiltered: readonly CollectedFrame[], filtered: readonly CollectedFrame[], side: BodySide): boolean {
+  return (
+    unfiltered.length === filtered.length &&
+    unfiltered.every((frame, i) => {
+      const a = frame.hands[side];
+      const b = filtered[i]!.hands[side];
+      return a.evaluation === b.evaluation && a.degeneracy === b.degeneracy && a.output === b.output;
+    })
+  );
 }
 
 export interface FilterComparisonSettings {
@@ -159,8 +234,14 @@ export interface HandComparisonMeasurements {
   readonly tracking: {
     readonly unfiltered: HandTrackingMeasurements;
     readonly filtered: HandTrackingMeasurements;
-    /** Evaluations, outputs, held runs, releases and reacquisitions agree. */
+    /** Every frame's evaluation, degeneracy and output agree (trackingCorresponds). */
     readonly equal: boolean;
+    /**
+     * Reacquisitions paired by their boundary frames: each version's jump at
+     * the same gap. A reacquisition of either version without a counterpart is counted, not paired.
+     */
+    readonly reacquisitionPairs: readonly { readonly unfilteredJumpDeg: number | null; readonly filteredJumpDeg: number | null }[];
+    readonly unpairedReacquisitions: number;
     /** Fresh filtered poses that passed through after a reset. */
     readonly passthroughs: number;
     /** Largest rotation between a passed-through filtered pose and the unfiltered one, degrees; null without passthroughs. */
@@ -168,19 +249,7 @@ export interface HandComparisonMeasurements {
   };
   readonly channels: Readonly<Record<string, ChannelComparisonMeasurements>>;
   readonly rotations: Readonly<Record<string, JointRotationMeasurements>>;
-  readonly wrapAdjustments: number;
-}
-
-function trackingAgrees(a: HandTrackingMeasurements, b: HandTrackingMeasurements): boolean {
-  const same = (x: Readonly<Record<string, number>>, y: Readonly<Record<string, number>>) =>
-    Object.keys({ ...x, ...y }).every((k) => (x[k] ?? 0) === (y[k] ?? 0));
-  return (
-    same(a.evaluations, b.evaluations) &&
-    same(a.outputs, b.outputs) &&
-    a.heldRuns === b.heldRuns &&
-    a.releases === b.releases &&
-    a.reacquisitions.length === b.reacquisitions.length
-  );
+  readonly periodicChannels: { readonly unfilteredUnwrapped: number; readonly filteredAligned: number };
 }
 
 function windowVariation(indices: readonly number[], unfiltered: readonly (number | undefined)[], filtered: readonly (number | undefined)[]): WindowVariation {
@@ -214,33 +283,41 @@ export function measureFilterComparison(
   side: BodySide,
   settings: FilterComparisonSettings = DEFAULT_FILTER_COMPARISON_SETTINGS,
 ): HandComparisonMeasurements {
-  const unfilteredFrames = versionFrames(frames, "unfiltered");
-  const filteredFrames = versionFrames(frames, "filtered");
-  const unfilteredTracking = measureHandTracking(unfilteredFrames, side);
-  const filteredTracking = measureHandTracking(filteredFrames, side);
+  // Window membership: the unfiltered scalar channel, exactly as the motion-quality report decides it.
+  const scalarUnfiltered = versionFrames(frames, "unfiltered");
+  const continuous = continuousVersions(frames, side);
+  const unfilteredTracking = measureHandTracking(continuous.unfiltered, side);
+  const filteredTracking = measureHandTracking(continuous.filtered, side);
 
   const channels: Record<string, ChannelComparisonMeasurements> = {};
   for (const channel of HAND_CHANNELS) {
-    const baseline = channelSamples(unfilteredFrames, side, channel.key);
-    const candidate = channelSamples(filteredFrames, side, channel.key);
+    const baseline = channelSamples(continuous.unfiltered, side, channel.key);
+    const candidate = channelSamples(continuous.filtered, side, channel.key);
     const values = (samples: typeof baseline) => samples.map((s) => (s.state === "fresh" ? s.value : undefined));
     const u = values(baseline);
     const f = values(candidate);
+    const windows = estimateLowMotionWindows(channelSamples(scalarUnfiltered, side, channel.key), settings.channel);
     channels[channel.key] = {
-      windows: estimateLowMotionWindows(baseline, settings.channel).map((w) => windowVariation(w.sampleIndices, u, f)),
+      windows: windows.map((w) => windowVariation(w.sampleIndices, u, f)),
       comparison: compareChannels(baseline, candidate, settings.comparison),
     };
   }
+
+  const filteredByGap = new Map(filteredTracking.reacquisitions.map((r) => [`${r.lastSolvedPosition}:${r.reacquiredPosition}`, r]));
+  const reacquisitionPairs: { unfilteredJumpDeg: number | null; filteredJumpDeg: number | null }[] = [];
+  for (const r of unfilteredTracking.reacquisitions) {
+    const match = filteredByGap.get(`${r.lastSolvedPosition}:${r.reacquiredPosition}`);
+    if (match) reacquisitionPairs.push({ unfilteredJumpDeg: r.maxJumpDeg, filteredJumpDeg: match.maxJumpDeg });
+  }
+  const unpairedReacquisitions = unfilteredTracking.reacquisitions.length + filteredTracking.reacquisitions.length - 2 * reacquisitionPairs.length;
 
   const valid = validTimestamps(frames.map((frame) => frame.timestampMs));
   const rotations = JOINT_KEYS.map(() => ({ distanceDeg: [] as number[], unfilteredStepDeg: [] as number[], filteredStepDeg: [] as number[], discardedDeg: [] as number[] }));
   let passthroughs = 0;
   let passthroughMaxDistanceDeg: number | null = null;
-  let wrapAdjustments = 0;
   let previous: FrameRotations | null = null;
   frames.forEach((frame, index) => {
     const hand = frame.hands[side];
-    wrapAdjustments += hand.wrapAdjustments;
     const current = valid[index] ? hand.rotations ?? null : null;
     if (hand.rotations) {
       const r = hand.rotations;
@@ -268,12 +345,14 @@ export function measureFilterComparison(
     tracking: {
       unfiltered: unfilteredTracking,
       filtered: filteredTracking,
-      equal: trackingAgrees(unfilteredTracking, filteredTracking),
+      equal: trackingCorresponds(scalarUnfiltered, versionFrames(frames, "filtered"), side),
+      reacquisitionPairs,
+      unpairedReacquisitions,
       passthroughs,
       passthroughMaxDistanceDeg,
     },
     channels,
     rotations: Object.fromEntries(JOINT_KEYS.map((key, j) => [key, rotations[j]!])),
-    wrapAdjustments,
+    periodicChannels: { unfilteredUnwrapped: continuous.unfilteredUnwrapped, filteredAligned: continuous.filteredAligned },
   };
 }

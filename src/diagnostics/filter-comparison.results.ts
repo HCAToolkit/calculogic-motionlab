@@ -43,17 +43,17 @@ export const FILTER_COMPARISON_INTERPRETATION = {
   population:
     "Fresh (solved) frames of the analysed session only. Windows, pairing and rotation steps are chosen from the unfiltered version; the filtered version never chooses its own population.",
   tracking:
-    "The filter never changes tracking: evaluation and output counts, held runs, releases and reacquisitions of the filtered sequence must equal the unfiltered ones (equal). A passthrough is the first fresh pose after a reset; passthroughMaxDistanceDeg should be about 0.",
+    "The filter never changes tracking: equal says every frame's evaluation, degeneracy and output agree in both versions, not only their counts. A passthrough is the first fresh pose after a reset, or one at an invalid timestamp; passthroughMaxDistanceDeg should be 0.",
   variation:
     "Estimated low-motion windows of the unfiltered channel (the motion-quality report's rule), measured in both versions at the same frames over the paired samples. A ratio below 1 means less variation in those windows; it does not say the remaining variation is noise, or that the removed variation was.",
   lag:
-    "Lag of the filtered channel behind the unfiltered one, from segment-aware pairing (no pairing across a tracking discontinuity). Pooled values are distributions over channels, never an averaged lag; unidentifiable channels are counted by reason, not given a lag. peakSpeedRatio is the 95th-percentile speed of the filtered channel over the unfiltered one.",
+    "Lag of the filtered channel behind the unfiltered one, from segment-aware pairing (no pairing across a tracking discontinuity). Pooled values are distributions over channels, never an averaged lag; unidentifiable channels are counted by reason, not given a lag. at-search-limit means the best match is at maxLagMs: the lag is not established beyond it. peakSpeedRatio is the 95th-percentile speed of the filtered channel over the unfiltered one.",
   discontinuities:
-    "Reacquisition jumps (largest channel change across a gap, at its two boundary frames) of each version, measured separately. The first filtered pose after a reset equals the unfiltered one, but the filtered pose before the gap may differ, so the two jumps can differ.",
+    "Reacquisition jumps (largest channel change across a gap, at its two boundary frames) of each version, measured separately and paired by the gap's boundary frames. The first filtered pose after a reset equals the unfiltered one, but the filtered pose before the gap may differ, so the two jumps can differ.",
   rotations:
     "Per joint: shortest-arc angle between the filtered and unfiltered rotation of the same frame; rotation between consecutive fresh frames in each version; and the rotation each joint constraint discarded. These see changes of swing direction that the thumb's unsigned bend channel cannot.",
-  wraparound:
-    "Filtered flexion values moved by 360° to the unfiltered value's branch, so that a crossing of ±180° is not read as a large difference.",
+  periodicChannels:
+    "Flexion is a signed angle in (−180°, 180°]. Every comparison statistic here reads continuous flexion: unfiltered values unwrapped along the hand's fresh frames (across gaps too, so a jump is the shortest angular change), filtered values put on the branch of the same frame's unfiltered value. The counts say how many values moved. The motion-quality report keeps measuring the scalar as it is, so its values near ±180° can differ from these; which frames are in a low-motion window is still decided on that scalar.",
   exploratory:
     "Parameter sets are exploratory starting points, not defaults or tuned values. No acceptance thresholds are applied, and clips used to explore parameters are not independent validation evidence.",
 } as const;
@@ -113,11 +113,13 @@ export interface HandComparisonReport {
     readonly reacquisitions: number;
     readonly unfilteredJumpDeg: Distribution | null;
     readonly filteredJumpDeg: Distribution | null;
-    /** Filtered minus unfiltered jump, for reacquisitions measured in both. */
+    /** Filtered minus unfiltered jump, for paired reacquisitions measured in both. */
     readonly jumpChangeDeg: Distribution | null;
+    /** Reacquisitions of either version without one at the same boundary frames in the other. */
+    readonly unpaired: number;
   };
   readonly rotations: { readonly pooled: RotationSummary; readonly joints: Readonly<Record<string, RotationSummary>> };
-  readonly wraparoundAdjustments: number;
+  readonly periodicChannels: { readonly unfilteredUnwrapped: number; readonly filteredAligned: number };
 }
 
 export interface FilterComparisonReport {
@@ -192,14 +194,9 @@ function handReport(frames: readonly ComparisonFrame[], side: BodySide, settings
   const channels = HAND_CHANNELS.map((c) => [c.key, m.channels[c.key]!] as const);
   const u = m.tracking.unfiltered.reacquisitions;
   const f = m.tracking.filtered.reacquisitions;
-  const jumpChange: number[] = [];
-  // Reacquisitions are paired by position only when tracking agrees, so the pairs are the same gaps.
-  if (m.tracking.equal) {
-    u.forEach((r, i) => {
-      const fj = f[i]!.maxJumpDeg;
-      if (r.maxJumpDeg !== null && fj !== null) jumpChange.push(fj - r.maxJumpDeg);
-    });
-  }
+  const jumpChange = m.tracking.reacquisitionPairs.flatMap((p) =>
+    p.unfilteredJumpDeg !== null && p.filteredJumpDeg !== null ? [p.filteredJumpDeg - p.unfilteredJumpDeg] : [],
+  );
   const jumps = (list: typeof u) => distribution(list.flatMap((r) => (r.maxJumpDeg === null ? [] : [r.maxJumpDeg])));
   return {
     tracking: {
@@ -217,12 +214,18 @@ function handReport(frames: readonly ComparisonFrame[], side: BodySide, settings
       pooled: lagSummary(channels.map(([, c]) => c.comparison)),
       channels: Object.fromEntries(channels.map(([key, c]) => [key, c.comparison])),
     },
-    discontinuities: { reacquisitions: u.length, unfilteredJumpDeg: jumps(u), filteredJumpDeg: jumps(f), jumpChangeDeg: distribution(jumpChange) },
+    discontinuities: {
+      reacquisitions: u.length,
+      unfilteredJumpDeg: jumps(u),
+      filteredJumpDeg: jumps(f),
+      jumpChangeDeg: distribution(jumpChange),
+      unpaired: m.tracking.unpairedReacquisitions,
+    },
     rotations: {
       pooled: rotationSummary(JOINT_KEYS.map((k) => m.rotations[k]!)),
       joints: Object.fromEntries(JOINT_KEYS.map((k) => [k, rotationSummary([m.rotations[k]!])])),
     },
-    wraparoundAdjustments: m.wrapAdjustments,
+    periodicChannels: m.periodicChannels,
   };
 }
 

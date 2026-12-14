@@ -202,6 +202,9 @@ export function channelSamples(frames: readonly CollectedFrame[], side: BodySide
  * solved frame after it. Channel jumps are taken at exactly those two frames.
  */
 export interface Reacquisition {
+  /** Positions in the measured frame sequence of the gap's two boundary frames: which event this is. */
+  readonly lastSolvedPosition: number;
+  readonly reacquiredPosition: number;
   /** Null when that frame's timestamp is invalid (see validTimestamps). */
   readonly lastSolvedMs: number | null;
   readonly reacquiredMs: number | null;
@@ -302,6 +305,7 @@ function trackingOf(
 function reacquisitionsOf(frames: readonly CollectedFrame[], side: BodySide, valid: readonly boolean[]): Reacquisition[] {
   const result: Reacquisition[] = [];
   let lastSolved: CollectedFrame | null = null;
+  let lastSolvedPosition = -1;
   let lastSolvedValid = false;
   let inGap = false;
   let released = false;
@@ -329,6 +333,8 @@ function reacquisitionsOf(frames: readonly CollectedFrame[], side: BodySide, val
       const lastSolvedMs = lastSolvedValid ? lastSolved.timestampMs : null;
       const reacquiredMs = valid[index] ? frame.timestampMs : null;
       result.push({
+        lastSolvedPosition,
+        reacquiredPosition: index,
         lastSolvedMs,
         reacquiredMs,
         gapMs: lastSolvedMs !== null && reacquiredMs !== null ? reacquiredMs - lastSolvedMs : null,
@@ -339,6 +345,7 @@ function reacquisitionsOf(frames: readonly CollectedFrame[], side: BodySide, val
       });
     }
     lastSolved = frame;
+    lastSolvedPosition = index;
     lastSolvedValid = valid[index]!;
     inGap = false;
     released = false;

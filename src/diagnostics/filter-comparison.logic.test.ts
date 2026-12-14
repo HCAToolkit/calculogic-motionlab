@@ -7,6 +7,8 @@ import {
   JOINT_KEYS,
   measureFilterComparison,
   toUnfilteredBranch,
+  continuousVersions,
+  trackingCorresponds,
   versionFrames,
   type ComparisonFrame,
   type ComparisonHandFrame,
@@ -23,10 +25,10 @@ function handFrame(value: number | null, output: HandFrame["output"] = value ===
   return { evaluation: "solved", output, anglesDeg: Object.fromEntries(HAND_CHANNELS.map((c) => [c.key, value])) };
 }
 
-const absent: ComparisonHandFrame = { unfiltered: handFrame(null, "released"), filtered: handFrame(null, "released"), passedThrough: false, wrapAdjustments: 0 };
+const absent: ComparisonHandFrame = { unfiltered: handFrame(null, "released"), filtered: handFrame(null, "released"), passedThrough: false };
 
 /** Left-hand frames from per-frame unfiltered and filtered values (null: not solved). */
-function frames(unfiltered: readonly (number | null)[], filtered: readonly (number | null)[] = unfiltered): ComparisonFrame[] {
+function frames(unfiltered: readonly (number | null)[], filtered: readonly (number | null | undefined)[] = unfiltered): ComparisonFrame[] {
   return unfiltered.map((u, i) => ({
     frameIndex: i,
     timestampMs: i * DT,
@@ -34,7 +36,7 @@ function frames(unfiltered: readonly (number | null)[], filtered: readonly (numb
     missedSincePrevious: 0,
     recorderSkippedSincePrevious: 0,
     hands: {
-      left: { unfiltered: handFrame(u), filtered: u === null ? handFrame(null) : handFrame(filtered[i]!), passedThrough: false, wrapAdjustments: 0 },
+      left: { unfiltered: handFrame(u), filtered: handFrame(filtered[i] ?? null), passedThrough: false },
       right: absent,
     },
   }));
@@ -140,7 +142,7 @@ describe("frames from the filter", () => {
     expect(frame.passedThrough).toBe(false);
   });
 
-  it("moves a filtered flexion on the other branch to the unfiltered one, and counts it", () => {
+  it("keeps the filtered pose's own angles: branch handling belongs to the comparison, not the frame", () => {
     const evaluation = solvedAt(0, 1);
     if (evaluation.status !== "solved") throw new Error("expected solved");
     const filter = new HandPoseFilter({ minCutoffHz: 1, beta: 0, derivativeCutoffHz: 1 });
@@ -155,13 +157,101 @@ describe("frames from the filter", () => {
       },
     };
     const frame = comparisonHandFrame({ evaluation, output: { status: "solved", pose: evaluation.pose } }, turned);
-    expect(frame.wrapAdjustments).toBe(1);
-    expect(frame.filtered.anglesDeg![KEY]).toBeCloseTo(frame.unfiltered.anglesDeg![KEY]!, 6);
+    expect(frame.filtered.anglesDeg![KEY]).toBeCloseTo(frame.unfiltered.anglesDeg![KEY]! - 360, 6);
+    const versions = continuousVersions([{ frameIndex: 0, timestampMs: 0, basis: "recorded", missedSincePrevious: 0, recorderSkippedSincePrevious: 0, hands: { left: frame, right: absent } }], "left");
+    expect(versions.filteredAligned).toBe(1);
+    expect(versions.filtered[0]!.hands.left.anglesDeg![KEY]).toBeCloseTo(frame.unfiltered.anglesDeg![KEY]!, 6);
   });
 
   it("keeps a non-solved hand's evaluation and takes the filter's output status", () => {
     const frame = comparisonHandFrame({ evaluation: { status: "missing", side: "left" }, output: { status: "held", pose: null as never, cause: "missing", ageMs: 10 } }, { status: "held", pose: null });
     expect(frame.filtered).toEqual({ evaluation: "missing", output: "held" });
     expect(frame.rotations).toBeUndefined();
+  });
+});
+
+/** Wrapped to (−180°, 180°], as the solver reports flexion. */
+const wrap = (deg: number) => {
+  const w = deg - 360 * Math.floor((deg + 180) / 360);
+  return w === -180 ? 180 : w;
+};
+
+describe("periodic channels near ±180°", () => {
+  // 45°/s through the branch boundary: 150° to about 240°, reported as 150..180, then −180..−120.
+  const ramp = Array.from({ length: 40 }, (_, i) => 150 + 3 * i);
+  const unfiltered = ramp.map(wrap);
+
+  it("measures a crossing as the small rotation it is: speeds, peak speed and same-frame differences", () => {
+    const m = measureFilterComparison(frames(unfiltered), "left");
+    const c = m.channels[KEY]!.comparison;
+    expect(c.zeroLag.meanAbsDifferenceDeg).toBe(0);
+    expect(c.peakSpeedRatio).toBe(1);
+    expect(c.lag).toMatchObject({ status: "measured", lagMs: 0 });
+    expect(m.periodicChannels.unfilteredUnwrapped).toBeGreaterThan(0);
+  });
+
+  it("measures a same-frame difference across the boundary as the short way round", () => {
+    const filtered = unfiltered.map((v) => wrap(v + 1)); // 1° ahead: 179.x becomes −179.x at some frames
+    const c = measureFilterComparison(frames(unfiltered, filtered), "left").channels[KEY]!.comparison;
+    expect(c.zeroLag.meanAbsDifferenceDeg).toBeCloseTo(1, 6);
+  });
+
+  it("estimates a lag across the boundary from continuous values", () => {
+    const delayed = ramp.map((_, i) => wrap(ramp[Math.max(0, i - 2)]!)); // two frames (132 ms) behind
+    const c = measureFilterComparison(frames(unfiltered, delayed), "left").channels[KEY]!.comparison;
+    expect(c.lag.status).toBe("measured");
+    if (c.lag.status === "measured") {
+      expect(c.lag.lagMs).toBeGreaterThanOrEqual(125);
+      expect(c.lag.lagMs).toBeLessThanOrEqual(140);
+      // Continuous and linear: only the 5 ms search step separates it from the true 132 ms (at most 0.15° at 45°/s).
+      expect(c.lag.meanAbsDifferenceDeg!).toBeLessThan(0.15);
+    }
+  });
+
+  it("measures a jump across a gap as the shortest angular change", () => {
+    const gap = [...Array(10).fill(179), null, null, ...Array(10).fill(-179)];
+    const m = measureFilterComparison(frames(gap), "left");
+    // Every channel holds the same value here; flexion channels change by 2°, the others (not periodic) by 358°.
+    const flexionJump = Math.abs(toUnfilteredBranch(-179, 179) - 179);
+    expect(flexionJump).toBe(2);
+    expect(m.tracking.reacquisitionPairs).toHaveLength(1);
+    const scalar = measureFilterComparison(frames(gap.map((v) => (v === null ? null : v === 179 ? 10 : 12))), "left");
+    expect(scalar.tracking.reacquisitionPairs[0]!.unfilteredJumpDeg).toBe(2);
+  });
+
+  it("decides window membership on the unfiltered scalar, as the motion-quality report does, and measures continuous values in it", () => {
+    // Still at the boundary: the scalar alternates 179.8 / −179.8; continuous, it moves 0.4° back and forth.
+    const still = Array.from({ length: 40 }, (_, i) => (i % 2 ? 179.8 : -179.8));
+    const m = measureFilterComparison(frames(still), "left");
+    const scalarWindows = estimateLowMotionWindows(channelSamples(versionFrames(frames(still), "unfiltered"), "left", KEY));
+    expect(m.channels[KEY]!.windows.map((w) => w.samples)).toEqual(scalarWindows.map((w) => w.sampleIndices.length));
+    expect(m.channels[KEY]!.windows.length).toBeGreaterThan(0);
+    for (const w of m.channels[KEY]!.windows) expect(w.unfilteredStdDeg!).toBeLessThan(0.21);
+    expect(m.channels[KEY]!.comparison.lag).toEqual({ status: "unidentifiable", reason: "baseline-low-motion" });
+  });
+});
+
+describe("tracking correspondence", () => {
+  it("finds equal counts of different events unequal, and pairs no reacquisition across them", () => {
+    const values = Array.from({ length: 30 }, (_, i) => 20 + i);
+    const unfiltered = values.map((v, i) => (i === 10 || i === 11 ? null : v));
+    const filtered = values.map((v, i) => (i === 14 || i === 15 ? null : v));
+    const f = frames(unfiltered, filtered);
+    const m = measureFilterComparison(f, "left");
+    expect(m.tracking.unfiltered.reacquisitions).toHaveLength(1);
+    expect(m.tracking.filtered.reacquisitions).toHaveLength(1);
+    expect(m.tracking.unfiltered.evaluations).toEqual(m.tracking.filtered.evaluations);
+    expect(m.tracking.equal).toBe(false);
+    expect(trackingCorresponds(versionFrames(f, "unfiltered"), versionFrames(f, "filtered"), "left")).toBe(false);
+    expect(m.tracking.reacquisitionPairs).toEqual([]);
+    expect(m.tracking.unpairedReacquisitions).toBe(2);
+  });
+
+  it("pairs each reacquisition with the other version's at the same boundary frames", () => {
+    const gappy = Array.from({ length: 30 }, (_, i) => (i === 10 || i === 20 ? null : 20 + i));
+    const m = measureFilterComparison(frames(gappy), "left");
+    expect(m.tracking.equal).toBe(true);
+    expect(m.tracking.reacquisitionPairs).toHaveLength(2);
+    expect(m.tracking.unpairedReacquisitions).toBe(0);
   });
 });
