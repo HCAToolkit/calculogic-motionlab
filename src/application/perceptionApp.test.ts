@@ -1026,6 +1026,49 @@ describe("PerceptionApp live hand filter", () => {
     expect(app.handMotion.latest!.hands.left.filtered).toMatchObject({ status: "solved", pose: { passedThrough: true } });
   });
 
+  it("switched during a hold: the held pose as an unfiltered fallback, identical parameters change nothing, then a passthrough and normal filtering", async () => {
+    let sides: ("left" | "right")[] = ["left"];
+    const { app, camera, bridge } = await connected(() => sides);
+    app.setHandFilter(MIDDLE);
+    await camera.push(makeFrame(1));
+    await camera.push(makeFrame(2));
+    expect(app.handOutputSelection).toMatchObject({ left: "filtered" });
+    const middleFiltered = lastSent(bridge);
+
+    sides = [];
+    await camera.push(makeFrame(3)); // held, with Middle's history
+    expect(app.handMotion.latest!.hands.left.output.status).toBe("held");
+    expect(app.handOutputSelection).toMatchObject({ left: "filtered" });
+    expect(lastSent(bridge)).toEqual(middleFiltered);
+
+    app.setHandFilter(STRONGER);
+    await camera.push(makeFrame(4)); // still held: Stronger has no history, so the hold policy's held pose is sent
+    expect(app.handMotion.latest!.hands.left.output.status).toBe("held");
+    expect(app.handOutputSelection).toMatchObject({ left: "unfiltered-fallback" });
+    expect(lastSent(bridge)).toEqual(unfilteredMessage(app));
+    expect(lastSent(bridge)).not.toEqual(middleFiltered); // the accepted step back to the unfiltered held pose
+
+    const state = app.state.getState();
+    const epoch = app.handOutputSelectionEpoch;
+    app.setHandFilter({ ...STRONGER }); // identical: no operation
+    expect(app.state.getState()).toBe(state);
+    expect(app.handOutputSelectionEpoch).toBe(epoch);
+    await camera.push(makeFrame(5));
+    expect(app.handOutputSelection).toMatchObject({ left: "unfiltered-fallback" });
+
+    sides = ["left"];
+    await camera.push(makeFrame(6)); // reacquired: passes through
+    expect(app.handOutputSelection).toMatchObject({ left: "filtered" });
+    expect(app.handMotion.latest!.hands.left.filtered).toMatchObject({ status: "solved", pose: { passedThrough: true } });
+    expectPassedThrough(lastSent(bridge), unfilteredMessage(app));
+
+    app.setHandFilter({ ...STRONGER }); // identical again, now with history: no restart
+    await camera.push(makeFrame(7)); // normal filtering
+    expect(app.handMotion.latest!.hands.left.filtered).toMatchObject({ status: "solved", pose: { passedThrough: false } });
+    expect(lastSent(bridge)).toEqual(filteredMessage(app));
+    expect(lastSent(bridge)).not.toEqual(unfilteredMessage(app));
+  });
+
   it("a selection sampled before a configuration change or a source reset is not current afterwards", async () => {
     const { app, camera, cameras } = await connected();
     app.setHandFilter(MIDDLE);
