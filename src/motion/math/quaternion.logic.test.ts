@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { angularDistance, dotQuat, fromAxisAngle, quatLength, slerp, type Quat } from "./quaternion.logic";
+import { angularDistance, dotQuat, fromAxisAngle, normalizeQuat, quatLength, slerp, type Quat } from "./quaternion.logic";
 import { normalize, vec3 } from "./vector3.logic";
 
 const DEG = Math.PI / 180;
@@ -72,5 +72,28 @@ describe("slerp", () => {
     const exact = slerp(start, fromAxisAngle(vec3(0, 0, 1), Math.PI), 0.5);
     expect(quatLength(exact)).toBeCloseTo(1, 12);
     expect(dotQuat(exact, exact)).toBeCloseTo(1, 12);
+  });
+
+  it("gives the same rotation for every sign of both inputs, at exactly 180° apart and next to it", () => {
+    const signs = (q: Quat) => [q, neg(q)];
+    const tied: [Quat, Quat][] = [
+      [{ x: 0, y: 0, z: 0, w: 1 }, { x: 1, y: 0, z: 0, w: 0 }],
+      [{ x: 0.6, y: 0, z: 0, w: 0.8 }, { x: 0.8, y: 0, z: 0, w: -0.6 }],
+      [{ x: 0, y: 0.6, z: 0, w: 0.8 }, { x: 0, y: 0, z: -1, w: 0 }],
+    ];
+    for (const [a, b] of tied) expect(dotQuat(a, b)).toBe(0);
+    const nearTie = (eps: number): [Quat, Quat] => [{ x: 0, y: 0, z: 0, w: 1 }, normalizeQuat({ x: 1, y: 0, z: 0, w: eps })];
+    for (const [a, b] of [...tied, nearTie(1e-12), nearTie(-1e-12), nearTie(1e-7)]) {
+      for (const t of [0.25, 0.5, 0.75]) {
+        const results = signs(a).flatMap((sa) => signs(b).map((sb) => slerp(sa, sb, t)));
+        for (const r of results) {
+          expect(quatLength(r)).toBeCloseTo(1, 12);
+          expect(angularDistance(r, results[0]!)).toBeLessThan(1e-6);
+        }
+      }
+    }
+    // Exactly tied inputs are interpolated a deterministic quarter turn: halfway is 90° from each end.
+    const [a, b] = tied[0]!;
+    expect(angularDistance(slerp(a, b, 0.5), a)).toBeCloseTo(Math.PI / 2, 9);
   });
 });

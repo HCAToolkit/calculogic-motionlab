@@ -82,18 +82,32 @@ export const angularDistance = (a: Quat, b: Quat): number =>
 /** Below this angle between the quaternions, slerp's sin(θ) is too small to divide by; nlerp is used. */
 const SLERP_NLERP_THRESHOLD = 1e-6;
 
+/** The sign that makes a quaternion's first non-zero component, in the order w, x, y, z, positive. */
+const canonicalSign = (q: Quat): 1 | -1 => {
+  for (const c of [q.w, q.x, q.y, q.z]) if (c !== 0) return c > 0 ? 1 : -1;
+  return 1;
+};
+
 /**
  * Spherical linear interpolation from rotation a (t = 0) to rotation b (t = 1),
  * along the shorter path: b's sign is flipped when the dot product is negative.
  * Nearly equal rotations use normalized linear interpolation. The result is
- * normalized. Opposite rotations (180° apart, dot 0) are interpolated without
- * a sign flip, so the path is deterministic.
+ * normalized.
+ *
+ * The result is the same rotation whichever sign either input has. At exactly
+ * 180° apart (dot product 0) both paths are equally short: both inputs are
+ * then put in canonical sign (first non-zero of w, x, y, z positive) before
+ * interpolating, so the path chosen depends on the rotations, not on how they
+ * are written.
  */
 export function slerp(a: Quat, b: Quat, t: number): Quat {
-  const qa = normalizeQuat(a);
+  let qa = normalizeQuat(a);
   let qb = normalizeQuat(b);
   let d = dotQuat(qa, qb);
-  if (d < 0) {
+  if (d === 0) {
+    if (canonicalSign(qa) < 0) qa = negateQuat(qa);
+    if (canonicalSign(qb) < 0) qb = negateQuat(qb);
+  } else if (d < 0) {
     qb = negateQuat(qb);
     d = -d;
   }
