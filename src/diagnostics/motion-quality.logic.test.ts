@@ -2,10 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   compareChannels,
   DEFAULT_COMPARISON_SETTINGS,
+  DEFAULT_MOTION_QUALITY_SETTINGS,
+  estimateLowMotionWindows,
   measureChannel,
   poolMeasurements,
   MAX_LAG_STEPS,
   segmentChannel,
+  standardDeviation,
   summarizeChannel,
   validTimestamps,
   type ChannelSample,
@@ -191,5 +194,44 @@ describe("comparison of two versions of a channel", () => {
     }
     // The bound itself is accepted.
     expect(() => compareChannels(baseline, baseline, { ...DEFAULT_COMPARISON_SETTINGS, maxLagMs: MAX_LAG_STEPS - 1, lagStepMs: 1 })).not.toThrow();
+  });
+});
+
+describe("estimated low-motion windows", () => {
+  it("are the windows measureChannel measures, as positions in the input", () => {
+    // Still, moving, still again, with an absent sample inside the second still part.
+    const samples: ChannelSample[] = every(50, 61).map((t) => {
+      if (t === 2600) return { timestampMs: t, state: "absent" };
+      const v = t < 1000 ? 10 + (t % 100 === 0 ? 0.5 : -0.5) : t < 1500 ? 10 + (t - 1000) * 0.2 : 110 + (t % 100 === 0 ? 0.3 : -0.3);
+      return fresh(t, v);
+    });
+    const windows = estimateLowMotionWindows(samples);
+    const measured = measureChannel(samples);
+    expect(windows).toHaveLength(measured.lowMotionWindows);
+    expect(windows.length).toBeGreaterThanOrEqual(2);
+    windows.forEach((w, i) => {
+      const values = w.sampleIndices.map((index) => samples[index]!.value!);
+      expect(samples[w.sampleIndices[0]!]!.timestampMs).toBe(w.startMs);
+      expect(samples[w.sampleIndices.at(-1)!]!.timestampMs).toBe(w.endMs);
+      expect(standardDeviation(values)).toBe(measured.lowMotionStdDeg[i]);
+      expect(w.sampleIndices).not.toContain(52);
+    });
+    expect(windows.reduce((ms, w) => ms + (w.endMs - w.startMs), 0)).toBe(measured.lowMotionChannelMs);
+    expect(estimateLowMotionWindows(samples, DEFAULT_MOTION_QUALITY_SETTINGS)).toEqual(windows);
+  });
+});
+
+describe("segment-aware pairing", () => {
+  const t = every(20, 200);
+  const withGap = (delayMs: number): ChannelSample[] =>
+    t.map((x) => (x === 2000 ? { timestampMs: x, state: "absent" } : fresh(x, 30 * Math.sin((2 * Math.PI * (x - delayMs)) / 1000))));
+
+  it("never pairs a candidate sample with the baseline across a tracking discontinuity", () => {
+    const c = compareChannels(withGap(0), withGap(100));
+    // Segments 0..1980 and 2020..3980; at lag 100 a sample pairs only if t − 100 is in its own segment:
+    // 100..1980 (95 samples) and 2120..3980 (94), not 2040..2100, whose shifted times fall before the gap.
+    expect(c.lag).toMatchObject({ status: "measured", lagMs: 100, pairedSamples: 189 });
+    expect(c.candidateSamples).toBe(199);
+    expect(c.zeroLag.pairedSamples).toBe(199);
   });
 });

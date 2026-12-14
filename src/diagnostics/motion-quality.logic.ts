@@ -73,6 +73,8 @@ export const DEFAULT_MOTION_QUALITY_SETTINGS: MotionQualitySettings = {
 };
 
 export interface FreshPoint {
+  /** The sample's position in the input sequence, so measurements can be related back to frames. */
+  readonly index: number;
   readonly t: number;
   readonly v: number;
   readonly missedBefore: number;
@@ -114,7 +116,7 @@ export function segmentChannel(samples: readonly ChannelSample[]): ChannelSegmen
       close();
     } else if (typeof sample.value === "number" && Number.isFinite(sample.value)) {
       counts.fresh++;
-      current.push({ t, v: sample.value, missedBefore: sample.missedBefore ?? 0 });
+      current.push({ index, t, v: sample.value, missedBefore: sample.missedBefore ?? 0 });
     } else {
       counts.invalidValue++;
       close();
@@ -188,9 +190,60 @@ function referenceAt(segment: readonly FreshPoint[], index: number, halfWindowMs
   return { value: meanY - slopePerMs * meanX, slopeDegPerS: slopePerMs * 1000 };
 }
 
-function standardDeviation(values: readonly number[]): number {
+export function standardDeviation(values: readonly number[]): number {
   const mean = values.reduce((a, b) => a + b, 0) / values.length;
   return Math.sqrt(values.reduce((sum, v) => sum + (v - mean) ** 2, 0) / values.length);
+}
+
+/**
+ * One segment's derived reference: each sample's residual from it, and the
+ * estimated low-motion runs (consecutive samples whose reference slope stays
+ * under the threshold, lasting at least the minimum).
+ */
+function referenceOfSegment(
+  segment: readonly FreshPoint[],
+  settings: MotionQualitySettings,
+): { readonly residualsDeg: number[]; readonly lowMotionRuns: FreshPoint[][] } {
+  const residualsDeg: number[] = [];
+  const lowMotionRuns: FreshPoint[][] = [];
+  let run: FreshPoint[] = [];
+  const closeRun = () => {
+    if (run.length >= 2 && run[run.length - 1]!.t - run[0]!.t >= settings.lowMotionMinMs) lowMotionRuns.push(run);
+    run = [];
+  };
+  for (let i = 0; i < segment.length; i++) {
+    const reference = referenceAt(segment, i, settings.referenceHalfWindowMs);
+    if (reference) residualsDeg.push(Math.abs(segment[i]!.v - reference.value));
+    if (reference && Math.abs(reference.slopeDegPerS) < settings.lowMotionSpeedDegPerS) run.push(segment[i]!);
+    else closeRun();
+  }
+  closeRun();
+  return { residualsDeg, lowMotionRuns };
+}
+
+/** An estimated low-motion window of one channel: the positions of its samples in the input sequence. */
+export interface LowMotionWindow {
+  readonly startMs: number;
+  readonly endMs: number;
+  readonly sampleIndices: readonly number[];
+}
+
+/**
+ * The estimated low-motion windows measureChannel measures, as positions in
+ * the input. A comparison can then measure another version of the channel
+ * at the same frames, so the version being judged never chooses its own windows.
+ */
+export function estimateLowMotionWindows(
+  samples: readonly ChannelSample[],
+  settings: MotionQualitySettings = DEFAULT_MOTION_QUALITY_SETTINGS,
+): LowMotionWindow[] {
+  return segmentChannel(samples).segments.flatMap((segment) =>
+    referenceOfSegment(segment, settings).lowMotionRuns.map((run) => ({
+      startMs: run[0]!.t,
+      endMs: run[run.length - 1]!.t,
+      sampleIndices: run.map((p) => p.index),
+    })),
+  );
 }
 
 export function measureChannel(
@@ -234,25 +287,15 @@ export function measureChannel(
       previousInterval = dt;
     }
 
-    // Estimated low-motion windows: consecutive samples whose reference slope stays under the threshold.
-    let run: FreshPoint[] = [];
-    const closeRun = () => {
-      if (run.length >= 2 && run[run.length - 1]!.t - run[0]!.t >= settings.lowMotionMinMs) {
-        const values = run.map((p) => p.v);
-        lowMotionWindows++;
-        lowMotionChannelMs += run[run.length - 1]!.t - run[0]!.t;
-        lowMotionStdDeg.push(standardDeviation(values));
-        lowMotionRangeDeg.push(Math.max(...values) - Math.min(...values));
-      }
-      run = [];
-    };
-    for (let i = 0; i < segment.length; i++) {
-      const reference = referenceAt(segment, i, settings.referenceHalfWindowMs);
-      if (reference) referenceResidualDeg.push(Math.abs(segment[i]!.v - reference.value));
-      if (reference && Math.abs(reference.slopeDegPerS) < settings.lowMotionSpeedDegPerS) run.push(segment[i]!);
-      else closeRun();
+    const reference = referenceOfSegment(segment, settings);
+    referenceResidualDeg.push(...reference.residualsDeg);
+    for (const run of reference.lowMotionRuns) {
+      const values = run.map((p) => p.v);
+      lowMotionWindows++;
+      lowMotionChannelMs += run[run.length - 1]!.t - run[0]!.t;
+      lowMotionStdDeg.push(standardDeviation(values));
+      lowMotionRangeDeg.push(Math.max(...values) - Math.min(...values));
     }
-    closeRun();
   }
 
   return {
@@ -354,9 +397,11 @@ export function summarizeChannel(m: ChannelMeasurements): ChannelSummary {
  * Assumptions and limits:
  * - trailing only: lags 0..maxLagMs are tried, the candidate is assumed to
  *   trail the baseline, never to lead it;
- * - each lag pairs whichever candidate samples fall inside the baseline's
- *   segments once shifted, so different lags can compare different sample
- *   populations. The selected lag reports its own paired count and coverage;
+ * - segment-aware pairing: a candidate sample at time t is paired with the
+ *   baseline at t − lag only inside the baseline segment that contains t, so
+ *   no lag pairs samples across a tracking discontinuity. Different lags can
+ *   therefore pair different sample populations; the selected lag reports
+ *   its own paired count and coverage;
  * - a baseline with little motion cannot reveal a lag: any shift matches it
  *   about equally, so the lag is reported unidentifiable, not zero.
  */
@@ -419,45 +464,77 @@ export interface ChannelComparison {
   readonly peakSpeedRatio: number | null;
 }
 
-/** The baseline, linearly interpolated within its segments; undefined outside them. */
-function interpolator(segments: readonly (readonly FreshPoint[])[]): (t: number) => number | undefined {
-  const points: { t: number; v: number; segment: number }[] = [];
-  segments.forEach((segment, index) => segment.forEach((p) => points.push({ t: p.t, v: p.v, segment: index })));
-  return (t) => {
+/**
+ * Segment-aware pairing: the candidate sample at time t is paired with the
+ * baseline at t − lag only within the baseline segment whose span contains t,
+ * linearly interpolated. A shifted time that falls in an earlier segment, or
+ * in the gap before this one, is not paired: a lag never pairs samples across
+ * a tracking discontinuity. Undefined when no pairing exists.
+ */
+function segmentPairing(segments: readonly (readonly FreshPoint[])[]): (t: number, lagMs: number) => number | undefined {
+  const spans = segments.filter((s) => s.length > 0);
+  const valueIn = (segment: readonly FreshPoint[], t: number): number | undefined => {
     let lo = 0;
-    let hi = points.length - 1;
-    if (hi < 0 || t < points[0]!.t || t > points[hi]!.t) return undefined;
+    let hi = segment.length - 1;
+    if (t < segment[0]!.t || t > segment[hi]!.t) return undefined;
     while (lo < hi) {
       const mid = (lo + hi + 1) >> 1;
-      if (points[mid]!.t <= t) lo = mid;
+      if (segment[mid]!.t <= t) lo = mid;
       else hi = mid - 1;
     }
-    const a = points[lo]!;
+    const a = segment[lo]!;
     if (a.t === t) return a.v;
-    const b = points[lo + 1];
-    if (!b || b.segment !== a.segment) return undefined;
+    const b = segment[lo + 1]!;
     return a.v + ((b.v - a.v) * (t - a.t)) / (b.t - a.t);
+  };
+  return (t, lagMs) => {
+    // Segments are in time order and don't overlap (segmentChannel), so at most one contains t.
+    let lo = 0;
+    let hi = spans.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const segment = spans[mid]!;
+      if (t < segment[0]!.t) hi = mid - 1;
+      else if (t > segment[segment.length - 1]!.t) lo = mid + 1;
+      else return valueIn(segment, t - lagMs);
+    }
+    return undefined;
   };
 }
 
 const round = (value: number) => Math.round(value * 100) / 100;
 
+/** a − b as the shortest angular change, in (−180°, 180°]: the difference of two periodic angles, whatever their branches. */
+export function periodicDifferenceDeg(a: number, b: number): number {
+  const d = (a - b) % 360;
+  if (d > 180) return d - 360;
+  if (d <= -180) return d + 360;
+  return d;
+}
+
+/**
+ * Compares a candidate channel with a baseline. With `periodic`, the channel
+ * is an angle with period 360°: each paired difference is the shortest
+ * periodic difference. Speeds and interpolation read the values as given, so
+ * a periodic channel must be continuous within each segment.
+ */
 export function compareChannels(
   baseline: readonly ChannelSample[],
   candidate: readonly ChannelSample[],
   settings: ComparisonSettings = DEFAULT_COMPARISON_SETTINGS,
+  periodic = false,
 ): ChannelComparison {
   validateComparisonSettings(settings);
   const baseSegments = segmentChannel(baseline).segments;
-  const base = interpolator(baseSegments);
+  const base = segmentPairing(baseSegments);
   const points = segmentChannel(candidate).segments.flat();
   const differenceAt = (lagMs: number): { paired: number; total: number } => {
     let total = 0;
     let paired = 0;
     for (const p of points) {
-      const b = base(p.t - lagMs);
+      const b = base(p.t, lagMs);
       if (b === undefined) continue;
-      total += Math.abs(p.v - b);
+      total += Math.abs(periodic ? periodicDifferenceDeg(p.v, b) : p.v - b);
       paired++;
     }
     return { paired, total };
