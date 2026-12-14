@@ -676,7 +676,7 @@ Issue #29. These diagnostics measure hand motion quality before any smoothing is
 | Observed landmarks, as the provider reported them | `perception/` | built |
 | Anatomical reconstruction (`HandAnatomy`) | `motion/hand/anatomy/` | built |
 | Solved pose, unfiltered (`SolvedHandPose`): the baseline for any filter | `motion/hand/solvers/` | built |
-| Filtered pose: a separate result beside the unfiltered pose, never in its place | future filtering slice | not built |
+| Filtered pose (`FilteredHandPose`): a separate result beside the unfiltered pose, never in its place | `motion/hand/filters/` | built for offline comparison only (#49); nothing live uses it |
 | Motion-quality evaluation: derived statistics about the above | `diagnostics/` | this section |
 | Retargeted output (`RetargetedPose`) | `motion/retargeting/` | built |
 
@@ -720,10 +720,11 @@ Issue #29. These diagnostics measure hand motion quality before any smoothing is
 
 **Comparison of two versions of one channel** (same module): a candidate (for example a filtered channel) against its baseline (the unfiltered channel). It reports the mean absolute difference at zero lag and at the estimated lag, each with its paired samples and coverage, and the ratio of their 95th-percentile angular speeds (how much fast movement survives). Guardrails:
 - the lag search is trailing only (0 to 300 ms in 5 ms steps): a candidate is assumed to trail its baseline, never to lead it;
-- each lag pairs whichever candidate samples fall inside the baseline's segments once shifted, so different lags can compare different sample populations; the selected lag reports its own paired count and coverage, and needs at least half of the candidate's samples;
+- pairing is segment-aware: a candidate sample is compared only within the baseline segment that spans its own time, so a sample just after a reacquisition is never paired with the baseline before the gap; a candidate sample outside every baseline segment stays unpaired;
+- each lag pairs whichever candidate samples still fall inside their own baseline segment once shifted, so different lags can compare different sample populations; the selected lag reports its own paired count and coverage, and needs at least half of the candidate's samples;
 - a lag is *unidentifiable*, never zero, when the baseline barely moves (95th-percentile speed under 30°/s), when no lag pairs enough samples, or when the best match is at the search limit;
 - settings that would never finish or mean nothing are rejected: a step that isn't positive, a coverage outside (0, 1], or more than 1,000 lags (for example a tiny positive step).
-Nothing produces a filtered channel yet, so the session report doesn't use the comparison.
+The session report doesn't use the comparison; the offline filter comparison does (see "Offline rotation filtering" below).
 
 **Hand report** (`diagnostics/hand-motion-quality.logic.ts`, `.results.ts`). For each hand:
 - *tracking:* frames by evaluation (solved, degenerate, missing) and by output (solved, held, released); held runs and their durations; releases; reacquisitions found from the hand's tracking transitions. Each reacquisition runs from the last solved frame before the gap to the first after it, and each channel's jump is taken at exactly those two frames; a channel without a finite value at either frame is left out of that jump. The report gives, for the measured jumps, over how many of the 19 channels each was taken and how many were partial, so a maximum over one channel isn't read as one over all, and counts reacquisitions with no measurable jump;
@@ -819,6 +820,56 @@ The report's `frames.sourceMissed` keeps its meaning (source misses only) and `f
 Recordings, raw observations and reports from real clips are personal data (see section 11 of `AGENTS.md`): the runner runs locally and nothing it reads or writes belongs in the repository. Its tests use synthetic clips only.
 
 **Not in this slice:** filtering, interpolation, observation replay in the app, recorder or clip format changes, other providers' payloads, body and face channels, and any batch framework beyond one folder of clips.
+
+### Offline rotation filtering (One Euro)
+
+Issue #49; the adopted direction is the review recorded on that issue. This slice is **offline only**: it compares a filtered hand pose with the unfiltered one on recorded observations. Nothing live, no VMC output, no production default and no interpolation is part of it.
+
+**Representations, each kept apart:**
+
+| Representation | Owner | Holds |
+|---|---|---|
+| Unfiltered solved pose (`SolvedHandPose`) | `motion/hand/solvers/` | rotations, their angles, and the solver's fit evidence (`hingeResidual`) |
+| Filtered pose (`FilteredHandPose`) | `motion/hand/filters/` | filtered rotations; bend, flexion, abduction and curl derived from those rotations; the rotation each joint constraint discarded. It has no `hingeResidual`: fit to the observation is evidence about the unfiltered solution, and filtering doesn't measure it again |
+| Filter state | `motion/hand/filters/` (`HandPoseFilter`) | per hand and joint: previous raw rotation, previous constrained output, smoothed rotational speed, last timestamp |
+| Comparison | `diagnostics/` | measurements of the filtered pose against the unfiltered one; a separate report, not the motion-quality report |
+
+**Algorithm: MotionLab's rotation adaptation of the One Euro filter.** The One Euro filter (Casiez, Roussel and Vogel, "1€ Filter: A Simple Speed-based Low-pass Filter for Noisy Input in Interactive Systems", CHI 2012) is a first-order low-pass filter for scalars whose cutoff rises with the estimated speed. MotionLab applies it to each joint's parent-relative rotation. Per joint, at each fresh solution with elapsed time Δt (seconds):
+1. *Speed:* the shortest-arc angle between the previous **raw** rotation and this raw rotation (independent of quaternion sign: 2·acos(|q₁·q₂|)), over Δt, in °/s. The upstream scalar filter differentiates against its previous filtered value; MotionLab uses consecutive raw rotations, as adopted.
+2. *Derivative smoothing:* ŝ = ŝ₋ + α_d (s − ŝ₋), with α_d from `derivativeCutoffHz`. It starts at 0 after every reset, as upstream. Speed is a magnitude, so this smooths rotational speed, not a signed derivative.
+3. *Cutoff:* f_c = `minCutoffHz` + `beta` · ŝ, with `beta` in Hz per °/s.
+4. *Smoothing coefficient:* α = r / (1 + r), r = 2π f_c Δt, as upstream. α is below 1 for every finite cutoff: a cutoff above the 7.5 Hz Nyquist frequency of 15 samples per second smooths less, not "not at all".
+5. *Interpolation:* spherical linear interpolation from the previous constrained output toward the new raw rotation by α, along the shorter path (the target's sign is flipped when the quaternions' dot product is negative). Nearly equal rotations use normalized linear interpolation. Every result is normalized.
+6. *Joint constraint:* the result is projected onto the joint's model (below). The **constrained** rotation is both the output and the state the next step starts from; no unconstrained history is kept.
+
+**Joint models** come from the solver's contract, not from new anatomy:
+- *Hinges* (finger PIP and DIP): a rotation about −radial. The projection keeps the angle about that axis, θ = 2·atan2(v·a, w) with w made non-negative, wrapped to (−180°, 180°]. The rotation discarded is the angle between the input and its projection.
+- *Swings* (finger MCPs, from the distal axis; the three thumb joints, from `assumptions.thumbRestDirection` in each parent frame): zero twist about the rest direction r. The projection is the shortest arc from r to the rotated r, the solver's own construction, which discards the twist. When the rotated r is opposite r (a 180° swing), the arc's axis is the solver's deterministic choice.
+- *Derived angles* use the solver's own formulas on the constrained rotation: for finger MCPs, flexion atan2(d_z, d_x) and abduction asin(d_y) of d, the rotated distal axis; for hinges, flexion θ and bend |θ|; for swings, bend is the rotation angle. Curl is the sum of a finger's flexions. Applied to an unfiltered pose, these formulas reproduce the solver's stored values (tested).
+
+**Lifecycle:**
+- State is per hand and per joint, created fresh for each clip.
+- A hand's filter state resets whenever the hand isn't freshly solved (missing or degenerate) and whenever Δt isn't a finite positive number. The first fresh pose after a reset passes through unchanged (after its joint projection, which leaves a solved pose as it is).
+- Source misses, recorder omissions and long intervals are **not** resets: they lengthen Δt, as they lengthen intervals in the measurements.
+- Held output: when the hold policy holds a hand, the filtered output repeats the last filtered pose, without feeding it to the filter. Released output is released, and forgets that pose. Resetting the filter state and retaining the last filtered output for a hold are separate.
+- Deterministic: the same poses, timestamps and parameters give the same output.
+
+**Parameters** (`OneEuroRotationParameters`): `minCutoffHz` (0 < x ≤ 100), `beta` (0 ≤ x ≤ 10, Hz per °/s), `derivativeCutoffHz` (0 < x ≤ 100). Each set has a deterministic identity, for example `one-euro-mc1-b0.02-dc1`. The exploratory grid adopted in #49 is `minCutoffHz` ∈ {0.5, 1, 2, 4} × `beta` ∈ {0, 0.005, 0.02, 0.05, 0.1}, `derivativeCutoffHz` 1: twenty sets. These are starting points for comparison, **not defaults and not tuned values**. No acceptance thresholds are adopted; the clips used to explore the grid are not independent validation evidence.
+
+**Comparison** (`diagnostics/filter-comparison.logic.ts`, `.results.ts`), per hand, per channel and pooled:
+- *Tracking:* evaluation and output counts of the filtered sequence, which must equal the unfiltered ones (reported, with a flag).
+- *Variation in fixed windows:* low-motion windows are estimated on the **unfiltered** channel (the same rule as the motion-quality report), and both versions are measured at the same frames. The report gives per-window standard deviation and range for both, the per-window ratio filtered/unfiltered, and paired coverage. The candidate never chooses its own windows.
+- *Lag and responsiveness:* `compareChannels` per channel (mean absolute difference at zero and estimated lag, segment-aware pairing, 95th-percentile speed ratio). Pooled values are not averages of lags: the report gives the distribution of measured lags across channels, the count of each unidentifiable reason, and the distribution of speed ratios.
+- *Discontinuities:* unfiltered and filtered reacquisition jumps, measured separately at the same frames (the last solved frame before a gap, the first after). The first filtered pose after a reset equals the unfiltered one, but the filtered pose before the gap may differ, so the two jumps can differ.
+- *Rotations:* per joint, the shortest-arc angle between the filtered and unfiltered rotation of the same frame; the rotation step between consecutive fresh frames for both versions; and the rotation each constraint discarded. These see changes of swing direction that the thumb's unsigned bend channel cannot.
+- *Wraparound:* flexion is an angle in (−180°, 180°]. Where a filtered flexion lies on the other branch from the unfiltered value of the same frame, its channel value is moved by 360° to the unfiltered value's branch, and the report counts these adjustments, so a branch crossing is never read as a large rotation.
+- *Population:* only fresh frames of the analysed clip are measured; the report repeats the clip's fingerprints and provenance.
+
+**Comparison report** (`calculogic-motionlab.filter-comparison`, version 1): its own format, separate from the motion-quality report, which stays at version 2 and keeps describing the unfiltered pose. It carries the recording's original inference, the clip's provenance and fingerprints, the analysis revision and hold, the filter's algorithm, parameters and identity, the measurement and comparison settings, and the evaluated population and coverage.
+
+**Runner option.** `npm run diagnose:motion-quality -- <clips> --out <folder> --one-euro <minCutoffHz>:<beta>:<derivativeCutoffHz>` (repeatable), or `--one-euro-grid` for the twenty exploratory sets, writes one `<clip>.filter-comparison.<parameter set>.json` per clip and set instead of the motion-quality report. At most 50 sets per run. Each clip is read and solved once; every set filters the same solved sequence. Without these options the runner's output is unchanged. Inputs stay read only, outputs are created exclusively, and comparison files are personal data, as the reports are: only derived statistics go into the repository.
+
+**Not in this slice:** live filtering, VMC output, a default parameter set, acceptance thresholds, interpolation, landmark filtering, solver, hold-policy, recorder or clip-format changes, and right-hand conclusions (the baseline clips track it too rarely).
 
 ## Deferred on purpose
 
