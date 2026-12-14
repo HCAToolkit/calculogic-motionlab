@@ -498,7 +498,80 @@ These are the owner's first representative recordings for the motion-quality inv
 
 **Decisions this supports:** no recorder change. Keep recording the failure details; if `InvalidStateError` recurs often enough to cost material, revisit it then with the stage timings and the destination folder's conditions.
 
-**Motion-quality measurements from these clips** are not recorded here yet. Preliminary reports were produced outside the repository by running the clips' recorded GPU observations through the current hand reconstruction, solver and report code, without re-inference. They will be recorded once a reviewed, reproducible path produces them, with provenance that separates the original inference configuration from the offline analysis (proposal: #33).
+### Motion-quality baseline measurements from these clips
+
+Reproduced with the offline runner (see "Offline analysis of recorded observations"); derived statistics only. The clips, their observations and the reports stay on the owner's machine.
+
+**Provenance:**
+- *Original inference* (each report's `provenance.inference`, read from the clips): provider `mediapipe.holistic`, model `holistic_landmarker float16 v1 (GPU)`, verified model asset, configuration `{ delegate: "GPU", runningMode: "VIDEO", outputFaceBlendshapes: true, outputPoseSegmentationMasks: false }`; capture 640×360.
+- *Offline analysis* (`analysis`): mode `offline`, revision `cdb9fd2` (the merge of #39) with `modified: false`, hand hold 400 ms; report version 2 with the default settings (reference half-window 150 ms, low-motion speed 30°/s for at least 500 ms, extension threshold 10°).
+- *Command:* `npm run diagnose:motion-quality -- <folder of the seven clips> --out <folder outside it> --created-at 2026-12-13T00:00:00Z`. All seven clips were analysed, each over all its committed frames (clip 6: 626 of 626, with no excluded observation lines), and no report reached the collection limit.
+- *Reproducibility:* a second run gave byte-identical reports. The hand, settings and frame values (29,435 compared values) are identical to the reports of the reviewed runner before merge and to the preliminary reports made before the runner existed.
+- *Inputs:* the SHA-256 fingerprints below identify the analysed inputs. They let a later experiment show it ran on the same population without sharing the recordings.
+
+| Clip | Manifest SHA-256 | Committed observations SHA-256 |
+|---|---|---|
+| 1 | `942bf65fb0b9f881687d1ac4bab6be2d8964b465ca3c817bede71b3436b3b192` | `a7d5c5c51aeb54599f0037ceb678c625345c0b973613d083f3ddb23e631a8f05` |
+| 2 | `cd7c56074564e68498d0f0743a0fbad274a6e04f1662055a962557ba4160c6de` | `808a632b28f9aaa0535135a3f635f5ef937951060af86dfd35b1f4ae0568993c` |
+| 3 | `3bbcfbed16d46ddc934ece5febfcc320f7288597fede03c3039b80402fe51c45` | `45a61c030e6a5950aa5c1d893b086db8d73b0561f2e6028b4a52c59182c17e59` |
+| 4 | `7dacc0674cec313ee972bb1c2858238a67bcf60557f8f8b6ac17612d295ba369` | `0cefbc3625ba89d3e9d9c5464f5f9b4c334b137719302ffd07afac58f6953480` |
+| 5 | `cac9a12b8ba51f8bd946906ef5b57df4fb821a7c8c4429ea28f85185ee9e7e29` | `2750d12d9b21433db8822b854734a33622241fb82874cc7de40bc97eab896a92` |
+| 6 | `7e9133b8dd1e2d1baa97c5a4d105a61aa0676494a51b8d8298dcb6ed0c4552d9` | `1f5b19a94f8a4b2ce59e45eab097b69294d2715d5393db63d17169b90ed0aeba` |
+| 7 | `2f8dbac2c23ab4f54d2c3162be86d5e356cf0d84e3598153549521ffef6dbe43` | `a84b724d6cd0b017a0da6ea574c1ca9ac4e14effd5a9046d8cbce8c01d9b4e5a` |
+
+The manifests don't record what movement each clip shows, so the statistics below are not tied to particular movements.
+
+**Tracking continuity** (`hands.<side>.tracking`; counts are frames unless noted). *Evaluations* are what the solver produced for each frame; *outputs* are what was sent after the hold policy (released frames include frames before the hand was first seen); a *release* is a transition into the released output state, from solved or held. A hold running out is one cause; a hand lost more than the hold after its last fresh solution, or at a timestamp earlier than it, is released at once; a *reacquisition jump* is the largest absolute change over the channels between the last solved frame before a gap and the first after it; the table gives the median and maximum of those per-reacquisition values.
+
+| Clip | Left solved / missing | Left held / released | Left reacquisitions (after release) | Left jump p50 / max | Right solved / missing | Right reacquisitions (after release) |
+|---|---|---|---|---|---|---|
+| 1 | 251 / 2 | 2 / 0 | 2 (0) | 5.8° / 12.9° | 27 / 225 | 12 (5) |
+| 2 | 276 / 0 | 0 / 0 | 0 | – | 6 / 270 | 4 (3) |
+| 3 | 615 / 35 | 26 / 9 | 8 (4) | 19.5° / 49.7° | 5 / 644 | 1 (1) |
+| 4 | 249 / 109 | 85 / 24 | 27 (4) | 55.3° / 95.9° | 3 / 355 | 2 (2) |
+| 5 | 596 / 122 | 50 / 72 | 20 (3) | 25.3° / 74.1° | 55 / 662 | 35 (18) |
+| 6 | 511 / 105 | 72 / 43 | 32 (2) | 80.1° / 183.5° | 40 / 586 | 29 (10) |
+| 7 | 145 / 190 | 54 / 138 | 14 (5) | 35.8° / 149.4° | 12 / 323 | 10 (9) |
+
+A few frames were *degenerate* (a hand detected but not solvable): left 10 in clip 6 and 2 in clip 7; right at most 2 per clip.
+
+- **Measured:** the right hand was solved in 0.8–10.7% of each clip's frames, and the left hand in 43–100%. In clips 1 and 2 the left hand was tracked almost without a break. In clips 3–7 it was lost and found again 8–32 times per clip, and the median of the reacquisition jumps (each the largest channel change) was 19–80°.
+- **Not established:** why the right hand was rarely detected (out of view, occluded, or not detected while visible). Whether a reacquisition jump is a tracking error or real movement during the gap: a jump spans a gap of 126 ms to 4.4 s (left), and the hand can move in that time.
+
+**Variation within continuous tracking** (left hand, `hands.left.pooled`, all 19 channels pooled; measured only between fresh samples within a segment, never across a held or absent hand):
+
+| Clip | Fresh samples | Segments | Step p50 / p95 | Reference residual p50 / p95 | Low-motion windows | Low-motion SD p50 / p95 | Low-motion range p50 |
+|---|---|---|---|---|---|---|---|
+| 1 | 4,769 | 57 | 0.61° / 1.96° | 0.49° / 1.51° | 38 | 0.74° / 1.13° | 2.96° |
+| 2 | 5,244 | 19 | 0.96° / 5.01° | 0.77° / 4.61° | 62 | 1.33° / 2.65° | 6.12° |
+| 3 | 11,685 | 171 | 1.16° / 7.34° | 0.86° / 5.32° | 220 | 2.79° / 7.05° | 10.75° |
+| 4 | 4,731 | 532 | 4.62° / 28.12° | 3.66° / 20.94° | 46 | 1.73° / 3.33° | 5.51° |
+| 5 | 11,324 | 399 | 1.77° / 11.36° | 1.41° / 8.21° | 298 | 2.21° / 3.90° | 8.10° |
+| 6 | 9,709 | 627 | 3.14° / 29.47° | 2.55° / 23.82° | 160 | 2.52° / 4.13° | 8.84° |
+| 7 | 2,755 | 285 | 2.28° / 15.27° | 1.78° / 10.71° | 49 | 2.31° / 4.93° | 9.34° |
+
+*Step* is the change between consecutive fresh samples. *Reference residual* is the departure from a straight-line fit through neighbouring samples within ±150 ms. *Low-motion windows* are stretches where that fit's slope stays under 30°/s for at least 500 ms, and *SD* and *range* are the variation of the channel within each window.
+
+- **Measured:** within estimated low-motion windows, the median per-window standard deviation was 0.74° in clip 1 and 1.3–2.8° in the other clips. The median per-window range was 3.0–10.8°.
+- **What it means and doesn't:** low-motion variation is evidence relevant to jitter. It is not an independently established noise floor: the windows are estimated from the same observations, a slow deliberate movement under 30°/s also counts as low motion, and per-channel variation includes the solver's response to landmark changes. The reference residual is derived from the same samples, so it is not ground truth either; fast deliberate movement departs from a straight-line fit too.
+- The right hand gives too few continuous samples (at most 1,045 pooled fresh samples per clip, 1.0–2.5 per segment on average, and no low-motion windows) for a variation measurement.
+
+**Solver fit** (`hands.<side>.fit`). It shows how far solutions depart from the solver's representation, not measured solver error:
+- Hinge residual is the sideways bend that the PIP and DIP hinges discard. For the left hand its median per finger was −6.2° to 13.6°, and its 95th percentile reached about 35° (little finger in clips 2 and 5).
+- Extension beyond 10° is flexion below −10°. In clips 3–6 the left little-finger MCP was beyond it in 21–34% of fresh frames, and in clip 6 every measured left-hand flexion channel was beyond it in 6–33% of frames. The check applies to finger flexion only, not to abduction or thumb bend. The right hand's shares (up to 100%) rest on 3–55 solved frames per clip and don't support a conclusion.
+- These are excursions beyond a configured angle, not anatomical impossibilities. Whether they come from the landmarks or from the solver's geometry is not isolated here.
+
+**Measurement limitations:**
+- One person, seven recordings made one after another on one day with one capture configuration, GPU inference. Camera position and lighting were not recorded. Replaying the images on another machine or delegate could give different observations; this analysis reuses the recorded ones.
+- The capture cadence is about 15 per second, so every temporal statistic is limited to that sampling. Each clip's source misses (5–17) are counted over the analysed frames (`frames.sourceMissed`). Only misses that fall inside a measured interval between fresh samples affect the channel statistics; `intervalsSpanningMissedFrames` counts those affected channel intervals (summed over channels when pooled), not the misses themselves.
+- The derived reference and the low-motion windows come from the same observations. None of these statistics is ground truth.
+- Measurements are per channel. The pooled values combine 19 channels with different ranges and roles, so they describe the population, not any single joint.
+- The hold duration (400 ms) shapes the held, released and reacquisition counts. Another hold duration would split the same gaps differently.
+
+**Decisions this supports:**
+- Temporal filtering can be evaluated on the left hand of all seven clips: there is a fixed, fingerprinted population with 38–298 low-motion windows per clip, and a variation baseline to compare against.
+- A filter cannot be judged on the right hand. It also cannot address tracking discontinuities: a held or released hand and a reacquisition jump are separate problems from variation within a segment, owned by the hold policy and by reliability work. A filter must restart, not smooth, across them, and its evaluation must report jumps apart from within-segment variation.
+- Fit excursions are solver and anatomy questions. A temporal filter can attenuate their visible effects without correcting their underlying cause.
 
 ## Perception benchmark diagnostics
 
