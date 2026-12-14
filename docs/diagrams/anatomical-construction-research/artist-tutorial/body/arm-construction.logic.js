@@ -24,7 +24,7 @@ const ArmConstruction=(()=>{
  function construct(l,p,{detailScale=1,scaleUnit=1,study={}}={}){
   const s={...studyDefaults,...study};
   for(const [k,v] of Object.entries(s))if(!(Number.isFinite(v)&&v>0))throw Error(`Study input ${k} must be a positive number.`);
-  const r={shoulder:.32*detailScale*s.shoulderJoint,elbow:.20*detailScale*s.elbowJoint,wrist:.11*detailScale};
+  const r={shoulder:.32*scaleUnit*s.shoulderJoint,elbow:.20*scaleUnit*s.elbowJoint,wrist:.11*scaleUnit};
   // Default lengths reach the distal ends of the original ovals (.38 and .55 of each segment from its joint centre).
   const k=L.construct({segments:[l.upper,l.fore],joints:[{id:'shoulder',c:l.shoulder,r:r.shoulder},{id:'elbow',c:l.elbow,r:r.elbow},{id:'wrist',c:l.wrist,r:r.wrist}],
    regions:[{name:'upper',massId:'shoulder mass',length:(.38*l.upper.length+r.shoulder)*s.upperLength,halfWidth:.42*p.arm*scaleUnit},{name:'forearm',massId:'forearm mass',length:(.55*l.fore.length+r.elbow)*s.foreLength,halfWidth:.32*p.forearm*scaleUnit}]});

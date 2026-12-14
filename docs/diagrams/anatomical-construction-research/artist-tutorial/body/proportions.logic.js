@@ -50,11 +50,11 @@ const BodyProportions=(()=>{
   // line) to the inner side of the knee, so along the femur the groin must come before that knee point. The legs never shorten below that order, nor below
   // the version 1 floor of a 1.6 detail-unit hip–ankle span; every character version 1 rendered keeps its legs. When a minimum binds, the sole moves down and
   // the actual height and leg share are reported. Widths, masses and regional adjustments are never changed to compensate.
-  const balance=(q.knee-q.hip)/(q.ankle-q.hip)+p.legBalance-.51,shoulderHalf=Math.max(.3*detail,q.shoulderSpan*H/2*p.shoulders/1.53-.42*f),pelvisHalf=q.pelvisWidth*H/2*p.pelvis/1.55;
-  const hipHalf=pelvisHalf*.72*p.hipJoint/.86,kneeHalf=pelvisHalf*.46*p.kneeSpan,groinHalf=.13*detail,kneeRadius=q.kneeWidth*H/2,kneeContourOffset=kneeRadius*.83;
+  const balance=(q.knee-q.hip)/(q.ankle-q.hip)+p.legBalance-.51,shoulderHalf=Math.max(.3*f,q.shoulderSpan*H/2*p.shoulders/1.53-.42*f),pelvisHalf=q.pelvisWidth*H/2*p.pelvis/1.55;
+  const hipHalf=pelvisHalf*.72*p.hipJoint/.86,kneeHalf=pelvisHalf*.46*p.kneeSpan,groinHalf=.13*f,kneeRadius=q.kneeWidth*H/2,kneeContourOffset=kneeRadius*.83;
   // Groin before inner knee, with the knee drop k below the hip: (1-e)k² - gap·k + ((1-e)dx - w - gx)·dx ≥ 0, in side coordinates.
   const dx=kneeHalf-hipHalf,gx=groinHalf-hipHalf,gap=crotchY-hipY,a=1-orderEpsilon,c=(a*dx-kneeContourOffset-gx)*dx,disc=gap*gap-4*a*c,minKneeDrop=disc>0?(gap+Math.sqrt(disc))/(2*a):0;
-  const minLegSpan=Math.max(1.6*detail,minKneeDrop/balance),requestedFoot=crotchY+legLength,footY=Math.max(requestedFoot,hipY+minLegSpan+r.footDepth),ankleY=footY-r.footDepth,kneeY=hipY+(ankleY-hipY)*balance;
+  const minLegSpan=Math.max(1.6*f,minKneeDrop/balance),requestedFoot=crotchY+legLength,footY=Math.max(requestedFoot,hipY+minLegSpan+r.footDepth),ankleY=footY-r.footDepth,kneeY=hipY+(ankleY-hipY)*balance;
   return {detailScale:detail,minLegSpan,legMinimumBinds:footY>requestedFoot+1e-9,requestedFootY:requestedFoot,legShare:share,effectiveLegShare:(footY-crotchY)/(footY-chin),basisLegShare:basisLegShare(q),upperScale:s,unscaled:{crotchY:r.crotchY,hipY:r.hipY},navelY,neckR:r.neckR,neckHalfWidth:r.neckHalfWidth,neckY,chestTop,chestRX:r.chestRX,chestRY:r.chestRY*s,chestY,waistRX:r.waistRX,waistRY:r.waistRY*s,waistY,pelvisRX:r.pelvisRX,pelvisRY:r.pelvisRY*s,pelvisY,hipY,crotchY,footY,ankleY,kneeY,shoulderY,elbowY,wristY,shoulderHalf,pelvisHalf,pelvisShapeScale:(crotchY-pelvisY)/.76,handLength:r.handLength*s,footDepth:r.footDepth,scaleUnit:f,hipHalf,kneeHalf,groinHalf,ankleHalf:pelvisHalf*.45*p.ankleSpan,thighRadius:q.thighWidth*H/2,calfRadius:q.calfWidth*H/2,kneeRadius,kneeContourOffset,ankleRadius:q.ankleWidth*H/2,reference:q};
  }
  return {bases,ids,regionalNeutral,basisLegShare,regions,dimensions};

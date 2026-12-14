@@ -26,7 +26,7 @@ const BodyGeometry = (()=>{
  function armStudy(p=defaults){const m=build(p),standing=m.sides[1],shoulder=P(.55,0),elbow=add(shoulder,mul(P(-.87,2.65),p.basis==='original'?p.armLength*p.upperArmLength:standing.upper.length/Math.hypot(.87,2.65))),wrist=add(elbow,mul(P(1.82,1.11),p.basis==='original'?p.armLength*p.forearmLength:standing.fore.length/Math.hypot(1.82,1.11)));return {shoulder,elbow,wrist,upper:segment(shoulder,elbow),fore:segment(elbow,wrist)};}
  function masses(l,p){const m=build(p);return {shoulder:oval(l.upper,-.18,.38,.42*p.arm*m.scaleUnit),forearm:oval(l.fore,-.13,.55,.32*p.forearm*m.scaleUnit),thigh:oval(l.femur,-.10,1.10,m.thighRadius*p.thigh),calf:oval(l.shin,-.10,.57,m.calfRadius*p.calf)};}
  // Shared outline anchors are independent of which construction layers are displayed.
- function outlineAnchors(m,l){const p=m.p,s=l.s,d=m.detailScale;return {shoulderTop:l.upper.at(-.12),underarm:l.upper.at(.32,-s*.29*p.arm*d),hipSide:P(s*Math.max(m.pelvisHalf,l.hip.x*s+.20*p.thigh*d),m.pelvisY+.04*m.pelvisShapeScale),waistSide:P(s*m.waistRX*1.14,m.waistY),groin:P(s*(m.groinHalf??.13*d),m.crotchY)};}
+ function outlineAnchors(m,l){const p=m.p,s=l.s;return {shoulderTop:l.upper.at(-.12),underarm:l.upper.at(.32,-s*.29*p.arm*m.scaleUnit),hipSide:P(s*Math.max(m.pelvisHalf,l.hip.x*s+.20*p.thigh*m.scaleUnit),m.pelvisY+.04*m.pelvisShapeScale),waistSide:P(s*m.waistRX*1.14,m.waistY),groin:P(s*(m.groinHalf??.13*m.scaleUnit),m.crotchY)};}
  // Local planar outline stations. Endpoints are supplied by the owning attachment geometry.
  // Width is a contour offset, independent of the construction oval. Taper is the fraction at a distal station.
  function contourStations(seg,start,end,side,width,fullness,taper,softness=1,compact=false){
