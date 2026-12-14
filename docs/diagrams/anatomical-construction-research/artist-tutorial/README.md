@@ -320,5 +320,16 @@ Checked against main: 1,200 version 2 and 399 version 1 characters (eight bases 
 
 **Controls.** Body unit (× default head height) joins Height and Leg share in the Overall group; Lock body size to head sits under the basis status. Its slider runs from 0.40 to 1.80, which holds every version 2 head (H/H₀ ranges from 0.44 to 1.74 across the head-height and facial-region controls). That is the everyday adjustment range, not the valid domain, following the distinction in #47: the construction scales as a whole, so any positive, finite body unit is valid and is saved as it is. Values beyond the slider are reached through the lock: locking at the smallest resolved head and enlarging it to the largest gives about 3.9, the reverse about 0.25, and repeated locking and unlocking can go further. Unlocking always keeps the figure and stores that value; the slider then sits at its end, its readout shows the stored value and says it lies beyond the slider, and moving the slider sets a value in range. No general parameter-domain framework is added here.
 
+**Extreme scales.** Four concerns are kept apart, each with its owner:
+
+| Concern | Owner | Behavior |
+|---|---|---|
+| Parameter value | `BodyProfile` | Any positive, finite body unit is valid and saved as it is, inside or beyond the slider. |
+| Geometric validity | `BodyGeometry.build` | The construction resolves precisely for a body unit, and a migrated detail reference, from 0.01 to 10,000,000 default head heights (`BodyGeometry.unitDomain`). Measured, the derived leg and arm studies are unchanged from 1e-3 to 1e8 and lose their creases and turns beyond, where their absolute tolerances no longer fit the figure; further out they stop returning, so the domain keeps a tenfold margin. Outside it, or if any resolved value is not finite, `build` throws an error marked `unresolvable` and nothing is drawn. |
+| Adjustment | `body.build.js` | A control edit, a head edit from the body page, locking, unlocking, a preset, a reset and an import are applied only if the construction resolves them; otherwise the last valid character stays, nothing is saved, and the reason is shown. A head changed on the head page cannot be refused from the body page: under the lock, a result outside the domain is reported and the body keeps its saved values. A saved entry that does not resolve is reported and kept; the page starts from the default body. |
+| Presentation | `BodyFigures` | The ruler marks every head up to 60 heads, as before (every character within the slider ranges stays below that), and every 2, 5, 10, 20, 50 … heads beyond, so it never draws more than 60 marks. Before, a body unit of 100,000 drew about a million marks (188 MB of SVG). |
+
+Repeated locking and unlocking multiply the body unit by up to about 3.9 each time; each step keeps its figure until the next would leave the domain, which is reported. No general parameter or validation framework is added; #47 owns the wider treatment of extended values.
+
 Not in this slice: the body-unit and lock controls in the guided proportions lesson, and the planar posing and contour work tracked in #51.
 

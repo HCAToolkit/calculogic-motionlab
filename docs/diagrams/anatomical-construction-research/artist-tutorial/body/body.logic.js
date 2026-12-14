@@ -9,12 +9,20 @@ const BodyGeometry = (()=>{
  // The body has its own unit, attached at the actual chin (#43). Unlocked, it is the default head height H times bodyScale, so head changes
  // leave the body as it is. Locked, headRef holds the head height when the lock was set and the body follows the head in proportion from then.
  // The legacy imported construction keeps the head height as its unit.
+ // Any positive, finite bodyScale is a valid parameter; the slider's range is only the everyday range (#47). The construction itself resolves
+ // precisely for a body unit (and a migrated detailReference, which records one) from 0.01 to 10,000,000 default head heights: measured, the
+ // derived leg and arm studies are unchanged from 1e-3 to 1e8 and their absolute tolerances lose them beyond, so the domain keeps a tenfold
+ // margin. Outside it, or if any resolved value is not finite, build reports the construction as unresolvable and draws nothing.
+ const unitDomain=[.01,1e7];
+ function unresolvable(message){return Object.assign(Error(message),{unresolvable:true});}
+ function checkUnit(name,v){if(!(v>=unitDomain[0]&&v<=unitDomain[1]))throw unresolvable(`${name} of ${v.toPrecision(3)} default head heights is outside the scale the construction resolves precisely (${unitDomain[0]} to ${unitDomain[1].toLocaleString('en')}).`);}
+ function checkFinite(m){const bad=Object.entries(m).filter(([,v])=>typeof v==='number'&&!Number.isFinite(v)).map(([k])=>k);for(const l of m.sides)for(const k of ['hip','knee','ankle','shoulder','elbow','wrist'])if(!Number.isFinite(l[k].x)||!Number.isFinite(l[k].y))bad.push(k);if(bad.length)throw unresolvable(`The construction does not resolve to finite values (${[...new Set(bad)].join(', ')}).`);return m;}
  function bodyUnit(p,headHeight){return p.basis==='original'?headHeight:H*p.bodyScale*(p.headRef===null?1:headHeight/p.headRef);}
  function headFrame(p,profile){const headProfile={...HeadGeometry.defaults,width:p.headWidth*100,height:p.headHeight*100,jaw:p.headJaw,bulge:p.headCurvature,...profile};const head=HeadGeometry.build(headProfile);return {headProfile,head,headTop:head.top/head.R,headChin:head.chin/head.R,H:head.height/head.R};}
  function build(o={}){
   const p={...defaults,...o}; if(!BodyProportions.ids.includes(p.basis))throw Error('Invalid basis'); if(p.legShare!==null&&!(Number.isFinite(p.legShare)&&p.legShare>0&&p.legShare<1))throw Error('Invalid legShare'); for(const k of ['headRef','detailReference'])if(p[k]!==null&&!(Number.isFinite(p[k])&&p[k]>0))throw Error('Invalid '+k); for(const k of Object.keys(defaults).filter(k=>!['basis','legShare','headRef','detailReference'].includes(k)))if(!Number.isFinite(p[k])||(k==='navelOffset'?false:k==='headCurvature'?p[k]<0:p[k]<=0))throw Error('Invalid '+k);
   const {headProfile,head,headTop,headChin,H:headHeight}=headFrame(p,o.headProfile);
-  const unit=bodyUnit(p,headHeight);let d;
+  const unit=bodyUnit(p,headHeight);checkUnit('A body unit',unit/H);if(p.detailReference!==null)checkUnit('A detail reference',p.detailReference);let d;
   if(p.basis==='original'){
   const neckR=.43*p.neck,neckHalfWidth=.43*p.neckWidth,neckY=headChin+neckR-.035, chestTop=neckY+neckR+.16;
   const chestRX=p.thorax*p.thoraxWidth,chestRY=p.thorax*p.thoraxHeight,waistRX=p.thorax/2*p.waistWidth,waistRY=p.thorax/2*p.waistHeight,pelvisRX=p.thorax/2,pelvisRY=p.thorax/2*p.pelvisHeight;
@@ -25,7 +33,7 @@ const BodyGeometry = (()=>{
   }else d=BodyProportions.dimensions(p,headChin-unit,unit);
   const {hipY,kneeY,ankleY,shoulderY,elbowY,wristY,footY,shoulderHalf,hipHalf,kneeHalf,ankleHalf,scaleUnit}=d;
   const side=s=>{const hip=P(s*hipHalf,hipY),knee=P(s*kneeHalf,kneeY),ankle=P(s*ankleHalf,ankleY),shoulder=P(s*shoulderHalf,shoulderY),elbow=P(s*(shoulderHalf+.32*scaleUnit),elbowY),wrist=P(s*(shoulderHalf+.65*scaleUnit),wristY);return {s,hip,knee,ankle,shoulder,elbow,wrist,upper:segment(shoulder,elbow),fore:segment(elbow,wrist),femur:segment(hip,knee),shin:segment(knee,ankle)};};
-  return {detailScale:1,minLegSpan:1.6,p,a,H:headHeight,headProfile,head,headTop,headChin,...d,effectiveHeight:(footY-headTop)/headHeight,bodyUnit:unit,headScale:headHeight/unit,bodyHeight:(footY-headChin)/unit+1,sides:[side(-1),side(1)]};
+  return checkFinite({detailScale:1,minLegSpan:1.6,p,a,H:headHeight,headProfile,head,headTop,headChin,...d,effectiveHeight:(footY-headTop)/headHeight,bodyUnit:unit,headScale:headHeight/unit,bodyHeight:(footY-headChin)/unit+1,sides:[side(-1),side(1)]});
  }
  function armStudy(p=defaults){const m=build(p),standing=m.sides[1],shoulder=P(.55,0),elbow=add(shoulder,mul(P(-.87,2.65),p.basis==='original'?p.armLength*p.upperArmLength:standing.upper.length/Math.hypot(.87,2.65))),wrist=add(elbow,mul(P(1.82,1.11),p.basis==='original'?p.armLength*p.forearmLength:standing.fore.length/Math.hypot(1.82,1.11)));return {shoulder,elbow,wrist,upper:segment(shoulder,elbow),fore:segment(elbow,wrist)};}
  function masses(l,p){const m=build(p);return {shoulder:oval(l.upper,-.18,.38,.42*p.arm*m.scaleUnit),forearm:oval(l.fore,-.13,.55,.32*p.forearm*m.scaleUnit),thigh:oval(l.femur,-.10,1.10,m.thighRadius*p.thigh),calf:oval(l.shin,-.10,.57,m.calfRadius*p.calf)};}
@@ -48,6 +56,6 @@ const BodyGeometry = (()=>{
   const curves=[];for(let i=0;i<3;i++){const d=seg.length*(t[i+1]-t[i]);const k=Math.min(.43,.26*softness);curves.push({c1:add(points[i],mul(seg.u,d*k)),c2:add(points[i+1],mul(seg.u,-d*k)),end:points[i+1]});}
   return {start,curves,full:points[1],taper:points[2]};
  }
- return {a,H,defaults,P,segment,oval,headFrame,bodyUnit,build,armStudy,masses,outlineAnchors,contourStations};
+ return {a,H,defaults,unitDomain,P,segment,oval,headFrame,bodyUnit,build,armStudy,masses,outlineAnchors,contourStations};
 })();
 if(typeof module!=='undefined')module.exports=BodyGeometry;
