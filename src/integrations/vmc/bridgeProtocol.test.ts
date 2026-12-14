@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { POSES, handObservation } from "../../testSupport/syntheticHand";
 import { evaluateHand } from "../../motion/hand/tracking/handTracking";
-import { HandHoldPolicy } from "../../motion/hand/tracking/handHoldPolicy";
 import { MAX_MESSAGE_BYTES, parseBridgeMessage, validateBridgeMessage } from "./bridgeProtocol";
 import { handPoseMessage } from "./handPoseMessage";
 
@@ -39,25 +38,17 @@ describe("bridge protocol validation", () => {
 });
 
 describe("handPoseMessage", () => {
-  it("sends solved and held hands, omits released ones, and validates end to end", () => {
-    const policy = new HandHoldPolicy({ holdMs: 300 });
-    const left = policy.update(evaluateHand("left", handObservation("left", POSES.fist)), 0);
-    const right = policy.update(evaluateHand("right", undefined), 0);
-    const message = handPoseMessage([left, right])!;
+  it("sends the selected poses, omits hands with none, and validates end to end", () => {
+    const message = handPoseMessage([solvedPose("left"), null])!;
     expect(message.bones).toHaveLength(15);
     expect(message.bones.every((b) => b.name.startsWith("Left"))).toBe(true);
     expect(parseBridgeMessage(JSON.stringify(message)).ok).toBe(true);
-
-    const heldLeft = policy.update(evaluateHand("left", undefined), 100);
-    expect(handPoseMessage([heldLeft, right])!.bones).toHaveLength(15);
-    expect(handPoseMessage([policy.update(evaluateHand("left", undefined), 1000), right])).toBeNull();
+    expect(handPoseMessage([null, null])).toBeNull();
+    expect(handPoseMessage([])).toBeNull();
   });
 
   it("fits two hands well under the size limit", () => {
-    const both = handPoseMessage([
-      { status: "solved", pose: solvedPose("left") },
-      { status: "solved", pose: solvedPose("right") },
-    ])!;
+    const both = handPoseMessage([solvedPose("left"), solvedPose("right")])!;
     expect(both.bones).toHaveLength(30);
     expect(JSON.stringify(both).length).toBeLessThan(MAX_MESSAGE_BYTES / 2);
   });

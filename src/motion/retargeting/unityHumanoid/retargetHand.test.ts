@@ -6,7 +6,11 @@ import { determinantMat3, quatLength, rotate } from "../../math/quaternion.logic
 import { vec3, type Vec3 } from "../../math/vector3.logic";
 import type { BodySide } from "../../../perception/observations/landmarkObservations";
 import { UNITY_FINGER_BONES, unityFingerBoneName } from "./fingerBones";
-import { ANATOMICAL_TO_UNITY, retargetHandToUnity } from "./retargetHand";
+import { ANATOMICAL_TO_UNITY, retargetHandToUnity, type HandJointRotations } from "./retargetHand";
+import { HandPoseFilter } from "../../hand/filters/hand-pose-filter.logic";
+import type { FilteredHandPose } from "../../hand/filters/filtered-hand-pose.contracts";
+import type { SolvedHandPose } from "../../hand/solvers/solvedHandPose";
+import { evaluateHand } from "../../hand/tracking/handTracking";
 
 function retarget(side: BodySide, pose = POSES.fist) {
   const anatomy = reconstructHandAnatomy(handObservation(side, pose));
@@ -77,5 +81,24 @@ describe("retargetHandToUnity", () => {
 
   it("maps a flat hand to identity rotations (the avatar's T-pose)", () => {
     for (const b of retarget("right", POSES.flat).bones) expect(Math.abs(b.rotation.w)).toBeCloseTo(1, 9);
+  });
+});
+
+describe("retargeting input: hand joint rotations", () => {
+  it("is satisfied as they are by the unfiltered and the filtered pose, and reads only their rotations", () => {
+    const evaluation = evaluateHand("left", handObservation("left", POSES.fist));
+    if (evaluation.status !== "solved") throw new Error("expected solved");
+    const filter = new HandPoseFilter({ minCutoffHz: 1, beta: 0.05, derivativeCutoffHz: 1 });
+    const out = filter.update(evaluation, { status: "solved", pose: evaluation.pose }, 0);
+    if (out.status !== "solved") throw new Error("expected solved");
+    // Both assign to the narrow input without conversion (checked by the type checker).
+    const inputs: HandJointRotations[] = [evaluation.pose satisfies SolvedHandPose, out.pose satisfies FilteredHandPose];
+    // A passed-through filtered pose holds the solver's rotations, normalized: the same bones.
+    const [unfiltered, filtered] = inputs.map(retargetHandToUnity);
+    expect(filtered!.bones.map((b) => b.name)).toEqual(unfiltered!.bones.map((b) => b.name));
+    filtered!.bones.forEach((b, i) => {
+      const u = unfiltered!.bones[i]!.rotation;
+      expect(Math.abs(b.rotation.x * u.x + b.rotation.y * u.y + b.rotation.z * u.z + b.rotation.w * u.w)).toBeCloseTo(1, 9);
+    });
   });
 });

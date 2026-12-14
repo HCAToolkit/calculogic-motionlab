@@ -27,7 +27,9 @@ import { isClipStorageSupported, pickDirectory } from "../recording/clipStorage"
 import { handPoseMessage } from "../integrations/vmc/handPoseMessage";
 import { VmcBridgeClient, type VmcBridgeStatus } from "../integrations/vmc/vmcBridgeClient";
 import type { AppState, ViewerOptions, ViewerOptionsChange } from "./appState";
+import { selectHandOutput, type HandOutputSelectionSample } from "./effective-hand-output.logic";
 import { HandMotionStage } from "./handMotionStage";
+import { oneEuroParameterSetId, type OneEuroRotationParameters } from "../motion/hand/filters/filtered-hand-pose.contracts";
 import { DEFAULT_COLLECTION_LIMIT, HandMotionQualityCollector, type CollectionLimit } from "../diagnostics/hand-motion-quality.logic";
 import {
   motionQualityReport,
@@ -120,6 +122,10 @@ export class PerceptionApp {
   readonly state: StateStore<AppState>;
   readonly pipeline: PerceptionPipeline;
   readonly handMotion = new HandMotionStage();
+  /** Advances on every configuration change and hand-stage reset: the selections made before it no longer describe the output. */
+  private selectionEpoch = 0;
+  /** Each hand's effective output kind on the last processed frame of the current epoch; null until one is processed. */
+  private lastSelection: HandOutputSelectionSample | null = null;
   private vmcBridge: VmcBridgeLike | null = null;
   private recorder: ClipRecorderLike | null = null;
   private unsubscribeRecorder: (() => void) | null = null;
@@ -158,6 +164,7 @@ export class PerceptionApp {
       replayPacing: "realtime",
       clipStorageSupported: deps.clipStorageSupported,
       vmcOutput: { status: "off" },
+      handFilter: { status: "off" },
       viewer: { privacyMode: DEFAULT_PRIVACY_MODE, overlays: DEFAULT_OVERLAY_VISIBILITY },
       benchmark: { status: "idle" },
       motionQuality: { status: "idle" },
@@ -165,8 +172,11 @@ export class PerceptionApp {
     });
     this.pipeline.subscribe("motion-output", ({ perception }) => {
       const snapshot = this.handMotion.process(perception);
+      const left = selectHandOutput(snapshot.hands.left);
+      const right = selectHandOutput(snapshot.hands.right);
+      this.lastSelection = { epoch: this.selectionEpoch, left: left.kind, right: right.kind };
       if (this.state.getState().vmcOutput.status !== "connected") return;
-      const message = handPoseMessage([snapshot.hands.left.output, snapshot.hands.right.output]);
+      const message = handPoseMessage([left, right].map((selected) => (selected.kind === "none" ? null : selected.pose)));
       if (message) this.vmcBridge?.send(message);
     });
   }
@@ -305,7 +315,7 @@ export class PerceptionApp {
   private runSource(session: number, kind: "camera" | "replay", source: FrameSource, onFirstFrame: () => void): void {
     let started = false;
     this.activeSource = source;
-    this.handMotion.reset();
+    this.resetHandMotion();
     const unsubscribe = this.pipeline.subscribe("source-start", () => {
       if (started || session !== this.sourceSession) return;
       started = true;
@@ -324,7 +334,7 @@ export class PerceptionApp {
         this.endBenchmark(failed ? "source-failed" : "source-ended");
         this.endMotionQuality(failed ? "source-failed" : "source-ended");
         // No frames, no fresh hand state: don't leave the last solve looking current.
-        this.handMotion.reset();
+        this.resetHandMotion();
         await this.stopRecording("source-stopped");
         this.state.update({ source: { status: "idle" } });
       });
@@ -747,6 +757,57 @@ export class PerceptionApp {
     this.vmcBridge = null;
     bridge?.disconnect();
     this.state.update({ vmcOutput: { status: "off" } });
+  }
+
+  // ---- hand filter ----------------------------------------------------------
+
+  /**
+   * Turns live hand filtering on with the given parameters, or off with null
+   * (docs/ARCHITECTURE.md, "Lifecycle"). Different parameters start a fresh
+   * filter; identical parameters change nothing; off discards the filter.
+   * Independent of the source and of VMC output. Only the output selection
+   * reads the filter: viewers and diagnostics stay unfiltered.
+   */
+  setHandFilter(parameters: OneEuroRotationParameters | null): void {
+    let parameterSetId: string | null;
+    try {
+      parameterSetId = parameters ? oneEuroParameterSetId(parameters) : null;
+    } catch (error) {
+      return this.fail(`Hand filter not changed: ${message(error)}`);
+    }
+    if (!this.handMotion.configureFilter(parameters)) return;
+    this.startSelectionEpoch();
+    this.state.update({
+      handFilter: parameters && parameterSetId ? { status: "on", parameterSetId, parameters: { ...parameters } } : { status: "off" },
+    });
+  }
+
+  /**
+   * Each hand's effective output kind on the last processed frame:
+   * unfiltered, filtered, unfiltered-fallback or none, stamped with its epoch.
+   * The selected pose, not what was transmitted or what the receiver applied.
+   * Null when no frame has been processed since the source started or stopped
+   * or the filter changed. A reader that samples it later checks the sample
+   * against handOutputSelectionEpoch (currentSelection).
+   */
+  get handOutputSelection(): HandOutputSelectionSample | null {
+    return this.lastSelection;
+  }
+
+  /** The current selection epoch. It changes together with an app-state update (configuration or source), so a render reads the epoch that matches the state it shows. */
+  get handOutputSelectionEpoch(): number {
+    return this.selectionEpoch;
+  }
+
+  private startSelectionEpoch(): void {
+    this.selectionEpoch++;
+    this.lastSelection = null;
+  }
+
+  /** Clears the hand stage's temporal state (the filter's configuration is kept) and the retained selection. */
+  private resetHandMotion(): void {
+    this.handMotion.reset();
+    this.startSelectionEpoch();
   }
 
   // ---- errors ---------------------------------------------------------------

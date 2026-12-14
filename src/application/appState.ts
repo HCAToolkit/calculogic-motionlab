@@ -2,6 +2,7 @@ import type { MotionQualityEnd } from "../diagnostics/hand-motion-quality.result
 import type { SessionEnd } from "../diagnostics/perception-benchmark.logic";
 import type { ViewerPrivacyMode } from "../diagnostics/privacy-screen.logic";
 import type { OverlayVisibility } from "../diagnostics/viewer-overlays.logic";
+import type { OneEuroRotationParameters } from "../motion/hand/filters/filtered-hand-pose.contracts";
 import type { InferenceDelegate } from "../perception/providers/mediapipe/visionRuntime";
 import type { ReplayPacing } from "../recording/clipReplaySource";
 
@@ -56,6 +57,16 @@ export type VmcOutputState =
   | { readonly status: "connected"; readonly url: string }
   | { readonly status: "error"; readonly url: string; readonly error: string };
 
+/**
+ * The configured hand filter (docs/ARCHITECTURE.md, "Live hand filtering, off
+ * by default"). Off on every page load; not persisted. The configured mode
+ * says nothing about which pose each hand is sending: that is the effective
+ * output per hand, read from PerceptionApp.handOutputSelection.
+ */
+export type HandFilterState =
+  | { readonly status: "off" }
+  | { readonly status: "on"; readonly parameterSetId: string; readonly parameters: OneEuroRotationParameters };
+
 /** A perception benchmark session (issue #15). Its per-frame progress is read from PerceptionApp.benchmark, not kept here. */
 export type BenchmarkState =
   | { readonly status: "idle" }
@@ -102,6 +113,7 @@ export interface AppState {
   readonly replayPacing: ReplayPacing;
   readonly clipStorageSupported: boolean;
   readonly vmcOutput: VmcOutputState;
+  readonly handFilter: HandFilterState;
   readonly viewer: ViewerOptions;
   readonly benchmark: BenchmarkState;
   readonly motionQuality: MotionQualityState;

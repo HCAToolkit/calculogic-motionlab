@@ -1,4 +1,5 @@
 import { useCallback } from "react";
+import { describeHandFilter } from "../diagnostics/hand-filter-status.results";
 import { describeVmcOutput } from "../diagnostics/vmcOutputStatus";
 import { useAppState, usePerceptionApp, useSampled } from "./appContext";
 
@@ -8,11 +9,14 @@ function ms(value: number | null): string {
 
 export function StatusLine() {
   const app = usePerceptionApp();
-  const { source, provider, recording, vmcOutput, lastError } = useAppState();
+  const { source, provider, recording, vmcOutput, handFilter, lastError } = useAppState();
   const stats = useSampled(useCallback(() => app.pipeline.stats, [app]), 4);
   const progress = useSampled(useCallback(() => app.recorderProgress, [app]), 4);
   const vmcActivity = useSampled(useCallback(() => app.vmcOutputActivity, [app]), 2);
   const vmcStatus = describeVmcOutput(vmcOutput, source, vmcActivity);
+  const selection = useSampled(useCallback(() => app.handOutputSelection, [app]), 4);
+  // The epoch is read at render, beside the state it belongs to; a sample from an earlier epoch is not shown.
+  const handFilterStatus = describeHandFilter(handFilter, selection, app.handOutputSelectionEpoch, vmcOutput);
 
   const sourceText = (() => {
     switch (source.status) {
@@ -59,6 +63,7 @@ export function StatusLine() {
         </span>
       )}
       {vmcStatus && <span className={vmcStatus.isError ? "error" : undefined}>{vmcStatus.text}</span>}
+      {handFilterStatus && <span>{handFilterStatus}</span>}
       {provider.status === "error" && <span className="error">Model failed to load: {provider.error}</span>}
       {lastError && (
         <span className="error">

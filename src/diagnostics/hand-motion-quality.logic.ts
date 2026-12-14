@@ -99,7 +99,8 @@ export interface CollectedFrame {
 
 export const HAND_SIDES: readonly BodySide[] = ["left", "right"];
 
-export function handFrameOf(side: HandMotionSnapshot["hands"][BodySide]): HandFrame {
+/** Reads only the unfiltered evaluation and hold output: the motion-quality report describes the unfiltered pose. */
+export function handFrameOf(side: Pick<HandMotionSnapshot["hands"][BodySide], "evaluation" | "output">): HandFrame {
   const { evaluation, output } = side;
   if (evaluation.status !== "solved") {
     return {
