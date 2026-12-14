@@ -933,9 +933,9 @@ Issue #49; the adopted direction is the review recorded on that issue. This slic
 
 **Not in this slice:** live filtering, VMC output, a default parameter set, acceptance thresholds, interpolation, landmark filtering, solver, hold-policy, recorder or clip-format changes, and right-hand conclusions (the baseline clips track it too rarely).
 
-## Proposal: live hand filtering, off by default
+## Live hand filtering, off by default
 
-Classification: Informative. This is a **proposal**, not adopted and not implemented. Nothing in this section describes current behavior. It follows "Offline rotation filtering (One Euro)" (issue #49). It becomes authority for an implementation only once it is independently reviewed and adopted. Revised after the independent proposal review of `6007c25`; its recommended decisions are recorded below as proposals until adoption. It authorizes no production default, no acceptance threshold, no interpolation and no change to the solver, the hold policy, the recorder or the clip format.
+Classification: Normative for slice 1, as adopted. The project owner adopted decisions D1–D6 and the implementation constraints of this section on #56, after its independent review at `eba8bd1`. The section was written as a proposal, and its "proposed" wording records the decisions as they were adopted. Slice 1 implements it (issue #49): see "Slice 1 implementation" at the end of this section for what is built and where. It authorizes no production default, no acceptance threshold, no interpolation and no change to the solver, the hold policy, the recorder or the clip format.
 
 **Current reality.**
 - The filter (`HandPoseFilter`) exists and runs only offline, in the comparison runner, on recorded observations.
@@ -1094,7 +1094,7 @@ Scheduling, transport delivery and Warudo's rendering aren't claimed to be ident
   - No acceptance thresholds: the result is evidence for a later decision, not the decision.
 - **Independence safeguard:** if these recordings later influence a parameter adjustment or the shortlist's membership, they become development evidence for that adjustment, and a new independent population is needed to validate it.
 
-### Staged path (after adoption)
+### Staged path
 
 1. **Slice 1 (implementation)**, limited to:
    - the retargeting input contract;
@@ -1108,7 +1108,7 @@ Scheduling, transport delivery and Warudo's rendering aren't claimed to be ident
 3. The validation recordings and their comparison reports.
 4. A separate decision, with its own review, on any default or threshold.
 
-### Decisions (proposed by the review, pending adoption)
+### Decisions (adopted on #56)
 
 | | Decision |
 |---|---|
@@ -1119,7 +1119,22 @@ Scheduling, transport delivery and Warudo's rendering aren't claimed to be ident
 | D5 | No recorder or clip-format change; external experiment notes |
 | D6 | The seven-recording validation protocol above |
 
-**Not in this proposal:** a production default, acceptance thresholds, interpolation or blending, landmark filtering, solver, hold-policy, recorder or clip-format changes, a provider registry, a general motion or output-routing framework, an in-app filter comparison report, free numeric parameter entry, MCP exposure, and conclusions about the right hand.
+### Slice 1 implementation
+
+Where each adopted piece lives. Written before the code (documentation first), and confirmed against it when the slice is verified.
+
+| Piece | Owner | Module |
+|---|---|---|
+| Hand joint rotations, the retargeting input that `SolvedHandPose` and `FilteredHandPose` both satisfy | retargeting | `motion/retargeting/unityHumanoid/retargetHand.ts` |
+| The optional filter, its configuration identity and the `filtered` snapshot field | `HandMotionStage` | `application/handMotionStage.ts` |
+| The experiment shortlist (D1, D2): three named parameter sets, application configuration, not part of the filter | application | `application/hand-filter-shortlist.knowledge.ts` |
+| Effective output selection per hand: `unfiltered`, `filtered`, `unfiltered-fallback` or `none`, with the selected pose | application | `application/effective-hand-output.logic.ts` |
+| `setHandFilter`, the `handFilter` configuration state, and transmitting the selected poses | `PerceptionApp` | `application/perceptionApp.ts`, `application/appState.ts` |
+| The bridge message from the selected poses | VMC integration | `integrations/vmc/handPoseMessage.ts` |
+| Status wording for the configuration and each hand's effective output | diagnostics | `diagnostics/hand-filter-status.results.ts` |
+| The default-off control, offering the shortlist only | UI | `ui/ControlBar.tsx`, `ui/StatusLine.tsx` |
+
+**Not in this section's scope:** a production default, acceptance thresholds, interpolation or blending, landmark filtering, solver, hold-policy, recorder or clip-format changes, a provider registry, a general motion or output-routing framework, an in-app filter comparison report, free numeric parameter entry, MCP exposure, and conclusions about the right hand.
 
 ## Deferred on purpose
 
