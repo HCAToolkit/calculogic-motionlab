@@ -30,6 +30,9 @@ import { stepJointFilter, type JointFilterState } from "./one-euro-rotation.logi
  *   filter; a released hand outputs nothing and forgets it. Filter state and
  *   the retained output are separate: a reset keeps the output a hold needs.
  * - Missed source frames are not resets: they lengthen the elapsed time.
+ * - Passthrough is marked where it happens: the pose's flag for a whole pose
+ *   (no state to filter from), each joint's flag for that joint, which also
+ *   covers a joint that restarts alone because its step wasn't finite.
  */
 
 export type FilteredHandOutput =
@@ -83,7 +86,8 @@ export class HandPoseFilter {
     const previous = this.state.get(pose.side);
     const next = {} as HandState;
     const fingers = {} as Record<FingerName, FilteredFinger>;
-    let passedThrough = false;
+    // Whole-pose passthrough: no state to filter from (a reset, or an invalid timestamp, which resets).
+    const passedThrough = previous === undefined;
     for (const finger of FINGER_NAMES) {
       const rest = restDirectionOf(finger, pose.assumptions);
       const states = [] as unknown as [JointFilterState, JointFilterState, JointFilterState];
@@ -91,9 +95,8 @@ export class HandPoseFilter {
       for (const joint of JOINTS) {
         const model = jointModelOf(finger, joint);
         const step = stepJointFilter(previous?.[finger][joint] ?? null, pose.fingers[finger].joints[joint].rotation, timestampMs, this.parameters, model, rest);
-        passedThrough ||= step.passedThrough;
         states[joint] = step.state;
-        joints[joint] = { model, rotation: step.output.rotation, ...jointAnglesOf(finger, joint, step.output.rotation), constraintDiscarded: step.output.discarded };
+        joints[joint] = { model, rotation: step.output.rotation, ...jointAnglesOf(finger, joint, step.output.rotation), constraintDiscarded: step.output.discarded, passedThrough: step.passedThrough };
       }
       next[finger] = states;
       fingers[finger] =

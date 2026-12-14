@@ -6,7 +6,7 @@ import type { BodySide } from "../../../perception/observations/landmarkObservat
 import { HandHoldPolicy } from "../tracking/handHoldPolicy";
 import { evaluateHand, type HandEvaluation } from "../tracking/handTracking";
 import { validTimestamps } from "../../../diagnostics/motion-quality.logic";
-import type { OneEuroRotationParameters } from "./filtered-hand-pose.contracts";
+import type { FilteredHandPose, OneEuroRotationParameters } from "./filtered-hand-pose.contracts";
 import { HandPoseFilter, type FilteredHandOutput } from "./hand-pose-filter.logic";
 import { jointAnglesOf } from "./joint-model.logic";
 
@@ -178,6 +178,36 @@ describe("HandPoseFilter", () => {
     for (const { out, raw } of results.slice(0, 4)) {
       expect(out.fingers.index.joints[1].rotation).toEqual(normalizeQuat(raw.fingers.index.joints[1].rotation));
     }
+  });
+
+  it("marks the whole pose passed through only when it is; a joint that restarts alone is marked on the joint", () => {
+    const filter = new HandPoseFilter(P);
+    const at = (pose: HandPose, i: number, t: number) => {
+      const evaluation = evaluateHand("left", handObservation("left", pose, {}, { frameIndex: i, timestampMs: t }));
+      if (evaluation.status !== "solved") throw new Error("expected solved");
+      const out = filter.update(evaluation, { status: "solved", pose: evaluation.pose }, t);
+      if (out.status !== "solved") throw new Error("expected solved");
+      return { out: out.pose, raw: evaluation.pose };
+    };
+    const joints = (pose: FilteredHandPose) =>
+      FINGER_NAMES.flatMap((finger) => pose.fingers[finger].joints.map((j) => j.passedThrough));
+    const first = at(curledBy(0), 0, 0);
+    expect(first.out.passedThrough).toBe(true);
+    expect(joints(first.out).every(Boolean)).toBe(true);
+    // A subnormal interval: moving joints get an infinite speed and restart alone; joints that didn't move stay filtered.
+    const tiny = at(curledBy(0.5), 1, 1e-320);
+    expect(tiny.out.passedThrough).toBe(false);
+    const restarted = joints(tiny.out);
+    expect(restarted.some(Boolean)).toBe(true);
+    expect(restarted.every(Boolean)).toBe(false);
+    for (const finger of FINGER_NAMES) {
+      tiny.out.fingers[finger].joints.forEach((joint, i) => {
+        if (joint.passedThrough) expect(joint.rotation).toEqual(normalizeQuat(tiny.raw.fingers[finger].joints[i]!.rotation));
+      });
+    }
+    const ordinary = at(curledBy(0.6), 2, 1e-320 + DT);
+    expect(ordinary.out.passedThrough).toBe(false);
+    expect(joints(ordinary.out).some(Boolean)).toBe(false);
   });
 
   it("keeps the timeline per hand through frames that aren't solved, and forgets it on reset()", () => {

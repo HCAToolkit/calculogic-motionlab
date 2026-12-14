@@ -25,6 +25,12 @@ export interface FilteredJoint {
   readonly abduction?: number;
   /** Rotation the joint-model projection removed from the interpolated rotation, radians. */
   readonly constraintDiscarded: number;
+  /**
+   * True when this joint's rotation is the solver's own, only normalized: the
+   * whole pose passed through, or this joint's step wasn't finite and the
+   * joint alone started over (an individual restart; the other joints may be filtered).
+   */
+  readonly passedThrough: boolean;
 }
 
 export interface FilteredFinger {
@@ -48,9 +54,10 @@ export interface FilteredHandPose {
   /** The unfiltered pose's assumptions, which the joint models follow. */
   readonly assumptions: SolverAssumptions;
   /**
-   * True when the pose, or one of its joints, passed through unfiltered: the
-   * first pose after a reset, a pose at an invalid timestamp, or a joint whose
-   * step wasn't finite (which starts that joint over).
+   * True when the whole pose passed through unfiltered: the first fresh pose
+   * after a reset, or a pose at an invalid timestamp. Every joint's
+   * passedThrough is then true. A single joint that restarts because its
+   * step wasn't finite doesn't make the pose a passthrough: see FilteredJoint.passedThrough.
    */
   readonly passedThrough: boolean;
 }
