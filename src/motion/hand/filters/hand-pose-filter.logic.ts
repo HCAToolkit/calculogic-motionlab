@@ -20,6 +20,12 @@ import { stepJointFilter, type JointFilterState } from "./one-euro-rotation.logi
  * Reads the evaluation and the hold policy's decision; changes neither.
  * - A hand that isn't freshly solved resets its filter state. The first fresh
  *   pose after a reset passes through unfiltered.
+ * - Timestamps follow the diagnostics' rule (validTimestamps): valid when
+ *   finite and later than the last valid one. A fresh pose at an invalid
+ *   timestamp passes through and resets the filter state, and its timestamp
+ *   never becomes the history later steps measure from. update() must be
+ *   called for every frame of each hand, solved or not, so that each hand's
+ *   timeline is the frames' timeline.
  * - A held hand outputs the last filtered pose, without feeding it to the
  *   filter; a released hand outputs nothing and forgets it. Filter state and
  *   the retained output are separate: a reset keeps the output a hold needs.
@@ -38,6 +44,8 @@ const JOINTS: readonly JointIndex[] = [0, 1, 2];
 export class HandPoseFilter {
   private readonly state = new Map<BodySide, HandState>();
   private readonly lastOutput = new Map<BodySide, FilteredHandPose>();
+  /** Per hand: the last valid timestamp. Timeline position, kept apart from filter state and retained output. */
+  private readonly lastValidMs = new Map<BodySide, number>();
 
   readonly parameters: OneEuroRotationParameters;
 
@@ -48,24 +56,30 @@ export class HandPoseFilter {
 
   update(evaluation: HandEvaluation, output: HandOutput, timestampMs: number): FilteredHandOutput {
     const side = evaluation.side;
+    const last = this.lastValidMs.get(side);
+    const timestampValid = Number.isFinite(timestampMs) && (last === undefined || timestampMs > last);
+    if (timestampValid) this.lastValidMs.set(side, timestampMs);
     if (evaluation.status !== "solved") {
       this.state.delete(side);
       if (output.status === "held") return { status: "held", pose: this.lastOutput.get(side) ?? null };
       this.lastOutput.delete(side);
       return { status: "released" };
     }
-    const pose = this.filter(evaluation.pose, timestampMs);
+    // An invalid timestamp resets the state and passes the pose through, keeping no state from it.
+    if (!timestampValid) this.state.delete(side);
+    const pose = this.filter(evaluation.pose, timestampMs, timestampValid);
     this.lastOutput.set(side, pose);
     return { status: "solved", pose };
   }
 
-  /** A new source or clip: nothing carries over. */
+  /** A new source or clip: nothing carries over, the timeline included. */
   reset(): void {
     this.state.clear();
     this.lastOutput.clear();
+    this.lastValidMs.clear();
   }
 
-  private filter(pose: SolvedHandPose, timestampMs: number): FilteredHandPose {
+  private filter(pose: SolvedHandPose, timestampMs: number, timestampValid: boolean): FilteredHandPose {
     const previous = this.state.get(pose.side);
     const next = {} as HandState;
     const fingers = {} as Record<FingerName, FilteredFinger>;
@@ -85,7 +99,7 @@ export class HandPoseFilter {
       fingers[finger] =
         finger === "thumb" ? { finger, joints } : { finger, joints, curl: joints.reduce((sum, j) => sum + (j.flexion ?? 0), 0) };
     }
-    this.state.set(pose.side, next);
-    return { side: pose.side, frameIndex: pose.frameIndex, timestampMs, fingers, assumptions: pose.assumptions, passedThrough };
+    if (timestampValid) this.state.set(pose.side, next);
+    return { side: pose.side, frameIndex: pose.frameIndex, timestampMs, timestampValid, fingers, assumptions: pose.assumptions, passedThrough };
   }
 }

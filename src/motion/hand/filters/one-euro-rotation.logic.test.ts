@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { angularDistance, fromAxisAngle, fromTwoVectors, quatLength, rotate, type Quat } from "../../math/quaternion.logic";
-import { normalize, vec3 } from "../../math/vector3.logic";
+import { angularDistance, fromAxisAngle, fromTwoVectors, normalizeQuat, quatLength, rotate, type Quat } from "../../math/quaternion.logic";
+import { cross, normalize, vec3 } from "../../math/vector3.logic";
+import { SOLVER_ASSUMPTIONS } from "../solvers/solveHandPose";
 import { DISTAL } from "../anatomy/handAnatomy";
 import {
   EXPLORATORY_ONE_EURO_GRID,
@@ -117,6 +118,34 @@ describe("stepJointFilter", () => {
     expect(long.passedThrough).toBe(false);
     expect(angleAbout(long.output.rotation, HINGE_AXIS)).toBeGreaterThan(angleAbout(short.output.rotation, HINGE_AXIS));
     expect(angleAbout(long.output.rotation, HINGE_AXIS)).toBeLessThan(60 * DEG);
+  });
+
+  it("passes the solver's own rotation through unchanged, without projecting it again, even next to a 180° swing", () => {
+    for (const rest of [DISTAL, SOLVER_ASSUMPTIONS.thumbRestDirection]) {
+      const perpendicular = normalize(cross(rest, vec3(0, 0, 1)))!;
+      for (const eps of [1e-2, 1e-4, 1e-5, 2e-5, 4.5e-5, 5e-5, 1e-6, 1e-8, 0]) {
+        const direction = rotate(fromAxisAngle(perpendicular, Math.PI - eps), rest);
+        // The solver's construction of a swing toward that direction.
+        const raw = fromTwoVectors(rest, direction);
+        const step = stepJointFilter(null, raw, 0, P, "swing", rest);
+        expect(step.passedThrough).toBe(true);
+        expect(step.output.rotation).toEqual(normalizeQuat(raw));
+        expect(step.state.output).toEqual(normalizeQuat(raw));
+        expect(step.output.discarded).toBe(0);
+      }
+    }
+  });
+
+  it("starts over, finite, when an interval is too small for the arithmetic", () => {
+    const first = stepJointFilter(null, fromAxisAngle(HINGE_AXIS, 0), 0, { ...P, beta: 0.02 }, "hinge", DISTAL);
+    const raw = fromAxisAngle(HINGE_AXIS, 30 * DEG);
+    // 1e-320 ms is finite and positive (a subnormal number of seconds), but the speed over it is not finite.
+    const step = stepJointFilter(first.state, raw, 1e-320, { ...P, beta: 0.02 }, "hinge", DISTAL);
+    expect(step.passedThrough).toBe(true);
+    expect(step.output.rotation).toEqual(normalizeQuat(raw));
+    expect(Number.isFinite(step.state.speedDegPerS)).toBe(true);
+    const next = stepJointFilter(step.state, raw, 1e-320 + DT_MS, { ...P, beta: 0.02 }, "hinge", DISTAL);
+    expect(quatLength(next.output.rotation)).toBeCloseTo(1, 12);
   });
 
   it("records the rotation discarded by the joint projection", () => {

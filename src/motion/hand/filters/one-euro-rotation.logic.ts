@@ -42,9 +42,14 @@ export function smoothingFactor(cutoffHz: number, dtSeconds: number): number {
 }
 
 /**
- * One step. `previous` is null after a reset. An elapsed time that isn't a
- * finite positive number also starts a new state: the raw rotation passes
- * through (after its joint projection), and no interval is guessed.
+ * One step. `previous` is null after a reset. A step whose elapsed time isn't
+ * a finite positive number, or whose speed, cutoff or coefficient isn't
+ * finite (an interval too small for the arithmetic), also starts a new state.
+ *
+ * Starting a new state passes the raw rotation through unchanged, only
+ * normalized: it is the solver's own rotation, already built by the joint's
+ * model, and isn't projected again (a projection near a 180° swing could
+ * choose a different rotation). Nothing is discarded, and the state starts from it.
  */
 export function stepJointFilter(
   previous: JointFilterState | null,
@@ -55,15 +60,19 @@ export function stepJointFilter(
   rest: HandAnatomicalVec3,
 ): JointFilterStep {
   const rawUnit = normalizeQuat(raw);
-  const dtSeconds = previous ? (timestampMs - previous.timestampMs) / 1000 : Number.NaN;
-  if (!previous || !Number.isFinite(timestampMs) || !(dtSeconds > 0) || !Number.isFinite(dtSeconds)) {
-    const output = constrainToJointModel(model, rawUnit, rest);
-    return { state: { raw: rawUnit, output: output.rotation, speedDegPerS: 0, timestampMs }, output, passedThrough: true };
-  }
+  const passThrough = (): JointFilterStep => ({
+    state: { raw: rawUnit, output: rawUnit, speedDegPerS: 0, timestampMs },
+    output: { rotation: rawUnit, discarded: 0 },
+    passedThrough: true,
+  });
+  if (!previous || !Number.isFinite(timestampMs)) return passThrough();
+  const dtSeconds = (timestampMs - previous.timestampMs) / 1000;
+  if (!(dtSeconds > 0) || !Number.isFinite(dtSeconds)) return passThrough();
   const speed = (angularDistance(previous.raw, rawUnit) * DEG) / dtSeconds;
   const speedDegPerS = previous.speedDegPerS + smoothingFactor(parameters.derivativeCutoffHz, dtSeconds) * (speed - previous.speedDegPerS);
   const cutoffHz = parameters.minCutoffHz + parameters.beta * speedDegPerS;
   const alpha = smoothingFactor(cutoffHz, dtSeconds);
+  if (![speed, speedDegPerS, cutoffHz, alpha].every(Number.isFinite)) return passThrough();
   const output = constrainToJointModel(model, slerp(previous.output, rawUnit, alpha), rest);
   return { state: { raw: rawUnit, output: output.rotation, speedDegPerS, timestampMs }, output, passedThrough: false };
 }

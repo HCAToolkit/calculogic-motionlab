@@ -38,10 +38,20 @@ export interface FilteredHandPose {
   readonly side: BodySide;
   readonly frameIndex: number;
   readonly timestampMs: number;
+  /**
+   * False when the timestamp isn't finite or isn't after the hand's last
+   * valid one (the diagnostics' rule): the pose passed through, and the
+   * filter starts over from the next valid timestamp.
+   */
+  readonly timestampValid: boolean;
   readonly fingers: Readonly<Record<FingerName, FilteredFinger>>;
   /** The unfiltered pose's assumptions, which the joint models follow. */
   readonly assumptions: SolverAssumptions;
-  /** True for the first pose after a reset, which passes through unfiltered. */
+  /**
+   * True when the pose, or one of its joints, passed through unfiltered: the
+   * first pose after a reset, a pose at an invalid timestamp, or a joint whose
+   * step wasn't finite (which starts that joint over).
+   */
   readonly passedThrough: boolean;
 }
 

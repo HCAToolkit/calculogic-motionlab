@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { curledBy, handObservation, type HandPose } from "../../../testSupport/syntheticHand";
-import { angularDistance } from "../../math/quaternion.logic";
+import { angularDistance, normalizeQuat } from "../../math/quaternion.logic";
 import { FINGER_NAMES } from "../anatomy/handAnatomy";
 import type { BodySide } from "../../../perception/observations/landmarkObservations";
 import { HandHoldPolicy } from "../tracking/handHoldPolicy";
 import { evaluateHand, type HandEvaluation } from "../tracking/handTracking";
+import { validTimestamps } from "../../../diagnostics/motion-quality.logic";
 import type { OneEuroRotationParameters } from "./filtered-hand-pose.contracts";
 import { HandPoseFilter, type FilteredHandOutput } from "./hand-pose-filter.logic";
 import { jointAnglesOf } from "./joint-model.logic";
@@ -159,5 +160,37 @@ describe("HandPoseFilter", () => {
     };
     expect(run()).toEqual(run());
     expect(() => new HandPoseFilter({ minCutoffHz: 0, beta: 0, derivativeCutoffHz: 1 })).toThrow(RangeError);
+  });
+
+  it("follows the diagnostics' timestamp rule: an invalid timestamp never becomes filter history", () => {
+    const filter = new HandPoseFilter(P);
+    const times = [100, 90, 95, 110, 120];
+    const results = times.map((t, i) => {
+      const evaluation = evaluateHand("left", handObservation("left", curledBy(i / 5), {}, { frameIndex: i, timestampMs: t }));
+      if (evaluation.status !== "solved") throw new Error("expected solved");
+      const out = filter.update(evaluation, { status: "solved", pose: evaluation.pose }, t);
+      if (out.status !== "solved") throw new Error("expected solved");
+      return { out: out.pose, raw: evaluation.pose };
+    });
+    expect(results.map((r) => r.out.timestampValid)).toEqual(validTimestamps(times));
+    // 100 initializes; 90 and 95 are invalid (pass through, keep no state); 110 initializes again; 120 filters.
+    expect(results.map((r) => r.out.passedThrough)).toEqual([true, true, true, true, false]);
+    for (const { out, raw } of results.slice(0, 4)) {
+      expect(out.fingers.index.joints[1].rotation).toEqual(normalizeQuat(raw.fingers.index.joints[1].rotation));
+    }
+  });
+
+  it("keeps the timeline per hand through frames that aren't solved, and forgets it on reset()", () => {
+    const filter = new HandPoseFilter(P);
+    const hold = new HandHoldPolicy({ holdMs: 1000 });
+    const step = (evaluation: HandEvaluation, t: number) => filter.update(evaluation, hold.update(evaluation, t), t);
+    step(solved("left", curledBy(0), 3), 3 * DT);
+    step({ status: "missing", side: "left" }, 5 * DT);
+    // Earlier than the missing frame's valid timestamp: invalid, though later than the last solved one.
+    const out = step(solved("left", curledBy(0.5), 4), 4 * DT);
+    expect(out.status === "solved" && out.pose.timestampValid).toBe(false);
+    filter.reset();
+    const after = step(solved("left", curledBy(0.5), 1), DT);
+    expect(after.status === "solved" && after.pose.timestampValid).toBe(true);
   });
 });
