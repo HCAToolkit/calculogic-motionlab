@@ -73,7 +73,8 @@ describe("HandMotionStage optional filter", () => {
     expect(passedThrough(stage.process(frame(1, { left: 0.2 })))).toBe(false);
     stage.reset();
     expect(stage.filterParameters).toEqual(P);
-    expect(passedThrough(stage.process(frame(0, { left: 0.3 })))).toBe(true);
+    // A later, valid timestamp: only the reset explains the passthrough, not the timestamp rule.
+    expect(passedThrough(stage.process(frame(2, { left: 0.3 })))).toBe(true);
   });
 
   it("refuses invalid parameters and keeps the configuration it had", () => {

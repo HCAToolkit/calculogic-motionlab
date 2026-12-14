@@ -1020,7 +1020,8 @@ describe("PerceptionApp live hand filter", () => {
 
     await app.startCamera();
     await flush();
-    await cameras[1]!.push(makeFrame(0));
+    // A later, valid timestamp: only the reset explains the passthrough, not the timestamp rule.
+    await cameras[1]!.push(makeFrame(3));
     expect(app.handMotion.latest!.hands.left.filtered).toMatchObject({ status: "solved", pose: { passedThrough: true } });
   });
 
