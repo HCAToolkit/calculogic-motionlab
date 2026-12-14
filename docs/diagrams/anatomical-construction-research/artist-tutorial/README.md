@@ -291,6 +291,28 @@ Build: `node generate.mjs`, `node head/generate.mjs`, `node body/generate.mjs`. 
 
 **The legacy imported construction is unchanged.** The `original` basis keeps its own coordinate equations and leg rule. Leg share is shown as not available there and is never migrated.
 
-Deferred to the second slice of #43: an independent head scale and an optional, stored ratio lock between head and body. With the body attached at the chin, the effective height there is 1 + (N − 1)/headScale and is measured from the resolved crown, chin and sole. Retesting the derived arm and leg constructions against the new proportions is recorded with this slice's pull request.
-
 Verification: see the pull request for #43.
+
+## Head scale and the head–body ratio lock (#43, second slice)
+
+**The body has its own unit.** Before this slice, the body was measured in the actual head height, so every head change (the head-height control, a facial region, a head study) rescaled the whole body: a ratio lock that was always on. Now the proportional body is built in a body unit U and attached at the actual chin; the head is drawn at its own size. `BodyGeometry.bodyUnit` owns the rule:
+
+| State | Body unit |
+|---|---|
+| Unlocked (default) | U = H₀ · bodyScale |
+| Locked | U = H₀ · bodyScale · H / headRef |
+
+H₀ is the default head height, H the resolved head height (crown to chin, so the facial regions and head studies count exactly like the height control), and headRef the resolved head height when the lock was set. Both are stored in the character, so a head changed on the head page while the body page is closed gives the same result as one changed beside it. Head scale, H/U, is derived and shown, not stored. Locking stores the current head height; unlocking stores the current U/H₀ as bodyScale, so neither moves the figure. If unlocking would leave bodyScale outside its range, the page keeps the lock and says why. The lock relates only the head height to the body; internal head shape, regional body adjustments and presets are independent of it.
+
+**Heights.** Height and leg share are in body units. With neutral regions and legs above the minimum, the crown-to-sole length is H + (N − 1)·U, so the actual height is 1 + (N − 1)/headScale heads. The page reports the actual height, leg share and head scale from the resolved crown, chin and sole, so regional adjustments and the leg minimum are included.
+
+**Every body length follows the body unit.** An audit found 52 lengths written in detail units alone, so fixed in cranial radii while the chart around them followed the head: 3 in the proportions (the 1.6 detail-unit leg-span floor, the groin offset and the shoulder-span floor), 3 outline-anchor offsets (underarm, hip side, groin), 42 in the renderer (joint radii and the elbow, wrist, hand, foot, neck and groin shapes) and 4 joint radii in the derived arm and leg studies. Building every body at the 75% and 125% head confirmed it: of the model's outputs, only the leg-span floor and the groin offset failed to scale with the head. All 52 now use `scaleUnit` (the detail unit expressed in U), and the same check passes for every output. At the default head nothing moves. The `detailScale < 0.75` tests that select the compact contour blend stay as they are; they are a property of the basis, not a length. Changing the body unit now scales the whole construction about the chin.
+
+**Saved characters.** Profiles become version 3 (`motionlab.artist.body.v3`; files `version: 3`). Version 2 profiles migrate once, unlocked, with bodyScale = H/H₀ from their own resolved head, so their chart landmarks are unchanged. Version 1 profiles go through the version 2 migration first. Migrated browser entries are saved at once; older entries are kept. One deliberate difference: with a non-default head, the detail lengths listed above now follow the head (up to ±25% at the head-height extremes), and where the leg minimum binds, the sole moves with it (628 of 2,310 sampled characters with a 75% or 125% head, by at most 0.24 heads). Exact preservation would need a second stored scale for those lengths alone.
+
+**The legacy imported construction** keeps the head height as its unit; the lock is shown as not available there.
+
+**Controls.** Body unit (× default head height, 0.40 to 1.80, which holds every version 2 head: H/H₀ ranges from 0.44 to 1.74 across the head-height and facial-region controls) joins Height and Leg share in the Overall group; Lock body size to head sits under the basis status.
+
+Not in this slice: the body-unit and lock controls in the guided proportions lesson, and the planar posing and contour work tracked in #51.
+
