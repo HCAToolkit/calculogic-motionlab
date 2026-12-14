@@ -34,25 +34,28 @@ const BodyProportions=(()=>{
   const shoulderY=y(q.shoulder)+neckDepth*H*(p.neck-1),elbowY=shoulderY+(q.elbow-q.shoulder)*H*p.armLength*p.upperArmLength,wristY=elbowY+(q.wrist-q.elbow)*H*p.armLength*p.forearmLength;
   return {q,detail,f,chin:y(1),neckR,neckHalfWidth,neckY,chestTop,chestRY,chestY,waistRY,waistY,pelvisRY,pelvisY,chestRX,waistRX,pelvisRX,hipY,crotchY,shoulderY,elbowY,wristY,navelY:waistY+(q.navel-q.waist+p.navelOffset)*H,handLength:(q.fingertip-q.wrist)*H,footDepth:(q.height-q.ankle)*H};
  }
- // Whole-body redistribution. The requested height N (head units) sets the sole; the leg share divides the below-head
- // length N - 1 between the upper body (chin to crotch) and the legs (crotch to sole). The upper body, with the arms that
- // hang from it, is scaled longitudinally about the chin to its share; widths, joint radii, mass widths and the foot depth
- // stay in head units. The legs fill the rest, and the leg balance places the knee between hip and ankle.
+ // Whole-body redistribution. The requested height N (head units) and the leg share describe the basis frame: below the chin,
+ // N - 1 head units divided into the upper body (chin to crotch) and the legs (crotch to sole). The basis upper body, the chart
+ // with every regional vertical control neutral, is scaled about the chin by one factor s to its share; the legs take the rest.
+ // Regional vertical controls then add or remove only their own length, scaled by the same s, and never rescale another
+ // region: a taller thorax lowers the crotch and the sole by its own increase. The actual height and leg share are derived
+ // from the result and reported. Widths, joint radii, mass widths and the foot depth stay in head units throughout.
  const orderEpsilon=1e-6;
+ const regionalNeutral={neck:1,thorax:1.35,thoraxHeight:1,waistHeight:1,pelvisHeight:1};
  function dimensions(p,headTop,H){
-  const r=regions(p,headTop,H),{q,detail,f,chin}=r,share=p.legShare??basisLegShare(q);
-  const upperLength=(p.height-1)*(1-share)*H,s=upperLength/(r.crotchY-chin),at=v=>chin+(v-chin)*s;
+  const r=regions(p,headTop,H),basis=regions({...p,...regionalNeutral},headTop,H),{q,detail,f,chin}=r,share=p.legShare??basisLegShare(q);
+  const s=(p.height-1)*(1-share)*H/(basis.crotchY-chin),legLength=(p.height-1)*share*H,at=v=>chin+(v-chin)*s;
   const [neckY,chestTop,chestY,waistY,pelvisY,hipY,crotchY,shoulderY,elbowY,wristY,navelY]=[r.neckY,r.chestTop,r.chestY,r.waistY,r.pelvisY,r.hipY,r.crotchY,r.shoulderY,r.elbowY,r.wristY,r.navelY].map(at);
-  // The requested height and leg share place the sole. Validity is the thigh contours' attachment order: the inner contour runs from the groin (on the crotch
+  // The requested leg length places the sole below the crotch. Validity is the thigh contours' attachment order: the inner contour runs from the groin (on the crotch
   // line) to the inner side of the knee, so along the femur the groin must come before that knee point. The legs never shorten below that order, nor below
   // the version 1 floor of a 1.6 detail-unit hip–ankle span; every character version 1 rendered keeps its legs. When a minimum binds, the sole moves down and
-  // the effective height is reported. Widths, masses and regional adjustments are never changed to compensate.
+  // the actual height and leg share are reported. Widths, masses and regional adjustments are never changed to compensate.
   const balance=(q.knee-q.hip)/(q.ankle-q.hip)+p.legBalance-.51,shoulderHalf=Math.max(.3*detail,q.shoulderSpan*H/2*p.shoulders/1.53-.42*f),pelvisHalf=q.pelvisWidth*H/2*p.pelvis/1.55;
   const hipHalf=pelvisHalf*.72*p.hipJoint/.86,kneeHalf=pelvisHalf*.46*p.kneeSpan,groinHalf=.13*detail,kneeRadius=q.kneeWidth*H/2,kneeContourOffset=kneeRadius*.83;
   // Groin before inner knee, with the knee drop k below the hip: (1-e)k² - gap·k + ((1-e)dx - w - gx)·dx ≥ 0, in side coordinates.
   const dx=kneeHalf-hipHalf,gx=groinHalf-hipHalf,gap=crotchY-hipY,a=1-orderEpsilon,c=(a*dx-kneeContourOffset-gx)*dx,disc=gap*gap-4*a*c,minKneeDrop=disc>0?(gap+Math.sqrt(disc))/(2*a):0;
-  const minLegSpan=Math.max(1.6*detail,minKneeDrop/balance),footY=Math.max(headTop+p.height*H,hipY+minLegSpan+r.footDepth),ankleY=footY-r.footDepth,kneeY=hipY+(ankleY-hipY)*balance;
-  return {detailScale:detail,minLegSpan,legShare:share,basisLegShare:basisLegShare(q),upperScale:s,unscaled:{crotchY:r.crotchY,hipY:r.hipY},navelY,neckR:r.neckR,neckHalfWidth:r.neckHalfWidth,neckY,chestTop,chestRX:r.chestRX,chestRY:r.chestRY*s,chestY,waistRX:r.waistRX,waistRY:r.waistRY*s,waistY,pelvisRX:r.pelvisRX,pelvisRY:r.pelvisRY*s,pelvisY,hipY,crotchY,footY,ankleY,kneeY,shoulderY,elbowY,wristY,shoulderHalf,pelvisHalf,pelvisShapeScale:(crotchY-pelvisY)/.76,handLength:r.handLength*s,footDepth:r.footDepth,scaleUnit:f,hipHalf,kneeHalf,groinHalf,ankleHalf:pelvisHalf*.45*p.ankleSpan,thighRadius:q.thighWidth*H/2,calfRadius:q.calfWidth*H/2,kneeRadius,kneeContourOffset,ankleRadius:q.ankleWidth*H/2,reference:q};
+  const minLegSpan=Math.max(1.6*detail,minKneeDrop/balance),requestedFoot=crotchY+legLength,footY=Math.max(requestedFoot,hipY+minLegSpan+r.footDepth),ankleY=footY-r.footDepth,kneeY=hipY+(ankleY-hipY)*balance;
+  return {detailScale:detail,minLegSpan,legMinimumBinds:footY>requestedFoot+1e-9,requestedFootY:requestedFoot,legShare:share,effectiveLegShare:(footY-crotchY)/(footY-chin),basisLegShare:basisLegShare(q),upperScale:s,unscaled:{crotchY:r.crotchY,hipY:r.hipY},navelY,neckR:r.neckR,neckHalfWidth:r.neckHalfWidth,neckY,chestTop,chestRX:r.chestRX,chestRY:r.chestRY*s,chestY,waistRX:r.waistRX,waistRY:r.waistRY*s,waistY,pelvisRX:r.pelvisRX,pelvisRY:r.pelvisRY*s,pelvisY,hipY,crotchY,footY,ankleY,kneeY,shoulderY,elbowY,wristY,shoulderHalf,pelvisHalf,pelvisShapeScale:(crotchY-pelvisY)/.76,handLength:r.handLength*s,footDepth:r.footDepth,scaleUnit:f,hipHalf,kneeHalf,groinHalf,ankleHalf:pelvisHalf*.45*p.ankleSpan,thighRadius:q.thighWidth*H/2,calfRadius:q.calfWidth*H/2,kneeRadius,kneeContourOffset,ankleRadius:q.ankleWidth*H/2,reference:q};
  }
- return {bases,ids,basisLegShare,regions,dimensions};
+ return {bases,ids,regionalNeutral,basisLegShare,regions,dimensions};
 })();
