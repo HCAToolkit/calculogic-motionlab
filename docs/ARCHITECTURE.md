@@ -931,21 +931,27 @@ Issue #49; the adopted direction is the review recorded on that issue. This slic
 
 ## Proposal: live hand filtering, off by default
 
-Classification: Informative. This is a **proposal**, not adopted and not implemented. Nothing in this section describes current behavior. It follows "Offline rotation filtering (One Euro)" (issue #49) and becomes authority for an implementation only once it is independently reviewed and adopted. It authorizes no production default, no acceptance threshold, no interpolation and no change to the solver, the hold policy, the recorder or the clip format.
+Classification: Informative. This is a **proposal**, not adopted and not implemented. Nothing in this section describes current behavior. It follows "Offline rotation filtering (One Euro)" (issue #49). It becomes authority for an implementation only once it is independently reviewed and adopted. Revised after the independent proposal review of `6007c25`; its recommended decisions are recorded below as proposals until adoption. It authorizes no production default, no acceptance threshold, no interpolation and no change to the solver, the hold policy, the recorder or the clip format.
 
-**Current reality.** The filter (`HandPoseFilter`) exists and runs only offline, in the comparison runner. The live path sends the hold policy's output unfiltered: `HandMotionStage` evaluates each hand and applies the hold policy, and when VMC output is connected, `PerceptionApp` retargets that `HandOutput` to Unity and sends it to the bridge. Clip replay runs the same path, VMC output included. App settings aren't persisted between page loads.
+**Current reality.**
+- The filter (`HandPoseFilter`) exists and runs only offline, in the comparison runner, on recorded observations.
+- The live path sends the hold policy's output unfiltered:
+  1. `HandMotionStage` evaluates each hand and applies the hold policy.
+  2. When VMC output is connected, `PerceptionApp` retargets that `HandOutput` to Unity, builds a bridge message and submits it to the bridge client.
+- Clip replay runs the same live path, VMC output included. It decodes the recorded images and runs them through inference again.
+- App settings aren't persisted between page loads.
 
-**Goal.** Let the owner see the filter on the avatar (live, and by replaying clips) for a few candidate parameter sets, toggled against the unfiltered pose. Leave the unfiltered pipeline and every report exactly as they are when filtering is off.
+**Goal.** Let the owner see the filter on the avatar for a few candidate parameter sets, by replaying clips and live, toggled against the unfiltered pose. While filtering is off, the unfiltered pipeline and every report stay exactly as they are.
 
 ### Candidate selection (for testing, not adoption)
 
 The grid above is exploration evidence from seven clips. It can rank sets for testing. It can't validate them.
 
-- **Screening (proposed rule).** Compare sets on three left-hand medians: std ratio (lower), lag (lower) and peak-speed ratio (higher). Leave out a set when another set is at least as good on all three and better on one.
+- **Screening (proposed rule).** Compare sets on three left-hand medians, as reported and at their displayed precision: std ratio (lower), lag (lower) and peak-speed ratio (higher). Set one aside when another set is at least as good on all three and better on one.
   - That leaves 11 of the 20 sets: mc0.5 with `beta` 0.005, 0.02, 0.05 and 0.1; mc1 b0.02 and b0.05; mc2 b0.02, b0.05 and b0.1; mc4 b0.05 and b0.1.
-  - Every `beta` 0 set is screened out. So are mc1 b0.005, mc1 b0.1, mc2 b0.005, mc4 b0.005 and mc4 b0.02.
-  - This is a screen over medians of per-clip values, whose spread between clips is wide. It is not a threshold, and a screened-out set isn't shown to be worse.
-- **Proposed shortlist:** three of the remaining sets, from the strong, middle and light parts of their std-ratio range (0.63–0.88), so the differences are large enough to see. The choice within each part is a judgement, with its reasons and alternatives below, not the output of a rule.
+  - Every `beta` 0 set is set aside, and so are mc1 b0.005, mc1 b0.1, mc2 b0.005, mc4 b0.005 and mc4 b0.02.
+  - The screen narrows what to look at. It is not a threshold, and it doesn't show that a set it puts aside does worse on every recording or under every condition: the medians are of per-clip values whose spread between clips is wide.
+- **Shortlist (decision D1, proposed):** three of the remaining sets, from the strong, middle and light parts of their std-ratio range (0.63–0.88), so the differences are large enough to see. The choice within each part is a judgement, with its reasons and alternatives below. The unfiltered pose is the reference in every comparison.
 
   | Role | Set | Std ratio | Lag ms | Peak speed | Distance p95 ° |
   |---|---|---|---|---|---|
@@ -953,25 +959,60 @@ The grid above is exploration evidence from seven clips. It can rank sets for te
   | Middle | `one-euro-mc1-b0.05-dc1` | 0.78 (0.56–0.92) | 20 (10–25) | 0.72 | 3.90 |
   | Lighter smoothing | `one-euro-mc2-b0.1-dc1` | 0.86 (0.67–0.95) | 15 (5–20) | 0.82 | 2.25 |
 
-  - *Stronger:* mc0.5 b0.02 over mc0.5 b0.005. mc0.5 b0.005 has the lowest std ratio (0.63), but in one clip its lag reaches 165 ms, and its peak speed is 0.36. It is the alternative if the owner wants to see that extreme.
-  - *Middle:* mc1 b0.05 over mc2 b0.02 (0.74; 25 ms, worst 25; peak 0.64) and mc0.5 b0.05 (0.76; 20 ms, worst 30; peak 0.71): its worst-clip lag is as low as either's, and its peak speed is the highest of the three.
-  - *Lighter:* mc2 b0.1 over mc4 b0.05 (0.85; 15 ms, worst 20; peak 0.81), mc0.5 b0.1 (0.83; worst 25) and mc4 b0.1 (0.88; 10 ms, worst 15; peak 0.85). mc4 b0.1 is the most responsive set in the grid, but it changes the window variation least. Whether the lighter end of the test should be the most responsive set or one that still smooths visibly is open decision 1.
-  - The unfiltered pose is the reference in every comparison.
-- **What the shortlist is not:** a choice of default. These lags are measured against the unfiltered channel and come on top of the pipeline's own latency (a median of 52–57 ms of inference per frame in the first recording session; the December clips saved about 15 frames per second). A std ratio below 1 is less variation in estimated low-motion windows, not verified noise removal.
+  Why these three:
+  - *Stronger:* mc0.5 b0.02 over mc0.5 b0.005. mc0.5 b0.005 has the lowest std ratio (0.63), but in one clip its lag reaches 165 ms, and its peak speed is 0.36.
+  - *Middle:* mc1 b0.05 over mc2 b0.02 (0.74; 25 ms, worst 25; peak 0.64) and mc0.5 b0.05 (0.76; 20 ms, worst 30; peak 0.71). Its worst-clip lag is as low as either's, and its peak speed is the highest of the three.
+  - *Lighter:* mc2 b0.1 over mc4 b0.05 (0.85; 15 ms, worst 20; peak 0.81), mc0.5 b0.1 (0.83; worst 25) and mc4 b0.1 (0.88; 10 ms, worst 15; peak 0.85). mc4 b0.1 is the most responsive set in the grid, but it changes the window variation least, so the lighter candidate should still smooth visibly.
+- **What the shortlist is not:** a choice of default.
+  - The lags are measured against the unfiltered channel. They come on top of the pipeline's own latency: a median of 52–57 ms of inference per frame in the first recording session, and the December clips saved about 15 frames per second.
+  - A std ratio below 1 is less variation in estimated low-motion windows, not verified noise removal.
+- **Parameter contract and shortlist (D2, proposed):**
+  - The filter keeps accepting any validated `OneEuroRotationParameters`; the shortlist lives in the application as an experiment configuration.
+  - Shortlist membership is not built into the filtering algorithm, and there is no preset registry.
+  - The first slice's control offers the shortlist only. Free numeric entry and MCP exposure are deferred.
 
 ### Ownership and data flow
 
-- **Filtering is its own stage.** It stays in `motion/hand/filters/` and reads the hold policy's decision, as `HandPoseFilter.update(evaluation, output, timestampMs)` already does. The solver, the hold policy, retargeting and VMC don't learn about filtering.
+- **Filtering is its own stage.** It stays in `motion/hand/filters/` and reads the hold policy's decision, as `HandPoseFilter.update(evaluation, output, timestampMs)` already does. The solver, the hold policy, retargeting, VMC and the bridge don't learn about filtering.
 - **Coordination (proposed).** `HandMotionStage` owns an optional filter.
   - Its snapshot keeps `evaluation` and `output` exactly as now.
-  - It adds, per hand, `filtered: FilteredHandOutput | null`, which is null while filtering is off.
+  - Per hand, it adds `filtered: FilteredHandOutput | null`, which is null while filtering is off.
   - Everything that reads the unfiltered snapshot keeps reading it unchanged: the inspector, `HandMotionView` and the in-app motion-quality collector.
 - **Retargeting input (proposed contract change).** `retargetHandToUnity` reads only the side, the timestamp and each joint's rotation, but it is typed to `SolvedHandPose`.
-  - Proposed: retargeting declares that narrow input, "hand joint rotations", in its own module.
-  - Both `SolvedHandPose` and `FilteredHandPose` already satisfy it, so neither needs converting.
-  - `handPoseMessage` then takes, per hand, the pose to transmit and its output status. Retargeting stays the one place that maps onto Unity.
-- **Transmitted-pose selection (proposed).** `PerceptionApp`'s motion-output listener sends the filtered output when filtering is on, and the hold policy's output when it is off. Making that choice is application coordination, so neither the stage nor the bridge client makes it.
-- **One set of operations (proposed):** `setHandFilter(parameters | null)` on `PerceptionApp`, with app state `handFilter: { status: "off" } | { status: "on"; parameterSetId; parameters }`. The UI calls it now, and MCP can call it later.
+  - Proposed: retargeting declares that narrow input, "hand joint rotations", in its own module. `SolvedHandPose` and `FilteredHandPose` both already satisfy it, so neither needs converting.
+  - The filtered pose is the concrete second consumer that justifies the change. No general pose framework is introduced.
+- **Effective output selection (proposed).** For each hand and frame, the application decides which pose it selects for output (see "Configured mode and effective output"). That decision is application coordination in `PerceptionApp`. The stage and the bridge client don't make it.
+  - `handPoseMessage` takes the selected poses.
+  - Retargeting stays the one place that maps onto Unity.
+- **One set of operations (proposed):** `setHandFilter(parameters | null)` on `PerceptionApp`, with configuration state `handFilter: { status: "off" } | { status: "on"; parameterSetId; parameters }`. The UI calls it now; MCP can call the same operation later.
+
+### Configured mode and effective output
+
+The configured mode (off, or on with a parameter set) is not the pose output for each hand. The two are kept apart.
+
+| Configured mode | Hand condition | Effective output (proposed) |
+|---|---|---|
+| Off | solved or held | unfiltered: the hold policy's output |
+| On | freshly solved | filtered (the first fresh pose after any reset passes through) |
+| On | held, with filtered history | the retained filtered pose |
+| On | held, without filtered history | unfiltered fallback: the hold policy's held pose |
+| Either | released | no pose |
+
+- **Proposed representation:** a small per-hand value, `unfiltered`, `filtered`, `unfiltered-fallback` or `none`, computed with the selection, retained with the snapshot and tested on its own. It is not a general output-routing framework.
+- **The fallback** applies whenever filtering has no history for a held hand: after enabling, after a parameter change, and after a source reset. It ends at that hand's next fresh pose, so a held hand is never released early by a configuration change.
+
+### Output boundaries and status
+
+| Boundary | What MotionLab knows |
+|---|---|
+| 1. Selected pose | the effective output per hand (table above) |
+| 2. Retargeted pose | the selected joint rotations in Unity's convention |
+| 3. VMC message | the bridge message built from them |
+| 4. Transmission | the bridge client's existing status: connected, poses submitted, dropped under backpressure. Delivery to the receiver is unknowable over UDP. |
+| 5. Avatar behavior | not known: what Warudo applies, smooths, keeps or resets is the receiver's behavior |
+
+- **Status (proposed):** the status line reports the configuration and the selected output. Example: "fingers: filter on (`one-euro-mc1-b0.05-dc1`); left filtered, right unfiltered fallback". It never says or implies what the receiver applied, and an unfiltered fallback is never called filtered. The existing bridge-status wording is unchanged.
+- **Release:** a released hand selects no pose, so MotionLab stops supplying that hand, as now. This slice doesn't infer or add any receiver reset.
 
 ### Representations at the output
 
@@ -979,56 +1020,102 @@ The grid above is exploration evidence from seven clips. It can rank sets for te
 |---|---|---|
 | Observations | What the model saw | landmark viewer, recorder: unchanged |
 | Unfiltered solved pose and hold output | The solver's pose and the hold decision | inspector, `HandMotionView`, in-app motion quality: unchanged |
-| Filtered output | `FilteredHandOutput`: solved, held (the last filtered pose) or released | the transmitted pose while filtering is on; a status count |
-| Transmitted pose | What VMC sends: the filtered output when on, the hold output when off | the bridge; the status line names which, and the parameter set |
+| Filtered output | `FilteredHandOutput`: solved, held (the last filtered pose, or none yet) or released | effective output selection |
+| Effective output | The selected pose per hand and its kind | retargeting and the bridge message; status |
 
-The landmark viewer draws observations, never poses, so no viewer shows a filtered pose. Proposed: the status line says "fingers: filtered (`one-euro-mc1-b0.05-dc1`)" or "fingers: unfiltered", so the avatar and the app never disagree silently. Showing filtered angles beside the unfiltered ones is deferred (open decision 4).
+**Viewers (D4, proposed):** `HandMotionView`, the inspector, the landmark viewer and the motion-quality diagnostics stay unfiltered in this slice. Filtered angles and other pose visualization are deferred.
 
-### Lifecycle (proposed)
+### Lifecycle (D3, proposed)
 
-- **Off by default.** Settings aren't persisted, so every page load starts unfiltered. While filtering is off, the transmitted pose is the current one, and tests check that it is byte-for-byte unchanged.
-- **Enable:** a new filter. The first fresh pose of each hand passes through, so turning filtering on causes no jump.
-  - A hand that is held at that moment has no filtered pose yet: `HandPoseFilter` reports it held with no pose. Proposed: that hand transmits the hold output's pose until its next fresh pose, so enabling never releases a held hand early.
-- **Disable:** the filter state is dropped, and the next frame transmits the hold output. The avatar can step by the current filtered-to-unfiltered distance (p95 between 2.25° and 7.37° for the shortlist on the December clips). Proposed: accept that step. Blending it away would be interpolation, which isn't authorized (open decision 3).
-- **Parameter change:** a parameter change is a new filter (a reset), so the same set always gives the same output from the same frames. Passthrough on the next fresh pose, then filtering.
-- **Source start and stop:** reset with `HandMotionStage.reset()`, as the hold policy already is. Nothing carries over between sources.
+| Operation | Filter state |
+|---|---|
+| Page load | filtering off |
+| Enable | fresh filter state |
+| Select different parameters | fresh filter state (replaces the old) |
+| Select identical parameters | no operation: filtering doesn't restart |
+| Disable | filter state discarded |
+| Source start or stop | temporal state reset; the selected configuration is kept |
+
+- **Enabling:** the first fresh pose of each hand passes through, so enabling adds no filter-induced displacement to it. That is all it guarantees: ordinary movement between frames and existing tracking discontinuities still show. A held hand uses the unfiltered fallback until its next fresh pose.
+- **Disabling or switching sets:** on disable, the next frame selects the hold output; on a switch, each hand's next fresh pose passes through, and a held hand uses the unfiltered fallback until then. The avatar can step by the current filtered-to-unfiltered distance: for the shortlist on the December clips, p95 between 2.25° and 7.37°. The step is accepted: blending it away would be interpolation, which isn't authorized.
 - **Holds and discontinuities:** unchanged from the offline contract.
-  - A held hand transmits the last filtered pose without feeding the filter, and a released hand transmits nothing.
+  - A held hand with filtered history keeps the last filtered pose without feeding the filter.
+  - A released hand selects nothing.
   - A missing or degenerate frame resets the filter, so a reacquisition passes through: the filter restarts across a discontinuity and never smooths it. A reacquisition jump stays visible, as it is today.
-- **Time:** the session timeline the filter already uses; invalid timestamps pass through.
-  - The known timestamp bunching after a camera-time gap gives very short intervals. The numerical guard covers them, and the higher speed estimate there means less smoothing, not more.
-  - After the page has been hidden (known limitation), the long interval makes the first step almost a passthrough.
-- **Determinism:** with the same clip, set and hold, replay transmits the same filtered poses, because filter and hold are both timestamp-driven. CPU is the repeatable baseline, as for every replay.
+- **Time:** the filter uses the session timeline, with its existing timestamp-validity rule and resets: an invalid timestamp passes through. No timestamp repair or new timing policy is proposed. Expected tendencies, to be checked rather than assumed:
+  - Very short intervals (the known timestamp bunching after a camera-time gap) raise the speed estimate. That tends to raise the cutoff, so these steps tend to smooth less. The numerical guard restarts any joint whose step isn't finite.
+  - A long interval (for example after the page was hidden, a known limitation) tends to make the next step close to a passthrough.
+  - Neither is a guarantee for every joint and state history.
+
+### Reproducibility
+
+| Path | Input | What is reproducible |
+|---|---|---|
+| Offline comparison | recorded observations | filtered output, exactly: same observations, timestamps, parameters and initial state give the same output (as merged) |
+| Clip replay in the app | recorded images, through inference again | the frame sequence and timestamps. Inference can differ between runs and machines (CPU is the repeatable baseline), so the filtered output is only as repeatable as the observations it receives |
+| Live camera | new images | nothing beyond the filter's own determinism |
+
+Scheduling, transport delivery and Warudo's rendering aren't claimed to be identical between runs on any path. No application-level replay of recorded observations is proposed in this slice.
 
 ### Warudo testing (owner, proposed protocol)
 
-- **Replay first.** The same clip replayed with VMC on, once per candidate and once unfiltered, gives a repeatable side-by-side on the avatar. Then live, toggling between the same sets.
-- **Look for:** finger tremor at rest, slow curls, fast fist open and close, spread, thumb opposition, and the moment of reacquisition. Note responsiveness (does the avatar trail the hand?) and stability separately.
+- **Order:** clip replay first, once per candidate and once unfiltered, for a side-by-side that is as repeatable as replay allows; then live, switching between the same sets. Keep the avatar, the receiver's settings and the other motion sources the same throughout a comparison.
+- **Look for:**
+  - *stability:* finger tremor at rest, resting drift, variation in slow movement;
+  - *responsiveness:* fast gestures, deliberate movement, perceived delay;
+  - *tracking transitions:* holds, releases, occlusion and reacquisition;
+  - *configuration transitions:* enabling, disabling and switching sets during movement and during a hold;
+  - *anatomical appearance:* finger curl, thumb opposition, unexpected rotations;
+  - *runtime cost:* any extra processing time and any effect on frame cadence, from the existing timing and delivery measurements where practical. No new benchmark infrastructure.
 - **Record:** field notes in this document that keep what was seen apart from what is inferred, naming the set and whether it was live or replay. Warudo's own smoothing, if any, is not isolated by this test.
 
-### Independent validation (proposed)
+### Independent validation (D6, proposed protocol)
 
-- **New recordings,** made after the shortlist is fixed and never used to choose parameters. Same configuration as the December clips, fingerprinted in the same way, covering the movements above for both hands where the camera can see them. The owner keeps a note of which movement each clip shows: the manifest doesn't record it, and no clip-format change is proposed.
-- **Evaluation:** the existing runner with `--one-euro` for the shortlisted sets. The measurements reported are fixed before the recordings exist: those of the grid table, per set, plus the comparison report's invariants. No acceptance thresholds, so the result is evidence for a later decision, not the decision.
+- **Recordings:** seven new recordings, made after the shortlist and this protocol are fixed, never used to choose those parameters. Same configuration as the December clips, fingerprinted the same way. Both hands where practicable.
+
+  | Recording | Movement | About |
+  |---|---|---|
+  | V01 | both hands still, fingers relaxed, then spread | 30 s |
+  | V02 | slow finger curls and extensions | 30 s |
+  | V03 | rapid fist opening and closing | 30 s |
+  | V04 | finger spreading and closing | 30 s |
+  | V05 | thumb opposition and individual finger movements | 30 s |
+  | V06 | partial occlusion, disappearance and reacquisition | 45 s |
+  | V07 | natural mixed gestures while talking | 60 s |
+
+  That is about 4 min 15 s in total, and 21 comparisons (7 × 3 sets). The durations are planned coverage, not acceptance thresholds.
+- **Notes outside the clip (D5):** the movement instructions, capture conditions and clip identifiers go in a local experiment note. No recorder or clip-format change. Parameter sets are identified by the comparison reports' own provenance.
+- **Evaluation:** the existing runner with `--one-euro` for the three sets. The measurements reported are fixed now: those of the grid table, per set, plus the comparison report's invariants, kept separately for each hand.
+  - Where a hand's tracking coverage is too small to measure, that is reported, not silently left out.
+  - No acceptance thresholds: the result is evidence for a later decision, not the decision.
+- **Independence safeguard:** if these recordings later influence a parameter adjustment or the shortlist's membership, they become development evidence for that adjustment, and a new independent population is needed to validate it.
 
 ### Staged path (after adoption)
 
-1. **Slice 1 (implementation):** the retargeting input contract; the optional filter in `HandMotionStage` and the `filtered` snapshot field; `setHandFilter` and its state; transmitted-pose selection; the status line; and a default-off control offering the shortlist only.
-   - Tests: output unchanged while off; enable, disable, parameter change and source reset; holds and releases; replay determinism.
+1. **Slice 1 (implementation)**, limited to:
+   - the retargeting input contract;
+   - the optional filter in `HandMotionStage` and the `filtered` snapshot field;
+   - `setHandFilter`, its configuration state and its no-op on identical parameters;
+   - effective output selection, including its kind per hand;
+   - accurate status;
+   - a default-off control offering the shortlist only;
+   - regression and lifecycle tests: output unchanged while off; every row of the two tables above; holds, releases and the fallback; the timing tendencies above.
 2. Owner testing in Warudo, recorded as field observations.
-3. Independent validation recordings and their comparison reports.
+3. The validation recordings and their comparison reports.
 4. A separate decision, with its own review, on any default or threshold.
 
-### Open decisions
+### Decisions (proposed by the review, pending adoption)
 
-1. Shortlist membership: whether mc0.5 b0.005 replaces mc0.5 b0.02 as the strongest set, and whether mc4 b0.1 replaces mc2 b0.1 as the lightest.
-2. Parameter control: shortlist only (proposed), or free numeric entry as well.
-3. The step on disabling or switching sets: accept it (proposed), or blend it, which is interpolation and needs its own authorization.
-4. Whether slice 1 shows filtered angles beside the unfiltered ones in `HandMotionView`, or only names the transmitted pose (proposed).
-5. Whether the live filter setting should ever be recorded with a clip. Proposed: not now. It would be a clip-format change, and a clip's observations let the comparison reproduce any set.
-6. The validation recording protocol: movements, durations and number of clips.
+| | Decision |
+|---|---|
+| D1 | The three candidates above, for experimentation only, always against the unfiltered reference |
+| D2 | Shortlist-only control; the filter's parameter contract stays independent of the shortlist |
+| D3 | The transition steps are accepted, with no blending; identical parameters are a no-op |
+| D4 | Viewers and diagnostics stay unfiltered; filtered angles deferred |
+| D5 | No recorder or clip-format change; external experiment notes |
+| D6 | The seven-recording validation protocol above |
 
-**Not in this proposal:** a production default, acceptance thresholds, interpolation or blending, landmark filtering, solver, hold-policy, recorder or clip-format changes, an in-app filter comparison report, and conclusions about the right hand.
+**Not in this proposal:** a production default, acceptance thresholds, interpolation or blending, landmark filtering, solver, hold-policy, recorder or clip-format changes, a provider registry, a general motion or output-routing framework, an in-app filter comparison report, free numeric parameter entry, MCP exposure, and conclusions about the right hand.
 
 ## Deferred on purpose
 
