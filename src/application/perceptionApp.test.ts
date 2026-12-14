@@ -8,6 +8,7 @@ import { analyzeRecordedClip, prepareRecordedClip } from "./offline-motion-quali
 import type { RecorderResult } from "../recording/clipRecorder";
 import { handPoseMessage } from "../integrations/vmc/handPoseMessage";
 import { HAND_FILTER_SHORTLIST } from "./hand-filter-shortlist.knowledge";
+import { currentSelection } from "./effective-hand-output.logic";
 import { DEFAULT_VMC_BRIDGE_URL, PerceptionApp, type ClipRecorderLike, type PerceptionAppDependencies } from "./perceptionApp";
 
 function fakeRecorder(onFinish: () => void = () => {}, finishResult: Pick<RecorderResult, "status" | "failure"> = { status: "complete" }): ClipRecorderLike & { captured: number; aborted: boolean } {
@@ -927,7 +928,7 @@ describe("PerceptionApp live hand filter", () => {
       expect(plain.app.handMotion.latest!.hands.left.filtered).toBeNull();
     }
     expect(toggled.bridge.sent).toEqual(plain.bridge.sent);
-    expect(plain.app.handOutputSelection).toEqual({ left: "unfiltered", right: "none" });
+    expect(plain.app.handOutputSelection).toMatchObject({ left: "unfiltered", right: "none" });
   });
 
   it("on: the first fresh pose passes through, then the filtered pose is sent, not the unfiltered one", async () => {
@@ -937,7 +938,7 @@ describe("PerceptionApp live hand filter", () => {
     expect(app.handOutputSelection).toBeNull();
     await camera.push(makeFrame(1));
     expectPassedThrough(lastSent(bridge), unfilteredMessage(app));
-    expect(app.handOutputSelection).toEqual({ left: "filtered", right: "none" });
+    expect(app.handOutputSelection).toMatchObject({ left: "filtered", right: "none" });
     await camera.push(makeFrame(2));
     expect(lastSent(bridge)).toEqual(filteredMessage(app));
     expect(lastSent(bridge)).not.toEqual(unfilteredMessage(app));
@@ -1003,7 +1004,7 @@ describe("PerceptionApp live hand filter", () => {
     app.setHandFilter(null);
     expect(app.state.getState().handFilter).toEqual({ status: "off" });
     await camera.push(makeFrame(3));
-    expect(app.handOutputSelection).toEqual({ left: "unfiltered", right: "none" });
+    expect(app.handOutputSelection).toMatchObject({ left: "unfiltered", right: "none" });
     expect(lastSent(bridge)).toEqual(unfilteredMessage(app));
   });
 
@@ -1023,6 +1024,31 @@ describe("PerceptionApp live hand filter", () => {
     // A later, valid timestamp: only the reset explains the passthrough, not the timestamp rule.
     await cameras[1]!.push(makeFrame(3));
     expect(app.handMotion.latest!.hands.left.filtered).toMatchObject({ status: "solved", pose: { passedThrough: true } });
+  });
+
+  it("a selection sampled before a configuration change or a source reset is not current afterwards", async () => {
+    const { app, camera, cameras } = await connected();
+    app.setHandFilter(MIDDLE);
+    await camera.push(makeFrame(1));
+    const beforeSwitch = app.handOutputSelection;
+    expect(currentSelection(beforeSwitch, app.handOutputSelectionEpoch)).toMatchObject({ left: "filtered" });
+
+    app.setHandFilter(STRONGER);
+    expect(currentSelection(beforeSwitch, app.handOutputSelectionEpoch)).toBeNull();
+    await camera.push(makeFrame(2));
+    const afterSwitch = app.handOutputSelection;
+    expect(currentSelection(afterSwitch, app.handOutputSelectionEpoch)).toMatchObject({ left: "filtered" });
+
+    await app.stopSource();
+    camera.stop();
+    await flush();
+    expect(currentSelection(afterSwitch, app.handOutputSelectionEpoch)).toBeNull();
+
+    await app.startCamera();
+    await flush();
+    await cameras[1]!.push(makeFrame(3));
+    expect(currentSelection(afterSwitch, app.handOutputSelectionEpoch)).toBeNull(); // the old source's sample stays stale
+    expect(currentSelection(app.handOutputSelection, app.handOutputSelectionEpoch)).toMatchObject({ left: "filtered" });
   });
 
   it("refuses invalid parameters without changing the configuration", async () => {

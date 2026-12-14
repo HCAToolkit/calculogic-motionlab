@@ -27,10 +27,9 @@ import { isClipStorageSupported, pickDirectory } from "../recording/clipStorage"
 import { handPoseMessage } from "../integrations/vmc/handPoseMessage";
 import { VmcBridgeClient, type VmcBridgeStatus } from "../integrations/vmc/vmcBridgeClient";
 import type { AppState, ViewerOptions, ViewerOptionsChange } from "./appState";
-import { selectHandOutput, type HandOutputSelectionKind } from "./effective-hand-output.logic";
+import { selectHandOutput, type HandOutputSelectionSample } from "./effective-hand-output.logic";
 import { HandMotionStage } from "./handMotionStage";
 import { oneEuroParameterSetId, type OneEuroRotationParameters } from "../motion/hand/filters/filtered-hand-pose.contracts";
-import type { BodySide } from "../perception/observations/landmarkObservations";
 import { DEFAULT_COLLECTION_LIMIT, HandMotionQualityCollector, type CollectionLimit } from "../diagnostics/hand-motion-quality.logic";
 import {
   motionQualityReport,
@@ -123,8 +122,10 @@ export class PerceptionApp {
   readonly state: StateStore<AppState>;
   readonly pipeline: PerceptionPipeline;
   readonly handMotion = new HandMotionStage();
-  /** Each hand's effective output kind on the last processed frame; null until a frame is processed after a reset or a configuration change. */
-  private lastSelection: Readonly<Record<BodySide, HandOutputSelectionKind>> | null = null;
+  /** Advances on every configuration change and hand-stage reset: the selections made before it no longer describe the output. */
+  private selectionEpoch = 0;
+  /** Each hand's effective output kind on the last processed frame of the current epoch; null until one is processed. */
+  private lastSelection: HandOutputSelectionSample | null = null;
   private vmcBridge: VmcBridgeLike | null = null;
   private recorder: ClipRecorderLike | null = null;
   private unsubscribeRecorder: (() => void) | null = null;
@@ -173,7 +174,7 @@ export class PerceptionApp {
       const snapshot = this.handMotion.process(perception);
       const left = selectHandOutput(snapshot.hands.left);
       const right = selectHandOutput(snapshot.hands.right);
-      this.lastSelection = { left: left.kind, right: right.kind };
+      this.lastSelection = { epoch: this.selectionEpoch, left: left.kind, right: right.kind };
       if (this.state.getState().vmcOutput.status !== "connected") return;
       const message = handPoseMessage([left, right].map((selected) => (selected.kind === "none" ? null : selected.pose)));
       if (message) this.vmcBridge?.send(message);
@@ -775,7 +776,7 @@ export class PerceptionApp {
       return this.fail(`Hand filter not changed: ${message(error)}`);
     }
     if (!this.handMotion.configureFilter(parameters)) return;
-    this.lastSelection = null;
+    this.startSelectionEpoch();
     this.state.update({
       handFilter: parameters && parameterSetId ? { status: "on", parameterSetId, parameters: { ...parameters } } : { status: "off" },
     });
@@ -783,18 +784,30 @@ export class PerceptionApp {
 
   /**
    * Each hand's effective output kind on the last processed frame:
-   * unfiltered, filtered, unfiltered-fallback or none. The selected pose, not
-   * what was transmitted or what the receiver applied. Null when no frame has
-   * been processed since the source started or stopped or the filter changed.
+   * unfiltered, filtered, unfiltered-fallback or none, stamped with its epoch.
+   * The selected pose, not what was transmitted or what the receiver applied.
+   * Null when no frame has been processed since the source started or stopped
+   * or the filter changed. A reader that samples it later checks the sample
+   * against handOutputSelectionEpoch (currentSelection).
    */
-  get handOutputSelection(): Readonly<Record<BodySide, HandOutputSelectionKind>> | null {
+  get handOutputSelection(): HandOutputSelectionSample | null {
     return this.lastSelection;
+  }
+
+  /** The current selection epoch. It changes together with an app-state update (configuration or source), so a render reads the epoch that matches the state it shows. */
+  get handOutputSelectionEpoch(): number {
+    return this.selectionEpoch;
+  }
+
+  private startSelectionEpoch(): void {
+    this.selectionEpoch++;
+    this.lastSelection = null;
   }
 
   /** Clears the hand stage's temporal state (the filter's configuration is kept) and the retained selection. */
   private resetHandMotion(): void {
     this.handMotion.reset();
-    this.lastSelection = null;
+    this.startSelectionEpoch();
   }
 
   // ---- errors ---------------------------------------------------------------

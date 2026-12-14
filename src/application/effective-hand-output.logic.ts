@@ -29,6 +29,24 @@ export type EffectiveHandOutput =
   | { readonly kind: "none" };
 
 /**
+ * Each hand's selection kind on one processed frame, stamped with the
+ * selection epoch it was made in. The epoch changes on every configuration
+ * change and every hand-stage reset (source start or stop), so a sample read
+ * later, at a sampling rate, can be checked against the current epoch: a
+ * sample from another configuration or source is never shown as current.
+ */
+export interface HandOutputSelectionSample {
+  readonly epoch: number;
+  readonly left: HandOutputSelectionKind;
+  readonly right: HandOutputSelectionKind;
+}
+
+/** The sample if it was made in the current epoch, otherwise null (nothing selected yet under the current configuration and source). */
+export function currentSelection(sample: HandOutputSelectionSample | null, currentEpoch: number): HandOutputSelectionSample | null {
+  return sample !== null && sample.epoch === currentEpoch ? sample : null;
+}
+
+/**
  * `filtered` is null while filtering is off. The filter decides solved, held
  * and released from the same hold output, so the two agree on the status;
  * the hold output decides release either way.

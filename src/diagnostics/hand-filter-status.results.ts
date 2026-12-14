@@ -1,22 +1,24 @@
 import type { HandFilterState, VmcOutputState } from "../application/appState";
-import type { HandOutputSelectionKind } from "../application/effective-hand-output.logic";
-import type { BodySide } from "../perception/observations/landmarkObservations";
+import { currentSelection, type HandOutputSelectionKind, type HandOutputSelectionSample } from "../application/effective-hand-output.logic";
 
 /**
  * Status wording for live hand filtering (docs/ARCHITECTURE.md, "Output
  * boundaries and status"). It reports the configured mode and each hand's
  * selected pose, nothing further down the output path: not what the bridge
  * delivered, and never what the receiver applied. An unfiltered fallback is
- * never called filtered.
+ * never called filtered. A sampled selection from an earlier configuration or
+ * source (another epoch) is not shown with the current configuration.
  *
  * Null while filtering is off, so the status line is unchanged then.
  */
 export function describeHandFilter(
   filter: HandFilterState,
-  selection: Readonly<Record<BodySide, HandOutputSelectionKind>> | null,
+  sample: HandOutputSelectionSample | null,
+  currentEpoch: number,
   vmcOutput: VmcOutputState,
 ): string | null {
   if (filter.status === "off") return null;
+  const selection = currentSelection(sample, currentEpoch);
   const configured = `Fingers: filter on (${filter.parameterSetId})`;
   const selected = selection
     ? `selected pose: left ${SELECTION_WORDING[selection.left]}, right ${SELECTION_WORDING[selection.right]}`

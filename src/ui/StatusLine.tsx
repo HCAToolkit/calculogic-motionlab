@@ -15,7 +15,8 @@ export function StatusLine() {
   const vmcActivity = useSampled(useCallback(() => app.vmcOutputActivity, [app]), 2);
   const vmcStatus = describeVmcOutput(vmcOutput, source, vmcActivity);
   const selection = useSampled(useCallback(() => app.handOutputSelection, [app]), 4);
-  const handFilterStatus = describeHandFilter(handFilter, selection, vmcOutput);
+  // The epoch is read at render, beside the state it belongs to; a sample from an earlier epoch is not shown.
+  const handFilterStatus = describeHandFilter(handFilter, selection, app.handOutputSelectionEpoch, vmcOutput);
 
   const sourceText = (() => {
     switch (source.status) {
