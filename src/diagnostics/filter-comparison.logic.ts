@@ -95,7 +95,7 @@ export function toUnfilteredBranch(valueDeg: number, referenceDeg: number): numb
 export const PERIODIC_CHANNEL_KEYS: ReadonlySet<string> = new Set(HAND_CHANNELS.filter((c) => c.component === "flexion").map((c) => c.key));
 
 /** One hand's frame in both versions, from the stage's snapshot and the filter's output for it. */
-export function comparisonHandFrame(hand: HandMotionSnapshot["hands"][BodySide], filtered: FilteredHandOutput): ComparisonHandFrame {
+export function comparisonHandFrame(hand: Pick<HandMotionSnapshot["hands"][BodySide], "evaluation" | "output">, filtered: FilteredHandOutput): ComparisonHandFrame {
   const unfiltered = handFrameOf(hand);
   const { evaluation } = hand;
   if (evaluation.status !== "solved" || filtered.status !== "solved") {
