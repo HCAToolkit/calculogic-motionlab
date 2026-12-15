@@ -617,16 +617,19 @@ The owner's first session after live hand filtering merged (#57), with Warudo, O
 
 ### E8: reduced-workload recording (15 December 2026)
 
-This is the controlled recording that investigation B asked for, made after the owner restarted the computer. It is a **healthy reduced-workload baseline**. It is not a single-variable comparison with E1–E7, and it is not an acceptance threshold. Derived statistics only.
+This is the reduced-workload recording that investigation B asked for, made after the owner restarted the computer. It is a **healthy reduced-workload baseline**, and like E1–E7 it is exploratory evidence, not a D6 validation recording. It is not a single-variable comparison with E1–E7, and it is not an acceptance threshold. Derived statistics only.
 
 **Configuration (recorded in the manifest):** the same as E1–E7. 640×360 live camera, `source-capture` timestamps, Holistic GPU with a verified model hash and face blendshapes, JPEG 0.92, clip v2, four persistence slots, 20 outstanding frames.
 
 **Conditions (owner's account):**
 - Warudo and OBS fully closed.
-- MotionLab visible throughout.
 - 13 browser tabs open.
-- The VMC bridge not started.
 - Recorded after the computer was restarted.
+
+**Requested but not confirmed by the owner:**
+- MotionLab visible throughout. This is consistent with the absence of delivery stops, but that doesn't confirm it.
+- The VMC bridge not started.
+- `main` pulled before starting. The clip doesn't record the MotionLab revision.
 
 **Observed** (from the manifest and `raw-observations.jsonl`):
 
@@ -636,7 +639,7 @@ This is the controlled recording that investigation B asked for, made after the 
 
 - The recorder kept up. Queue wait was at most 0.1 ms, and the largest interval between saved frames was 144 ms. The median interval was 64.1 ms, the same as in every December baseline clip.
 - The camera delivered about 15 frames per second, as in December, not the 24–30 of E1–E7.
-- The inference median was 33 ms, not 52–59 ms.
+- The inference median was 33 ms, not 52–59 ms. This is a measured result in its own right, separate from the encoding stage's. Nothing here establishes that the two have a common cause, so baseline records keep measurements across the whole pipeline, not the encoder's alone.
 
 **Conditions that changed from E1–E7.** None of these is isolated:
 - the computer was restarted, after about three days of uptime (owner's estimate);
@@ -1260,11 +1263,13 @@ Visibility and window occlusion are contextual evidence for a stall, not freshne
 What happens today when frames resume after a delivery gap. Established code behavior is kept apart from predictions that haven't been tested for long gaps.
 
 **Established in code and tests:**
-- **Timeline.** A gap is not a reset. The source session continues: frame indices continue, `source-capture` timestamps keep the camera's timeline, and the first frame after the gap reports the missed frames in `missedSincePrevious`. The recorder records them as `sourceMissedBefore`.
+- **Timeline.** A gap is not a reset. The source session continues: frame indices continue, `source-capture` timestamps keep the camera's timeline, and the first frame after the gap reports the missed frames in `missedSincePrevious`. The recorder records them as `sourceMissedBefore`. When camera capture time returns after a gap, timestamps can bunch together (known debt "Timeline bunching"). The very short intervals that follow are the filter case measured once under "Live hand filtering, off by default" ("Time").
 - **Hold.** The hold policy runs only when a frame is processed (`HandHoldPolicy.update`). On the first frame after a gap:
-  - a freshly solved hand replaces the held pose at once, with no smoothing;
+  - a freshly solved hand replaces the held pose at once at the hold policy's boundary. The hold policy doesn't smooth. What is sent with filtering on is decided by the filter, as described next;
   - a hand that isn't solved is released at once, because its age then exceeds `holdMs` (400 ms by default).
-- **Filter.** Missed frames lengthen the elapsed time Δt; they don't reset the filter (`hand-pose-filter.logic.ts`, tested for a few missed frames). A hand that wasn't freshly solved resets its filter state, and its first fresh pose passes through unfiltered.
+- **Filter (with filtering on).** The filter reads the hold policy's decision and changes neither the decision nor the solver's pose:
+  - Missed frames lengthen the elapsed time Δt and don't reset the filter (`hand-pose-filter.logic.ts`, tested for a few missed frames). So a hand that was freshly solved on the last frame before a gap and again on the first frame after it is filtered from its old state across the whole gap.
+  - A hand that wasn't freshly solved resets its filter state, and its first fresh pose passes through unfiltered.
 - **Source end.** When the source ends, `PerceptionApp` clears hand state, and the status line says nothing is being sent.
 
 **Predicted from the formula, not tested for long gaps:**
@@ -1286,7 +1291,7 @@ Derived from the code at `main` `6bb55fb`, per module and responsibility. It let
 | Offline analysis | `application/offline-*.logic.ts`, the `diagnostics/*.logic.ts` and `*.results.ts` modules |
 | VMC message encoding | `integrations/vmc/` (`vmcMessages.ts`, `osc.ts`, `handPoseMessage.ts`, `bridgeProtocol.ts`) |
 
-**Runtime-adaptable responsibilities.** Each is reached through a portable interface, and its implementation depends on the host:
+**Runtime-adaptable responsibilities.** Each is reached through an existing extraction seam: an interface or injection point that separates it from its current implementation. A seam is not necessarily a host-neutral contract. Several name browser types today, as the last column shows: `CapturedFrame.image`, and `FileSystemDirectoryHandle` in `PerceptionApp`'s dependencies and the recorder. No interface change is proposed here:
 
 | Responsibility | Interface or seam | Current dependency |
 |---|---|---|
@@ -1373,9 +1378,9 @@ Performance problems can be intermittent and can depend on the environment. So h
 | CPU, GPU and memory load | *unknown* | *unknown* |
 | Browser tabs | 16–18 *(estimate)* | 13 *(reported)* |
 | Warudo, OBS | running *(reported)*; OBS recording state *unknown* | closed *(reported)* |
-| MotionLab visibility | E6 visible throughout; E7 varied *(reported)* | visible throughout *(reported)* |
-| VMC bridge | *unknown* (the session was a Warudo test) | not started *(reported)* |
-| MotionLab revision | after #57 merged *(reported)*; commit *unknown* | `main` pulled before recording *(reported)*; commit not recorded |
+| MotionLab visibility | E6 visible throughout; E7 varied *(reported)* | visible throughout was requested, not confirmed; no delivery stops *(derived)* |
+| VMC bridge | *unknown* (the session was a Warudo test) | *unknown*: not starting it was requested, not confirmed |
+| MotionLab revision | *unknown*: the session tested #57's filter sets, so #57 or later | *unknown*: pulling `main` was requested, not confirmed; the clip doesn't record it |
 | Configuration | December configuration *(recorded)* | the same *(recorded)* |
 | Camera rate | 24–30 per s (E6 24.7) *(derived)* | 15.1 per s *(derived)* |
 | Saved rate | 2.6–6.6 per s (E6 3.8) *(derived)* | 15.0 per s *(derived)* |
@@ -1422,7 +1427,7 @@ This proposal does not authorize:
 - production filter defaults;
 - filter parameter work.
 
-The exploratory clips E1–E7 stay exploratory.
+The exploratory clips E1–E8 stay exploratory. None is a D6 validation recording.
 
 ## Deferred on purpose
 
