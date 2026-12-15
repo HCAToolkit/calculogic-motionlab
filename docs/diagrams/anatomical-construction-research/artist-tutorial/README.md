@@ -141,35 +141,90 @@ An opt-in study in the Central body forms lesson that builds the outline from th
 **Masses (layer 2).**
 - **Neck mass:** the existing neck reference ellipse.
 - **Shoulder mass:** the shared shoulder definition (`body/shoulder-construction.logic.js`) applied to the standing side: anchored by its proximal tip on the shoulder joint's boundary, on the upper-arm axis, with the arm study's default dimensions. The arm study's bent pose is not used.
-- **Trapezius mass** (mass hypothesis only): an ellipse whose axis runs from the neck base to the shoulder joint centre, with a study-local half-width in neck half-widths.
+- **Trapezius mass** (mass and combination hypotheses): an ellipse whose axis runs from the neck base to the shoulder joint centre, with a study-local half-width in neck half-widths.
 
 **Relationships (layer 3).**
 - **Head–neck tangent.** The neck side is the tangent from the neck root to the neck mass, then the neck mass's boundary down from that tangency. Where the neck is no wider than the jaw, the tangency is the neck's widest point and the side is vertical. Where it is wider (a small head on a large body unit), the tangent reaches the neck mass above its widest point.
+- **What a transition has.** A transition between two forms is described by four separate things:
+  - its *attachments*, where it leaves each form;
+  - its *extent*, how far along the neighbouring boundaries it spreads;
+  - its *curvature*, how it bends within that extent;
+  - its *arc length*, which is measured and never set.
+- **Why extent needed its own construction.** In the first construction of this slice, the conic's endpoints were the attachments. Extent and attachment were then one quantity: spreading the transition meant moving its attachments. Arc length followed from attachments and curvature, so a length control would have duplicated them. The study now uses a bounded alternative:
+  - *Rails:* from each attachment, the form's tangent continues to the corner where the two tangents meet.
+  - *Fillet:* a conic tangent to both rails replaces the corner. The extent e (0–1) places the fillet's ends on the rails: e = 0 keeps the corner, and e = 1 spans from attachment to attachment, which is the first construction.
+  - The attachments, the extent and the curvature are each adjusted without moving the others. No arc-length control was added, and no other mass is reshaped.
 - **Trapezius hypothesis.** The trapezius is studied as a hypothesis, not assumed. Each hypothesis is a candidate contour from the neck root to the shoulder mass's lateral side, where the upper-arm outline would continue:
-  - *Transition:* no trapezius mass. The contour leaves the neck side at an attachment and joins the shoulder mass at another, along a conic (a rational quadratic) that is tangent to both. Its weight is the transition's curvature: 0 is the straight chord, with a corner at each attachment; larger weights bend it toward the corner where the two tangents meet. The attachment on the neck side runs from the neck mass's widest point (0) up to the neck root (1). It cannot go lower, because below the widest point the neck boundary already turns inward and no curve tangent to both masses could leave from there. The attachment on the shoulder mass runs from its proximal tip (0) to its medial side (1). The transition's length follows from the two attachments and the curvature; it is reported, not set.
+  - *Transition:* no trapezius mass. The contour leaves the neck side at an attachment and joins the shoulder mass at another, by the rails and the fillet above. The fillet is a conic (a rational quadratic) whose weight is the curvature: 0 is a straight line between the fillet's ends, with a corner at each; larger weights bend it toward the corner. The neck attachment runs from the neck mass's widest point (0) up to the neck root (1). Below the widest point, the neck boundary already turns inward. The shoulder attachment runs from the mass's proximal tip (0) to its medial side (1).
   - *Mass:* the contour follows the neck, trapezius and shoulder mass boundaries and turns where they cross.
-  - *Combination* (transitions joining a trapezius mass) is not constructed in this slice. The two built candidates are the evidence for deciding whether it is needed.
+  - *Combination:* the same trapezius mass, joined to the neck side and to the shoulder mass by transitions at the two crossings. Each transition has a fillet tangent to both boundaries. Its extent is a share of the neighbouring boundaries:
+    - on the neck side, the path from the crossing up to the neck root;
+    - on the trapezius, half of its retained arc for each junction;
+    - on the shoulder mass, its arc from the crossing up to the mass's proximal tip.
+  - The combination's attachments are the crossings, so they follow the masses. Extent 0 is the mass hypothesis exactly. The combination shares the transition's extent and curvature inputs and the mass hypothesis's trapezius half-width; it has no attachments of its own to adjust.
+- **Limitation of a construction.** Where the two tangents do not meet ahead of the transition, this construction (a conic tangent to both) cannot connect the boundaries there. The status says so and adds that another kind of curve is not ruled out. It is a limitation of this construction, not a proof that no tangent curve exists.
 - **Overlap and containment.** The shoulder mass's containment of its joint is reported as in the arm study. Every candidate piece is checked against the forms it is not drawn on: a piece that passes inside another form makes its candidate unresolved.
 
 **Stages.** `body/neck-shoulder-construction.logic.js` (`NeckShoulderConstruction`) keeps the limb studies' stages without the two-segment chain. It uses the shared primitives (`LimbConstruction`'s shape evaluation, anchoring, seating and boundary crossings) and the shared shoulder:
 1. **Construction** (`construct`): references and masses for one side.
-2. **Relationships** (`relate`): for each hypothesis, its candidate pieces, attachments, tangents (and the transition's control point), crossings, the turn at every join, and every relationship that does not resolve.
-3. **Selection** (`select`): the chosen hypothesis's candidate is the contour when it resolves. *Neutral* leaves both candidates unresolved, and a chosen candidate that does not resolve is drawn as unresolved, never as the contour.
+2. **Relationships** (`relate`): for each hypothesis, its candidate pieces, attachments, tangents and corners, crossings, the turn at every join, the measured lengths, and every relationship that does not resolve. Whether a candidate resolves is decided here.
+3. **Selection** (`select`): selection never changes whether a candidate resolved.
+   - A chosen candidate that resolves is the contour. A chosen candidate that does not resolve is drawn as unresolved, never as the contour.
+   - *Neutral* selects none. Resolved candidates are offered for comparison: dashed, coloured by hypothesis, and marked "resolved, not selected". Only candidates that do not resolve are drawn and reported as unresolved.
 
 `resolve` keeps both sides' last constructions, so a change of hypothesis or layers reuses them. Nothing is derived while none of the study's layers is visible.
 
-**Reported, never corrected.** A relationship that does not resolve is named in the status and the candidate stays unresolved. No input is corrected, and no other form is reshaped to make it resolve. The transition inputs never change a mass, and the trapezius half-width never changes the transition. Legitimate downstream resolution does change with them: the contour, the attachments that follow from the masses, and the reported length and turns.
+**Reported, never corrected.** A relationship that does not resolve is named in the status and the candidate stays unresolved. No input is corrected, and no other form is reshaped to make it resolve. The transition inputs never change a mass. The trapezius half-width never changes the transition hypothesis. Legitimate downstream resolution does change with them: the contour, the attachments that follow from the masses, and the reported lengths and turns.
 
 **Layers and inputs.**
-- **Layers:** derived joint reference (the shoulder joint the study uses), study masses, attachment points and references (neck root, head–neck tangency, the shoulder end and the transition's attachments), attachment tangents and the transition's control point, intersections (the mass hypothesis's crossings), retained boundary arcs, the derived exterior contour, and unresolved candidates. Segments carry `data-segment`, `data-relationship` and, when unresolved, `data-candidate`.
-- **Inputs:** the **Derived study** panel holds the trapezius hypothesis (default neutral), neck attachment (0.25), shoulder attachment (0), transition curvature (1) and trapezius half-width (0.5). They are view state, kept per lesson and not saved. Mass dimensions come from the existing controls: Neck mass scale and neck width, Shoulder mass scale (Arm forms lesson) and the shoulder span. In this lesson, `trapezius` and `shoulderCurve` are labeled "existing outline only": they shape the existing curves, and the study does not read them.
+- **Layers:**
+  - derived joint reference (the shoulder joint the study uses);
+  - study masses;
+  - attachment points and references (neck root, head–neck tangency, the shoulder end, the attachments and the transitions' ends);
+  - attachment tangents and corners (the rails and the combination's control polygons);
+  - intersections (the crossings);
+  - retained boundary arcs;
+  - the derived exterior contour;
+  - candidates for comparison (resolved, not selected);
+  - unresolved candidates.
 
-**What it shows.** Measured with the default inputs:
-- *Transition.* At the default proportions the transition is smooth at every join, 2.12 long over a chord of 1.95. Every basis, the legacy construction and the body unit at 0.4 and 1.8 resolve it, with lengths 1.07–1.16 times the chord. Toward the shoulder mass's medial side, the shoulder tangent turns toward the neck side's direction: the tangents' corner moves far below and the transition dips (length 5.25 at 0.5, 23.1 at 0.8). From 0.9 the tangents no longer meet and the transition is unresolved.
-- *Mass.* The mass candidate resolves in the same cases, but it always turns sharply where the forms cross: 98°–144° at the neck and 67°–79° at the shoulder across the bases (143.1° and 77.7° at the default proportions). A trapezius half-width of 1.2 neck half-widths crosses the neck above the reach of its side, and the candidate is unresolved.
-- *Evidence so far.* A smooth neck-to-shoulder line comes from the transition hypothesis without any trapezius mass. A trapezius mass alone produces two corners that the artistic reference does not show, which points toward a transition or a combination rather than a mass alone. This is recorded as evidence, not a decision; the hypothesis stays open for review.
+  Segments carry `data-segment`, `data-relationship` and `data-candidate`; compared pieces carry `data-comparison`, unresolved ones `data-unresolved`.
+- **Inputs:** the **Derived study** panel holds:
+  - the trapezius hypothesis (neutral, transition, mass or combination; default neutral);
+  - neck attachment (0.25) and shoulder attachment (0);
+  - transition extent (0.6) and transition curvature (1);
+  - trapezius half-width (0.5).
 
-**Not built in this slice:** the combination hypothesis, integration into the combined character, saved transition parameters, a general transition framework, the torso below the shoulder, curriculum changes and artistic refinement (layer 5).
+  They are view state, kept per lesson and not saved. Mass dimensions come from the existing controls: Neck mass scale and neck width, Shoulder mass scale (Arm forms lesson) and the shoulder span. In this lesson, `trapezius` and `shoulderCurve` are labeled "existing outline only": they shape the existing curves, and the study does not read them.
+
+**What it shows.** Measured with the classical default proportions, right side, unless stated:
+- *Transition.* Chord between the attachments 1.95. The table gives the arc length from attachment to attachment and the fillet's length for each extent:
+
+  | Extent | Arc length | Fillet length | Joins |
+  |---|---|---|---|
+  | 0 | 2.53 | 0 | one corner |
+  | 0.3 | 2.41 | 0.64 | smooth |
+  | 0.6 (default) | 2.29 | 1.27 | smooth |
+  | 1 | 2.12 | 2.12 | smooth |
+
+  Curvature at the default extent: 0 gives 2.18, 2.5 gives 2.38, with the fillet's ends unchanged. Toward the shoulder mass's medial side, the shoulder tangent turns toward the neck side's direction. The corner moves far below and the transition dips: 7.04 at shoulder attachment 0.5 and 32.3 at 0.8. From 0.9 the tangents do not meet, and this construction cannot connect them.
+- *Mass.* It always turns sharply where the forms cross: 143.1° at the neck and 77.7° at the shoulder at the default proportions, and 98°–144° and 67°–79° across the bases. Contour length 4.06. A trapezius half-width of 1.2 neck half-widths crosses the neck above the reach of its side, and the candidate is unresolved.
+- *Combination.* With the same masses as the mass candidate, any extent above 0 is smooth at every join: length 3.79 at extent 0.3, 3.66 at 0.6 and 3.50 at 1. At extent 0 it is the mass candidate (4.06, the same corners). It is unresolved where the mass candidate is, and at half-width 1.2.
+- *Sweep.* 16 constructions (the 15 bases and the legacy construction) × both sides × body unit 0.01, 0.05, 0.4, 1, 1.8, 20 and 1e7: 224 configurations with default study inputs.
+
+  | Candidate | Resolved | Unresolved at 20 | Unresolved at 1e7 |
+  |---|---|---|---|
+  | Transition | 172 / 224 | 22 | 30 |
+  | Mass | 172 / 224 | 22 | 30 |
+  | Combination | 162 / 224 | 30 | 30 |
+
+  - Every configuration from 0.01 to 1.8 resolves for all three.
+  - All three candidates are unresolved in 22 configurations at 20 and 30 at 1e7 for one cause: the jaw's neck root lies within the neck mass, so no head–neck tangent exists. Only the legacy construction resolves at 1e7.
+  - The combination is unresolved in 8 more configurations at 20, where the neck side's tangent and the trapezius mass's tangent do not meet ahead of the transition (the limitation above). Only the legacy construction resolves the combination at 20.
+  - The largest turn at a smooth join is 4.2e-12° for the transition and 1.9e-11° for the combination.
+- *Evidence so far.* The mass candidate's sharp corners count against using the intersecting boundaries alone as the contour. They do not count against a trapezius mass: joined by transitions, the same mass gives a smooth contour. The transition hypothesis does too, with no trapezius mass. Which hypothesis the combined character should use is not decided here; the comparison is recorded for review.
+
+**Not built in this slice:** integration into the combined character, saved transition parameters, a general transition framework, the torso below the shoulder, curriculum changes and artistic refinement (layer 5).
 
 ## Reproduce
 
