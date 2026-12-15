@@ -585,6 +585,36 @@ A few frames were *degenerate* (a hand detected but not solvable): left 10 in cl
 - A filter cannot be judged on the right hand. It also cannot address tracking discontinuities: a held or released hand and a reacquisition jump are separate problems from variation within a segment, owned by the hold policy and by reliability work. A filter must restart, not smooth, across them, and its evaluation must report jumps apart from within-segment variation.
 - Fit excursions are solver and anatomy questions. A temporal filter can attenuate their visible effects without correcting their underlying cause.
 
+## Field observations: exploratory recordings during the first live-filter test (December 2026)
+
+The owner's first session after live hand filtering merged (#57), with Warudo, OBS, many browser tabs and the other usual applications running. Seven clips (E1–E7). They are **exploratory performance evidence**: not validation recordings (D6), and not used to choose or adjust filter parameters. Derived statistics only; the clips stay on the owner's machine. All seven used the December configuration (640×360 live camera, `source-capture` timestamps, Holistic GPU with a verified model hash and face blendshapes, JPEG 0.92, clip v2, four persistence slots, 20 outstanding frames).
+
+| Clip | Span | Saved (per s) | Perceived per s, while frames arrived | Camera per s | Recorder skips | Source misses | Inference median | JPEG encode median | Encodes over 600 ms | Status |
+|---|---|---|---|---|---|---|---|---|---|---|
+| E1 | 18.8 s | 84 (4.4) | 16.4 | 24.1 | 224 | 146 | 52 ms | 1,158 ms | 61 % | complete |
+| E2 | 29.5 s | 96 (3.2) | 16.1 | 24.3 | 378 | 242 | 55 ms | 1,208 ms | 83 % | complete |
+| E3 | 29.3 s | 194 (6.6) | 16.9 | 26.7 | 300 | 288 | 57 ms | 79 ms | 37 % | partial |
+| E4 | 18.4 s | 107 (5.8) | 18.2 | 29.5 | 228 | 208 | 59 ms | 90 ms | 47 % | partial |
+| E5 | 20.4 s | 68 (3.3) | 16.9 | 24.8 | 277 | 160 | 54 ms | 1,206 ms | 84 % | complete |
+| E6 | 22.1 s | 85 (3.8) | 15.8 | 24.7 | 264 | 196 | 58 ms | 1,184 ms | 66 % | complete |
+| E7 | 36.0 s | 96 (2.6) | 16.7 | 24.2 | 97 | 680 | 59 ms | 80 ms | 42 % | complete |
+
+*Perceived* counts saved frames and recorder skips (every perceived frame is offered to the recorder); *camera* adds the source misses. E7's perceived rate excludes its two stalls.
+
+**Observed:**
+- **Perception kept its rate while the recorder fell behind.** 16–18 frames per second while frames arrived, with inference at a median of 52–59 ms, which by itself caps processing near 16–19 per second. The camera presented about 24–30 frames per second (about 15 in December; the cause of the difference isn't established), so most source misses are frames presented while inference ran.
+- **The recorder's limit was JPEG encoding.** `encodeMs` (the `convertToBlob` call alone) was bimodal: either 5–90 ms or close to 1.2 s, switching within a clip in runs of 4, 8, 12 or 16 frames. December's medians were 7–8 ms. At about 1.2 s with four slots, encoding allows about 3.3 frames per second, which matches the saved rates; the queue stayed full (20 of 20) and frames waited up to about 6.5 s for a slot.
+- **The four slow encodes of a run did not finish together.** They started about 70 ms apart and each took its own ~1.2 s (median spread of starts 231 ms, of ends 165 ms). That argues against four conversions waiting on one shared event. One run that turned fast did end within 30 ms.
+- **E6, with MotionLab visible throughout (owner's account), encoded slowly for most of the clip.** Window visibility doesn't explain the slow encodes.
+- **E7 has two complete stops in frame delivery:** 5.2–20.1 s (14.9 s) and 24.1–33.8 s (9.6 s). No frame reached the page. When delivery resumed, the camera's presented-frame counter had advanced by 351 and 220 frames (about 23 per second), so the camera kept running; the misses are counted when the next frame arrives, so they don't show what the page did meanwhile. Saving between the stops was mostly fast.
+- **E3 and E4 ended partial** with `InvalidStateError` on `close-image`, like clip 6 in December and the first recording session. That makes four occurrences across three sessions: not a rate.
+
+**Owner's account of E7 (not recorded in the clip):** MotionLab visible, then Warudo brought in front without maximizing, then Warudo maximized. Which stop belongs to which condition is not established. The last resumption ends 2.2 s before the recording does, which fits returning to MotionLab to stop it, but that is an inference.
+
+**Inferred, consistent with known limitations:** the stops match the known behavior under "Known technical debt": the browser stops presenting video frames to a hidden or covered page, so `requestVideoFrameCallback` stops firing. With no frames, the hold policy isn't evaluated: what the stops establish is an **absence of pose updates**, not a release. The bridge sends nothing either, since it sends only with poses.
+
+**Hypotheses for the slow encodes, not established:** contention for the GPU or the browser's GPU process with Warudo, OBS and inference (if the December clips were made without Warudo and OBS running, that would fit); browser task scheduling under load. Background throttling is weakened as an explanation by E6. Nothing here isolates any of them.
+
 ## Perception benchmark diagnostics
 
 Roadmap item 6. Method and cases: issue #15. This section describes the measurement boundaries and who owns each measurement. Results go under field observations once measured; none exist yet.
@@ -1150,6 +1180,43 @@ Details settled during implementation:
 
 **Not in this section's scope:** a production default, acceptance thresholds, interpolation or blending, landmark filtering, solver, hold-policy, recorder or clip-format changes, a provider registry, a general motion or output-routing framework, an in-app filter comparison report, free numeric parameter entry, MCP exposure, and conclusions about the right hand.
 
+## Proposal: performance investigations before formal filter validation
+
+Classification: Draft proposal, pending independent review and the owner's adoption. Nothing here is implemented or authorized for implementation. It records the owner's priority and proposes how the investigations are scoped. Evidence: "Field observations: exploratory recordings during the first live-filter test (December 2026)".
+
+**Owner's priority:** background execution reliability and recorder throughput come before the formal filter validation (staged path step 3 of "Live hand filtering, off by default"). Storage reliability is a separate, later investigation.
+
+**Separate concerns, separate investigations.** Each has its own owner module and evidence, and none is folded into a broad performance rewrite:
+
+| Investigation | What it affects | Boundary | Builds on |
+|---|---|---|---|
+| A. Background execution | live pose updates and recording, upstream of both | frame delivery: `capture/cameraFrameSource.ts` (`requestVideoFrameCallback` on a page video element), then synchronous inference on the main thread | the known debt "Tracking stops when the browser page is hidden" and "No live stall detection"; the desktop runtime direction under "Deferred on purpose" |
+| B. Recorder throughput | saved evidence only | JPEG encoding: `recording/frameEncoder.ts` (`OffscreenCanvas.convertToBlob` on the main thread), behind the injectable `FrameEncoder` seam | "Recorder: ownership of a recording" |
+| C. Storage reliability | partial recordings | `close-image` on the File System Access API | the recorder's failure recording |
+| D. Formal filter validation | parameter evidence | the existing runner | resumes once A and B give recordings comparable to the December baseline, as the owner judges |
+
+### A. Background execution (proposed questions, no direction chosen)
+
+Already established, not reopened: an inactive tab, a minimized browser and a fullscreen application covering it stop tracking (confirmed on hardware), and the desktop runtime is the planned remedy. The questions this investigation answers before any implementation:
+1. **Which conditions stop delivery.** Inactive tab, minimized, fully covered and partly covered windows, and other monitors, on the owner's hardware, measured from frame gaps rather than recalled. E7 suggests that a covered window counts, but doesn't separate partial from full covering.
+2. **Which link stops.** Frames currently reach the pipeline only as presented video frames. A capture path that doesn't depend on presentation (for example reading frames from the camera track directly) may or may not keep running in a hidden page; whether it does, in which browsers, and at what cost is to be checked, not assumed.
+3. **What a desktop runtime must change.** The deferred note already says Electron alone isn't enough: the tracking loop must not depend on page visibility (background throttling disabled, or tracking moved out of the renderer). The investigation compares those two options against the existing boundaries: `CameraMedia` and `FrameSource` for capture, `PerceptionProvider` for inference, `PerceptionApp` as the one set of operations, and the UI-free `bridge/`.
+4. **Stall visibility.** A stall is currently silent: no hold expires and nothing is sent. Whether the app should report one (diagnostics only, for example a status line note and a count of delivery gaps) is a separate, small decision. Any change to what is sent to the receiver during a stall is out of scope here.
+
+### B. Recorder throughput (proposed questions)
+
+1. **Discriminate the workload.** The owner's next recording: MotionLab visible, Warudo and OBS closed, the rest unchanged. If encoding returns to December's medians, the extra workload contributes. That still wouldn't single out the GPU.
+2. **Then, if encoding stays slow,** measure where `convertToBlob` waits. Candidate directions for a later proposal, none chosen: encoding off the main thread behind the existing `FrameEncoder` seam; a different encoding path in a desktop runtime. Changing the stored data (resolution, quality, format) is not a candidate without a separate decision, because it changes what replay and the offline analysis read.
+3. **The live path stays independent.** E1–E7 show perception keeping its rate while the recorder fell behind. Any change keeps that separation.
+
+### C. Storage reliability
+
+`InvalidStateError` on `close-image` is tracked by its own occurrences. Recovery behaves as designed: the committed frames stay replayable. No investigation is proposed until A and B are done, unless it starts costing material.
+
+### What this proposal does not do
+
+No implementation, no runtime or framework change, no clip-format change, no change to the hold policy or to what is sent to the receiver, no performance thresholds, and no filter parameter work. The exploratory clips E1–E7 stay exploratory.
+
 ## Deferred on purpose
 
 - Generalized skeletal reconstruction, smoothing, avatar calibration and fusion: each with its first concrete consumer. Shared math lives in `motion/math/` only where it already has a consumer.
@@ -1163,8 +1230,8 @@ Details settled during implementation:
 - **Timeline bunching:** when camera capture time returns after a gap, timestamps can bunch together (`capture/cameraFrameSource.ts`).
 - **Stale error after cancelling a recording:** a cancelled recording start can leave an earlier error message showing.
 - **Replay cancellation settle:** the `replayClip` failure path calls `settleCancelledStart` even when cancellation happened while selecting, so in a narrow race it can settle a newer source that is stopping. The fix is to settle only if this operation reached "starting".
-- **No live stall detection:** if inference or the camera stalls while the source still counts as running, no hold expires (the policy is evaluated per frame) and the receiver keeps the last pose.
-- **Tracking stops when the browser page is hidden (confirmed on hardware).** Minimizing the browser, covering it with a fullscreen application, or switching tabs stopped finger output; the bridge relay count stopped rising with no errors, and the fingers jumped to a new pose when the page became visible again. Likely mechanism: the browser stops presenting video frames to a hidden or covered page, so `requestVideoFrameCallback` (`capture/cameraFrameSource.ts`) stops firing. With no frames, the hold never expires (see stall detection above), so the receiver keeps the last pose. Acceptable for development with the window visible; not for streaming. Addressed by the desktop runtime direction.
+- **No live stall detection:** if inference or the camera stalls while the source still counts as running, no hold expires (the policy is evaluated per frame) and nothing is sent. In the hidden-page test below, the receiver kept the last pose; that is the receiver's behavior, not guaranteed by MotionLab. Measured stall lengths: see the exploratory recordings of December 2026 (E7).
+- **Tracking stops when the browser page is hidden (confirmed on hardware).** Minimizing the browser, covering it with a fullscreen application, or switching tabs stopped finger output; the bridge relay count stopped rising with no errors, and the fingers jumped to a new pose when the page became visible again. Likely mechanism: the browser stops presenting video frames to a hidden or covered page, so `requestVideoFrameCallback` (`capture/cameraFrameSource.ts`) stops firing. With no frames, the hold never expires (see stall detection above) and nothing is sent; in this test, the receiver kept the last pose. Acceptable for development with the window visible; not for streaming. Addressed by the desktop runtime direction.
 - **Knuckle spread hidden at full curl:** with a zero-twist knuckle, sideways spread at the knuckle is invisible in the first finger bone at high flexion and shows up as hinge residual at the next joints. A synthetic check built with an anatomical spread-then-curl knuckle gave about 8° of residual at 10° spread and 80° curl, and 20° at 20° spread and 90° curl. That shows the solver causes some residual. It is not an upper bound, so observed residuals can't yet be split between the solver and the landmarks. Not yet a committed test.
 - **No anatomical plausibility check:** valid geometry can still be an implausible hand (extreme hyperextension or sideways bend). `hingeResidual` measures fit; joint limits and reliability scoring wait for real recordings.
 - **Hand chirality** is derived from MediaPipe's documented axes. Preliminary real-world check: closed fists showed predominantly positive flexion on both hands, on screen and in Warudo. Still to confirm on recordings across palm orientations: a fist must show positive flexion; negative (hyperextension) would mean the palmar sign is inverted.
