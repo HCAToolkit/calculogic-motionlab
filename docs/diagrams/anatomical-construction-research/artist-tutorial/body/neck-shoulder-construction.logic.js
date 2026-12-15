@@ -30,10 +30,14 @@ const NeckShoulderConstruction=(()=>{
 //     root (1), measured along the side. Below the widest point the neck boundary already turns inward, and the conic used here
 //     could not leave from there tangentially, so the range stops at the widest point.
  //   shoulderAttachment: its anchor on the shoulder mass, from the mass's proximal tip (0) to its medial side (1).
- //   transitionExtent: how much of the neighbouring boundaries and the space between them a transition takes over (0 to 1).
- //   transitionCurvature: the conic weight of a transition.
+ //   transitionExtent: how much of the neighbouring boundaries and the space between them the transition hypothesis's transition
+ //     takes over (0 to 1).
+ //   transitionCurvature: the conic weight of that transition.
+ //   neckJunctionExtent, neckJunctionCurvature: the same two quantities for the combination's neck–trapezius junction, and
+ //   shoulderJunctionExtent, shoulderJunctionCurvature: for its trapezius–shoulder junction. Each junction owns its own pair; the
+ //     defaults equal the transition's, so the default construction is unchanged.
  //   trapeziusWidth: the trapezius mass's half-width, in neck half-widths.
- const studyDefaults={neckAttachment:.25,shoulderAttachment:0,transitionExtent:.6,transitionCurvature:1,trapeziusWidth:.5};
+ const studyDefaults={neckAttachment:.25,shoulderAttachment:0,transitionExtent:.6,transitionCurvature:1,neckJunctionExtent:.6,neckJunctionCurvature:1,shoulderJunctionExtent:.6,shoulderJunctionCurvature:1,trapeziusWidth:.5};
  const sides={'-1':"Viewer's left",'1':"Viewer's right"};
 
  // Pieces: lines, arcs on a shape (t0 and signed sweep, as in the limb construction) and conics. Each is evaluated by pieceAt.
@@ -51,8 +55,8 @@ const NeckShoulderConstruction=(()=>{
   const st={...studyDefaults,...study};
   for(const [k,v] of Object.entries(st))if(!Number.isFinite(v))throw Error(`Study input ${k} must be a finite number.`);
   if(!(st.trapeziusWidth>0))throw Error('Study input trapeziusWidth must be a positive number.');
-  for(const k of ['neckAttachment','shoulderAttachment','transitionExtent'])if(st[k]<0||st[k]>1)throw Error(`Study input ${k} must be between 0 and 1.`);
-  if(st.transitionCurvature<0)throw Error('Study input transitionCurvature must not be negative.');
+  for(const k of ['neckAttachment','shoulderAttachment','transitionExtent','neckJunctionExtent','shoulderJunctionExtent'])if(st[k]<0||st[k]>1)throw Error(`Study input ${k} must be between 0 and 1.`);
+  for(const k of ['transitionCurvature','neckJunctionCurvature','shoulderJunctionCurvature'])if(st[k]<0)throw Error(`Study input ${k} must not be negative.`);
   const s=l.s,R=m.head.R,root=m.head.neckRoot(m.neckHalfWidth*R);
   const references={neckRoot:P(s*root.x/R,root.y/R),neckCentre:P(0,m.neckY),neckBase:P(0,m.neckY+m.neckR),shoulder:l.shoulder};
   const neck={c:references.neckCentre,u:P(1,0),n:P(0,1),a:m.neckHalfWidth,b:m.neckR};
@@ -144,19 +148,31 @@ const NeckShoulderConstruction=(()=>{
   const mass=neckPath?finish('mass',real([...neckPath,trapArc,shoulderArc]),forms,[...massProblems],{attachments:{neck:X1,shoulder:X2},crossings}):unbuilt('mass');
 
   // Combination hypothesis: the same masses, joined at each crossing by a transition. The attachments are the crossings, so they
-  // follow the masses. At each junction the extent is the share of each neighbouring boundary the transition takes over: of the
-  // neck side above the crossing, of the trapezius mass's upper side up to its middle between the two junctions (so the two
-  // transitions never compete for it), and of the shoulder mass's boundary up to its proximal tip, where the cap turns down and a
-  // transition bending this way could no longer follow it (none, where the crossing lies beyond the tip). Extent 0 is the mass hypothesis.
+  // follow the masses. Each junction has its own extent and curvature, and neither reads the other's. A junction's extent is the
+  // share of each neighbouring boundary it takes over: of the neck side above the crossing; of the trapezius mass's upper side up
+  // to its middle between the two crossings; and of the shoulder mass's boundary up to its proximal tip, where the cap turns down
+  // and a transition bending this way could no longer follow it (none, where the crossing lies beyond the tip). Dividing the
+  // trapezius side at its middle is the one relationship between the junctions: each may take only its own half, so they never
+  // compete for it, and at extent 1 both they meet at the middle. Both are reported, never adjusted. A junction at extent 0 keeps
+  // its crossing's corner; both at 0 are the mass hypothesis.
   const combination=(()=>{
    if(!neckPath)return unbuilt('combination');
-   const unresolved=[...massProblems],half=pieceLength(trapArc)/2,neckKept=trimEnd(neckPath,e*pathLength(neckPath)),[trapKept]=trimEnd(trimStart([trapArc],e*half),e*half),toTip=arc('','shoulder',shoulder,shoulderArc.t0,Math.PI,dirOut),shoulderShare=Math.abs(toTip.sweep)<Math.abs(shoulderArc.sweep)?pieceLength(toTip):0,shoulderKept=trimStart([shoulderArc],e*shoulderShare);
-   if(e<=1e-12)return finish('combination',real([...neckPath,trapArc,shoulderArc]),forms,unresolved,{attachments:{neck:X1,shoulder:X2},crossings,transitions:[]});
-   const F1=neckKept.length?neckKept[neckKept.length-1].to:ref.neckRoot,dF1=neckKept.length?pieceDir(neckKept[neckKept.length-1],1):pieceDir(head,0);
-   const j1=bridge('neck-transition',F1,dF1,trapKept.from,pieceDir(trapKept,0),w,'neck–trapezius transition'),j2=bridge('shoulder-transition',trapKept.to,pieceDir(trapKept,1),shoulderKept[0].from,pieceDir(shoulderKept[0],0),w,'trapezius–shoulder transition');
-   if(j1.limitation)unresolved.push(limitationText('of the neck side and the trapezius mass at the transition'));
-   if(j2.limitation)unresolved.push(limitationText('of the trapezius and shoulder masses at the transition'));
-   return finish('combination',real([...neckKept,j1.piece,trapKept,j2.piece,...shoulderKept]),forms,unresolved,{attachments:{neck:X1,shoulder:X2},crossings,transitions:[{id:'neck-transition',from:F1,to:trapKept.from,corner:j1.control},{id:'shoulder-transition',from:trapKept.to,to:shoulderKept[0].from,corner:j2.control}]});
+   const e1=st.neckJunctionExtent,w1=st.neckJunctionCurvature,e2=st.shoulderJunctionExtent,w2=st.shoulderJunctionCurvature;
+   const unresolved=[...massProblems],trapLength=pieceLength(trapArc),half=trapLength/2,neckShare=pathLength(neckPath);
+   const toTip=arc('','shoulder',shoulder,shoulderArc.t0,Math.PI,dirOut),shoulderShare=Math.abs(toTip.sweep)<Math.abs(shoulderArc.sweep)?pieceLength(toTip):0;
+   const neckKept=trimEnd(neckPath,e1*neckShare),middle=atLength(trapArc,half),cut0=e1>=1?middle:atLength(trapArc,e1*half),cut1=e2>=1?middle:atLength(trapArc,trapLength-e2*half),trapKept=subPiece(trapArc,cut0,cut1),shoulderKept=trimStart([shoulderArc],e2*shoulderShare);
+   // The trapezius side's directions at the cuts come from the whole arc, so they hold even where the two junctions meet.
+   const pieces=[...neckKept],transitions=[],dT0=pieceDir(trapArc,cut0),dT1=pieceDir(trapArc,cut1);
+   if(e1>1e-12){const F1=neckKept.length?neckKept[neckKept.length-1].to:ref.neckRoot,dF1=neckKept.length?pieceDir(neckKept[neckKept.length-1],1):pieceDir(head,0);
+    const j=bridge('neck-transition',F1,dF1,trapKept.from,dT0,w1,'neck–trapezius transition');pieces.push(j.piece);transitions.push({id:'neck-transition',from:F1,to:trapKept.from,corner:j.control,extent:e1,curvature:w1});
+    if(j.limitation)unresolved.push(limitationText('of the neck side and the trapezius mass at the transition'));}
+   pieces.push(trapKept);
+   if(e2>1e-12){const j=bridge('shoulder-transition',trapKept.to,dT1,shoulderKept[0].from,pieceDir(shoulderKept[0],0),w2,'trapezius–shoulder transition');pieces.push(j.piece);transitions.push({id:'shoulder-transition',from:trapKept.to,to:shoulderKept[0].from,corner:j.control,extent:e2,curvature:w2});
+    if(j.limitation)unresolved.push(limitationText('of the trapezius and shoulder masses at the transition'));}
+   pieces.push(...shoulderKept);
+   // What each junction may take over, reported so that a span that limits a junction is visible rather than silently applied.
+   const spans={neck:neckShare,trapeziusHalf:half,shoulder:shoulderShare,junctionsMeet:e1>=1-1e-12&&e2>=1-1e-12};
+   return finish('combination',real(pieces),forms,unresolved,{attachments:{neck:X1,shoulder:X2},crossings,transitions,spans});
   })();
   return {s,common,candidates:{transition,mass,combination}};
  }
