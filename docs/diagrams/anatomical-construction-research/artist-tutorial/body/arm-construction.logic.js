@@ -21,10 +21,10 @@ const ArmConstruction=(()=>{
  const chain={joints:['shoulder','elbow','wrist'],regions:[{name:'upper',massId:'shoulder mass',title:'upper-arm'},{name:'forearm',massId:'forearm mass',title:'forearm'}]};
 
  // 1. Construction: the arm's dimensions.
- function construct(l,p,{detailScale=1,scaleUnit=1,study={}}={}){
+ function construct(l,p,{detailScale=1,scaleUnit=1,detailUnit=scaleUnit,study={}}={}){
   const s={...studyDefaults,...study};
   for(const [k,v] of Object.entries(s))if(!(Number.isFinite(v)&&v>0))throw Error(`Study input ${k} must be a positive number.`);
-  const r={shoulder:.32*detailScale*s.shoulderJoint,elbow:.20*detailScale*s.elbowJoint,wrist:.11*detailScale};
+  const r={shoulder:.32*detailUnit*s.shoulderJoint,elbow:.20*detailUnit*s.elbowJoint,wrist:.11*detailUnit};
   // Default lengths reach the distal ends of the original ovals (.38 and .55 of each segment from its joint centre).
   const k=L.construct({segments:[l.upper,l.fore],joints:[{id:'shoulder',c:l.shoulder,r:r.shoulder},{id:'elbow',c:l.elbow,r:r.elbow},{id:'wrist',c:l.wrist,r:r.wrist}],
    regions:[{name:'upper',massId:'shoulder mass',length:(.38*l.upper.length+r.shoulder)*s.upperLength,halfWidth:.42*p.arm*scaleUnit},{name:'forearm',massId:'forearm mass',length:(.55*l.fore.length+r.elbow)*s.foreLength,halfWidth:.32*p.forearm*scaleUnit}]});
@@ -35,7 +35,7 @@ const ArmConstruction=(()=>{
  const select=(r,order)=>L.select(r,order,overlapOrders);
  // The last resolved construction is kept, so a visibility change (overlap order, layers) reuses it instead of rebuilding.
  const cached=L.cache(1);
- function resolve(l,p,opts={}){const o={detailScale:opts.detailScale??1,scaleUnit:opts.scaleUnit??1,study:{...studyDefaults,...opts.study}},key=JSON.stringify([l.shoulder,l.elbow,l.wrist,p.arm,p.forearm,o]);return cached(key,()=>{const construction=construct(l,p,o);return {construction,relations:relate(construction)};});}
+ function resolve(l,p,opts={}){const o={detailScale:opts.detailScale??1,scaleUnit:opts.scaleUnit??1,detailUnit:opts.detailUnit??opts.scaleUnit??1,study:{...studyDefaults,...opts.study}},key=JSON.stringify([l.shoulder,l.elbow,l.wrist,p.arm,p.forearm,o]);return cached(key,()=>{const construction=construct(l,p,o);return {construction,relations:relate(construction)};});}
  function derive(l,p,opts={}){const r=resolve(l,p,opts);return {...r,selection:r.relations.problems.length?null:select(r.relations,opts.overlap||'neutral')};}
  const {point,param,level,support,contains,containmentHalfWidth,beltHull,signedDistance,pieceAt,pieceDir}=L;
  return {overlapOrders,studyDefaults,chain,point,param,level,support,contains,containmentHalfWidth,beltHull,signedDistance,pieceAt,pieceDir,construct,relate,select,resolve,derive};

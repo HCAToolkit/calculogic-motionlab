@@ -22,7 +22,7 @@ const LegConstruction=(()=>{
  function construct(l,m,{study={}}={}){
   const s={...studyDefaults,...study},p=m.p;
   for(const [k,v] of Object.entries(s))if(!(Number.isFinite(v)&&v>0))throw Error(`Study input ${k} must be a positive number.`);
-  const r={hip:.23*m.detailScale*s.hipJoint,knee:m.kneeRadius*s.kneeJoint,ankle:m.ankleRadius};
+  const r={hip:.23*m.detailUnit*s.hipJoint,knee:m.kneeRadius*s.kneeJoint,ankle:m.ankleRadius};
   const k=L.construct({segments:[l.femur,l.shin],joints:[{id:'hip',c:l.hip,r:r.hip},{id:'knee',c:l.knee,r:r.knee},{id:'ankle',c:l.ankle,r:r.ankle}],
    regions:[{name:'thigh',massId:'thigh mass',length:(1.10*l.femur.length+r.hip)*s.thighLength,halfWidth:m.thighRadius*p.thigh},{name:'calf',massId:'calf mass',length:(.57*l.shin.length+r.knee)*s.calfLength,halfWidth:m.calfRadius*p.calf}]});
   return {study:s,...k};

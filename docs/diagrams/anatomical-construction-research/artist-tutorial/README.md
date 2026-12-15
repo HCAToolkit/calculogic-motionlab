@@ -291,6 +291,45 @@ Build: `node generate.mjs`, `node head/generate.mjs`, `node body/generate.mjs`. 
 
 **The legacy imported construction is unchanged.** The `original` basis keeps its own coordinate equations and leg rule. Leg share is shown as not available there and is never migrated.
 
-Deferred to the second slice of #43: an independent head scale and an optional, stored ratio lock between head and body. With the body attached at the chin, the effective height there is 1 + (N − 1)/headScale and is measured from the resolved crown, chin and sole. Retesting the derived arm and leg constructions against the new proportions is recorded with this slice's pull request.
-
 Verification: see the pull request for #43.
+
+## Head scale and the head–body ratio lock (#43, second slice)
+
+**The body has its own unit.** Before this slice, the body was measured in the actual head height, so every head change (the head-height control, a facial region, a head study) rescaled the whole body: a ratio lock that was always on. Now the proportional body is built in a body unit U and attached at the actual chin; the head is drawn at its own size. `BodyGeometry.bodyUnit` owns the rule:
+
+| State | Body unit |
+|---|---|
+| Unlocked (default) | U = H₀ · bodyScale |
+| Locked | U = H₀ · bodyScale · H / headRef |
+
+H₀ is the default head height, H the resolved head height (crown to chin, so the facial regions and head studies count exactly like the height control), and headRef the resolved head height when the lock was set. Both are stored in the character, so a head changed on the head page while the body page is closed gives the same result as one changed beside it. Head scale, H/U, is derived and shown, not stored. Locking stores the current head height; unlocking stores the current U/H₀ as bodyScale, so neither moves the figure, whatever value that gives (see Controls). The lock relates only the head height to the body; internal head shape, regional body adjustments and presets are independent of it.
+
+**Heights.** Height and leg share are in body units. With neutral regions and legs above the minimum, the crown-to-sole length is H + (N − 1)·U, so the actual height is 1 + (N − 1)/headScale heads. The page reports the actual height, leg share and head scale from the resolved crown, chin and sole, so regional adjustments and the leg minimum are included.
+
+**Every body length follows the body unit.** An audit found 52 lengths written in detail units alone, so fixed in cranial radii while the chart around them followed the head: 3 in the proportions (the 1.6 detail-unit leg-span floor, the groin offset and the shoulder-span floor), 3 outline-anchor offsets (underarm, hip side, groin), 42 in the renderer (joint radii and the elbow, wrist, hand, foot, neck and groin shapes) and 4 joint radii in the derived arm and leg studies. Building every body at the 75% and 125% head confirmed it: of the model's outputs, only the leg-span floor and the groin offset failed to scale with the head. All 52 now use the detail unit D (`detailUnit`), which for a character made now is `scaleUnit`, the detail unit expressed in U; the same check passes for every output. `scaleUnit` keeps its own meaning for the mass dimensions that already used it. At the default head nothing moves. The `detailScale < 0.75` tests that select the compact contour blend stay as they are; they are a property of the basis, not a length. Changing the body unit now scales the whole construction about the chin.
+
+**Saved characters.** Profiles become version 3 (`motionlab.artist.body.v3`; files `version: 3`). Version 2 profiles migrate once, unlocked, with bodyScale = H/H₀ from their own resolved head, so their chart landmarks are unchanged. Version 1 profiles go through the version 2 migration first. Migrated browser entries are saved at once; older entries are kept.
+
+**Saved detail lengths are kept: the detail reference.** Version 1 and 2 characters drew the 52 detail lengths at a fixed size, whatever the head. Migration keeps them: it stores the body unit at that moment, U_m/H₀ (equal to the migrated bodyScale), as `detailReference`, and the detail unit is D = d · U/U_m = `scaleUnit` / `detailReference` (`BodyProportions.detailUnit`). At migration D is the saved detail size exactly; from then on it scales with U like every other length, whether U changes through the body unit or through the lock. A new character, a preset, a reset or a version 2 character with the default head has no reference (`null`), so D = `scaleUnit`. The reference is compatibility data, not a control: it has no slider, no artist-facing meaning and no other use, and the legacy construction ignores it. It is retired with the legacy contours and forms: `detailUnit` becomes `scaleUnit` and a profile version drops the field.
+
+Checked against main: 1,200 version 2 and 399 version 1 characters (eight bases including the legacy construction; 75%, 125%, mixed-facial-region and default heads; heights 1.75, 3, 6, 8 and 10.75; three leg shares; with and without regional adjustments) rendered in every lesson, step and layer (35,178 drawings) give the same elements as on main, to 1e-4, with the two rounding fixes below applied to both. The tests freeze, from main, the detail-length dimensions and digests of the rendered combined, legs and arm lessons for 135 version 2 characters, and the version 1 and 2 landmark fixtures again require the legs to match exactly.
+
+**Rounding in two drawing decisions.** The ruler drew marks up to `Math.floor(effectiveHeight)`, so a height that the arithmetic left at 2.9999999999999996 lost its last mark (a super chibi at 3 heads with the default head did, on main), and a region was drawn as a circle only when its width and height were exactly equal, so last-bit differences switched it to an ellipse with a slightly heavier stroke. Both now allow 1e-8.
+
+**The legacy imported construction** keeps the head height as its unit and ignores the body unit; the lock and the body unit control are shown as not available there. A stored body unit is kept as it is, so it applies again if the character changes to a proportional basis.
+
+**Controls.** Body unit (× default head height) joins Height and Leg share in the Overall group; Lock body size to head sits under the basis status. Its slider runs from 0.40 to 1.80, which holds every version 2 head (H/H₀ ranges from 0.44 to 1.74 across the head-height and facial-region controls). That is the everyday adjustment range, not the valid domain, following the distinction in #47: the construction scales as a whole, so any positive, finite body unit is valid and is saved as it is. Values beyond the slider are reached through the lock: locking at the smallest resolved head and enlarging it to the largest gives about 3.9, the reverse about 0.25, and repeated locking and unlocking can go further. Unlocking always keeps the figure and stores that value; the slider then sits at its end, its readout shows the stored value and says it lies beyond the slider, and moving the slider sets a value in range. No general parameter-domain framework is added here.
+
+**Extreme scales.** Four concerns are kept apart, each with its owner:
+
+| Concern | Owner | Behavior |
+|---|---|---|
+| Parameter value | `BodyProfile` | Any positive, finite body unit is valid and saved as it is, inside or beyond the slider. |
+| Geometric validity | `BodyGeometry.build` | The construction resolves precisely for a body unit, and a migrated detail reference, from 0.01 to 10,000,000 default head heights (`BodyGeometry.unitDomain`). Measured, the derived leg and arm studies are unchanged from 1e-3 to 1e8 and lose their creases and turns beyond, where their absolute tolerances no longer fit the figure; further out they stop returning, so the domain keeps a tenfold margin. Outside it, or if any resolved value is not finite, `build` throws an error marked `unresolvable` and nothing is drawn. |
+| Adjustment | `body.build.js` | A control edit, a head edit from the body page (a head slider, Load saved head, Import head profile or Reset head, all through one checked operation), locking, unlocking, a preset, a reset and an import are applied only if the construction resolves them; otherwise the last valid character stays, nothing is saved, and the reason is shown. A head changed on the head page cannot be refused from the body page: under the lock, a result outside the domain is reported and the body keeps its saved values. A saved entry that does not resolve is reported and kept; the page starts from the default body. |
+| Presentation | `BodyFigures` | The ruler marks every head up to 60 heads, as before (every character within the slider ranges stays below that), and every 2, 5, 10, 20, 50 … heads beyond, so it never draws more than 60 marks. Before, a body unit of 100,000 drew about a million marks (188 MB of SVG). |
+
+Repeated locking and unlocking multiply the body unit by up to about 3.9 each time; each step keeps its figure until the next would leave the domain, which is reported. No general parameter or validation framework is added; #47 owns the wider treatment of extended values.
+
+Not in this slice: the body-unit and lock controls in the guided proportions lesson, and the planar posing and contour work tracked in #51.
+
