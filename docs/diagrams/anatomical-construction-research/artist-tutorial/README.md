@@ -155,7 +155,7 @@ Current verification: 84 tests pass (75 artist tests, including 4 curriculum tes
 
 ## Development progression (proposed)
 
-Status: proposed, tracked in #35. Nothing below is built until its slice lands. Existing lesson IDs stay, so published links keep working.
+Status: proposed, tracked in #35 and the integration milestone #51. Nothing below is built until its slice lands. Existing lesson IDs stay, so published links keep working.
 
 ### Teaching order
 
@@ -193,6 +193,63 @@ The common tangents describe the outer envelope. Inner lines come from intersect
 **Artistic adjustments** (fullness, width, taper) become departures from the derived outline, not its definition.
 
 **Head proportions stay as they are.** The chin lands on the tip of the diamond tangent to the primary circle, √2R below its center (inscribed square side √2R; face square and lower circle half of that).
+
+### Construction model and control ownership (#51)
+
+Status: the refined model is the target for the integration milestone (#51). **The current body construction does not follow it yet.** The table under "Control ownership" records, for each control, what the code does today and where the model places it, so the two are not confused. The classification starts from the control audit (#52) and was checked against the source at `main` 952b753.
+
+**Five layers.** Each layer owns one kind of decision:
+
+| Layer | Owns | Adjusted through |
+|---|---|---|
+| 1. Structural references | Proportions, landmarks, axes, joint positions and attachment points | Proportion controls (#43) |
+| 2. Mass geometry | Each form's dimensions, shape (rounded, elongated, tapered, where it is widest) and placement relative to its references | Mass dimensions and mass shape |
+| 3. Boundary and transition relationships | Attachments, tangencies, intersections, overlap and containment; where the contour leaves one form and approaches the next, over what length and how gradually | Attachment, transition position, length and curvature |
+| 4. Resolved contour | The visible boundaries and inner lines that result from layers 1–3 | Overlap order (which inner lines show) |
+| 5. Artistic refinement | Line selection, emphasis and smoothing of the resolved boundary only | Refinement controls (not built, #35) |
+
+**Rules:**
+- An adjustment that changes a form belongs to layer 2. One that changes how two forms connect belongs to layer 3. Only an adjustment to the resolved visible line belongs to layer 5.
+- Variation and stylization can come from layers 1, 2 and 3, not only from refinement.
+- **One geometry for guides and contour:** the masses and joints that are drawn are the geometry the contour is computed from. Once a region is integrated, its guide layers draw the derived construction, and the legacy guides stay only with the legacy outline.
+- The shared proximal tip stays the placement baseline. Containment is reported, never forced. An adjustment never reshapes unrelated forms to satisfy a relationship.
+
+**Current state of the construction.** Two constructions exist side by side:
+- **The combined character:** legacy oval masses, plus an outline built separately from contour stations (`BodyGeometry.contourStations`) and hand-shaped connecting curves (`body/body.results.js`).
+- **The arm and leg studies:** derived outlines from joint-anchored masses, common tangents and intersections (`body/limb-construction.logic.js` and its two specializations).
+
+In the combined character, the outline is parameterized separately from the masses drawn under it, so the two can disagree. The arm and leg lessons can show the legacy ovals beside the derived study's anchored masses. The neck-to-shoulder, torso and hip connections have no derived construction yet.
+
+#### Control ownership
+
+"Current implementation" is what the control changes in the code today. "Intended layer" is its place in the refined model. "Discrepancy" is the gap between the two that a later slice resolves. An empty discrepancy means the control already acts in its intended layer.
+
+| Controls | Current implementation | Intended layer | Discrepancy |
+|---|---|---|---|
+| `height`, `legShare`, `bodyScale`, `legBalance` | Head-unit landmarks: sole, crotch, knee and the body unit (`BodyProportions`, `BodyGeometry.build`) | 1 | |
+| `armLength`, `upperArmLength`, `forearmLength` | Elbow and wrist positions along the arm chain | 1 | |
+| `shoulders`, `hipJoint`, `kneeSpan`, `ankleSpan` | Shoulder, hip, knee and ankle joint spacing | 1 | `hipJoint` is derived from `pelvis` (hip half-width = pelvis half-width × `hipJoint`), so the pelvis width also moves the hip joints. The leg study has an unrelated input with the same name, `hipJoint` (hip joint radius). |
+| `navelOffset` | Moves the navel landmark, drawn only by the landmark guides | 1 | No effect in any outline view (#52). |
+| `neck`, `neckWidth` | Neck mass size; `neck` also moves the chest, shoulders and arms down | 2 (`neck` partly 1) | One control sets a mass dimension and a structural offset. |
+| `thorax`, `thoraxWidth`, `thoraxHeight`, `waistWidth`, `waistHeight` | Thorax and waist ellipse dimensions; their heights also place the waist and pelvis below | 2 | Mass heights double as landmark placement. The torso outline joins these forms with separately shaped curves (see `ribTaper`, `waistCurve`, `hipCurve`). |
+| `pelvis`, `pelvisHeight` | Pelvic form width and height; the width also sets the hip, knee and ankle spacing, and the height the hip and crotch heights | 2 and 1 | One control sets a mass dimension and structural references. |
+| `glute` | Buttock mass guide only | 2 | The outline ignores it: no effect in the outline views (#52). |
+| `arm`, `forearm`, `thigh`, `calf` | Legacy oval masses. They also feed the legacy outline's width, multiplied by the matching `*Contour` control. | 2 | The outline width follows the mass only in part (see `*Contour`). In the derived studies, these scale the anchored masses directly. |
+| `upperContour`, `foreContour`, `thighContour`, `calfContour` | A width factor on the legacy outline only (`contourStations`); the oval mass is unchanged | 2 (merged into the mass dimension, or a mass-shape parameter) | A second width beside the mass: the outline and the mass it surrounds can disagree. Inactive in the derived studies ("existing outline only"). |
+| `upperFullness`, `foreFullness`, `thighFullness`, `calfFullness` | The position of the legacy outline's widest station along the segment | 2 (mass shape: where the form is widest) | It moves the outline's widest point, not the mass's. Inactive in the derived studies. |
+| `upperTaper`, `foreTaper`, `thighTaper`, `calfTaper` | The legacy outline's width at the distal station (82% of the span) | 2 (mass shape) | In the derived construction, taper follows from the mass shape and the distal joint through the common tangent. A separate taper competes with it. Inactive in the derived studies. |
+| `jointSoftness` | The curve-handle length between the legacy outline's stations, at every limb | 3, or 5 if it acts only on the resolved line | Today it shapes the resolved legacy line, not a relationship between forms. The owning layer is decided with the transition controls (slice 6). Inactive in the derived studies. |
+| `shoulderCurve` | A control point of the legacy shoulder-cap curve | 3 | Shapes a drawn curve rather than the shoulder mass's attachment to the trunk. Inactive in the arm study. |
+| `trapezius` | Control points of the neck-to-shoulder curve | 3 | A hand-shaped curve; the neck-to-shoulder construction does not exist yet (slice 2). |
+| `ribTaper`, `waistCurve`, `hipCurve` | Control points of the torso's connecting curves from the underarm to the waist and hip | 3 | Hand-shaped curves between independent forms. `ribTaper` ("Ribcage fullness") scales a curve handle from the thorax width, not the thorax. `hipCurve` is drawn only by the torso renderer, so it has no effect in the legs lesson (#52). Inactive in the leg study. |
+| `headWidth`, `headHeight`, `headJaw`, `headCurvature` | Proxies for the shared head profile, applied from the body page only if the body construction resolves the result | Head construction | Outside the five body layers. The head laboratory classifies its own controls (#52). |
+| Derived-study inputs: joint radius scales and mass length scales (arm: `shoulderJoint`, `elbowJoint`, `upperLength`, `foreLength`; leg: `hipJoint`, `kneeJoint`, `thighLength`, `calfLength`) | Study-local inputs, not saved character parameters | 1 (joint radii) and 2 (mass lengths), once integrated | They become character parameters only in their integration slice. |
+| Overlap order (elbow, knee) | Study-local input selecting which inner lines are kept | 4 | |
+| No control today | | 5 | Refinement is deferred (#35, slice 8). |
+
+**Not a control, but a discrepancy:** in compact bases (detail scale below 0.75, from superChibi to toddler), `contourStations` blends the requested contour width into the attachment envelope. Only 35% of the requested width reaches the outline (`body/body.logic.js`, `envelope`). This damps every `*Contour` and `*Taper` control in the stylized bases (#52). It is resolved through the derived construction, where width comes from the masses and their tangents, not by changing the blend on its own.
+
+**Consumer evidence.** Each control is recorded with the state it changes today and the responsibility it is meant to own. Where the two differ, the control is valid but acts outside its intended responsibility. This is consumer evidence for Calculogic's semantic ownership conventions (AGENTS.md section 2). No registry or validation framework is added here.
 
 ### Slices
 
