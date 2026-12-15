@@ -85,6 +85,7 @@ Every mass constructed over a joint is anchored by its proximal tip to the joint
 
 The geometry is split between a shared limb construction and the regional definition that uses it:
 - `body/limb-construction.logic.js` (`LimbConstruction`) owns the two-segment limb geometry: anchoring, containment, belt outlines, the traced exterior, crossings, crease candidates, corners and selection. A chain is three joints on two segments, with one mass anchored on each of the first two joints. It knows no joint or mass by name and holds no anatomical assumption.
+- `body/shoulder-construction.logic.js` (`ShoulderConstruction`) owns the shoulder joint's radius and the shoulder mass's dimensions. The arm study and the neck-to-shoulder study both take the shoulder from it, each on its own references, so the shoulder is defined once and neither study depends on the other's solver.
 - `body/arm-construction.logic.js` (`ArmConstruction`) owns the arm: its joints (shoulder, elbow, wrist), masses (shoulder, forearm), their dimensions, the study's research inputs and the overlap orders. It describes the arm as a chain and calls the shared construction.
 - `body/leg-construction.logic.js` (`LegConstruction`) owns the leg in the same way: hip, knee and ankle; thigh and calf masses; their dimensions, inputs and overlap orders. Nothing in it is derived from the arm's dimensions or anatomy.
 
@@ -130,6 +131,45 @@ An opt-in study in the Pelvis and leg forms lesson that builds each leg's outlin
 - **What it shows at the default proportions.** Both masses are narrower than containment: the thigh mass is 0.72 and would need 0.83; the calf mass is 0.48 and would need 0.77. The hip joint's arc is part of the outline at the top of the thigh. Because the thigh mass extends past the knee, its boundary crosses the calf outline on both sides of the knee: the inner crease turns 23.9° and the outer knee 14.0°. A thigh wide enough to contain both its joints (Thigh mass scale 1.3, or the Feminine study basis) makes the thigh outline the mass's own boundary.
 - **Inputs.** The Derived study panel shows the leg's inputs in this lesson: knee overlap order, hip and knee joint radius, thigh and calf mass length. They are view state, kept per lesson and not saved. The status reports each leg's bend, each mass's half-width against its minimum containing half-width, the sharp exterior turns, and, when there is no inner crease, why. In the leg lesson, controls that shape only the existing connecting contours are labeled "existing outline only".
 - **Not applied yet.** No artistic adjustment; no pelvis, buttock or crotch integration; no foot construction.
+
+## Construction-derived neck-to-shoulder study (experimental, #51)
+
+An opt-in study in the Central body forms lesson that builds the outline from the neck to the shoulder from construction relationships, beside the existing curves. It is #51's second slice: frontal, planar and local to the study. The existing neck, shoulder and torso drawing, the legacy imported construction and saved characters are unchanged; the new layers start hidden and the study is drawn from the Attachments step (8). Choose **Derived contour study** or turn on its layers.
+
+**References (layer 1).** All come from the standing figure (`BodyGeometry.build`) and the study moves none of them: the neck root on the jaw (the head's `neckRoot`, as the existing neck curve uses it), the neck reference's centre, half-width and half-height, the neck base on the midline (its lowest point), the shoulder joint and the upper-arm segment of each side.
+
+**Masses (layer 2).**
+- **Neck mass:** the existing neck reference ellipse.
+- **Shoulder mass:** the shared shoulder definition (`body/shoulder-construction.logic.js`) applied to the standing side: anchored by its proximal tip on the shoulder joint's boundary, on the upper-arm axis, with the arm study's default dimensions. The arm study's bent pose is not used.
+- **Trapezius mass** (mass hypothesis only): an ellipse whose axis runs from the neck base to the shoulder joint centre, with a study-local half-width in neck half-widths.
+
+**Relationships (layer 3).**
+- **Head–neck tangent.** The neck side is the tangent from the neck root to the neck mass, then the neck mass's boundary down from that tangency. Where the neck is no wider than the jaw, the tangency is the neck's widest point and the side is vertical. Where it is wider (a small head on a large body unit), the tangent reaches the neck mass above its widest point.
+- **Trapezius hypothesis.** The trapezius is studied as a hypothesis, not assumed. Each hypothesis is a candidate contour from the neck root to the shoulder mass's lateral side, where the upper-arm outline would continue:
+  - *Transition:* no trapezius mass. The contour leaves the neck side at an attachment and joins the shoulder mass at another, along a conic (a rational quadratic) that is tangent to both. Its weight is the transition's curvature: 0 is the straight chord, with a corner at each attachment; larger weights bend it toward the corner where the two tangents meet. The attachment on the neck side runs from the neck mass's widest point (0) up to the neck root (1). It cannot go lower, because below the widest point the neck boundary already turns inward and no curve tangent to both masses could leave from there. The attachment on the shoulder mass runs from its proximal tip (0) to its medial side (1). The transition's length follows from the two attachments and the curvature; it is reported, not set.
+  - *Mass:* the contour follows the neck, trapezius and shoulder mass boundaries and turns where they cross.
+  - *Combination* (transitions joining a trapezius mass) is not constructed in this slice. The two built candidates are the evidence for deciding whether it is needed.
+- **Overlap and containment.** The shoulder mass's containment of its joint is reported as in the arm study. Every candidate piece is checked against the forms it is not drawn on: a piece that passes inside another form makes its candidate unresolved.
+
+**Stages.** `body/neck-shoulder-construction.logic.js` (`NeckShoulderConstruction`) keeps the limb studies' stages without the two-segment chain. It uses the shared primitives (`LimbConstruction`'s shape evaluation, anchoring, seating and boundary crossings) and the shared shoulder:
+1. **Construction** (`construct`): references and masses for one side.
+2. **Relationships** (`relate`): for each hypothesis, its candidate pieces, attachments, tangents (and the transition's control point), crossings, the turn at every join, and every relationship that does not resolve.
+3. **Selection** (`select`): the chosen hypothesis's candidate is the contour when it resolves. *Neutral* leaves both candidates unresolved, and a chosen candidate that does not resolve is drawn as unresolved, never as the contour.
+
+`resolve` keeps both sides' last constructions, so a change of hypothesis or layers reuses them. Nothing is derived while none of the study's layers is visible.
+
+**Reported, never corrected.** A relationship that does not resolve is named in the status and the candidate stays unresolved. No input is corrected, and no other form is reshaped to make it resolve. The transition inputs never change a mass, and the trapezius half-width never changes the transition. Legitimate downstream resolution does change with them: the contour, the attachments that follow from the masses, and the reported length and turns.
+
+**Layers and inputs.**
+- **Layers:** derived joint reference (the shoulder joint the study uses), study masses, attachment points and references (neck root, head–neck tangency, the shoulder end and the transition's attachments), attachment tangents and the transition's control point, intersections (the mass hypothesis's crossings), retained boundary arcs, the derived exterior contour, and unresolved candidates. Segments carry `data-segment`, `data-relationship` and, when unresolved, `data-candidate`.
+- **Inputs:** the **Derived study** panel holds the trapezius hypothesis (default neutral), neck attachment (0.25), shoulder attachment (0), transition curvature (1) and trapezius half-width (0.5). They are view state, kept per lesson and not saved. Mass dimensions come from the existing controls: Neck mass scale and neck width, Shoulder mass scale (Arm forms lesson) and the shoulder span. In this lesson, `trapezius` and `shoulderCurve` are labeled "existing outline only": they shape the existing curves, and the study does not read them.
+
+**What it shows.** Measured with the default inputs:
+- *Transition.* At the default proportions the transition is smooth at every join, 2.12 long over a chord of 1.95. Every basis, the legacy construction and the body unit at 0.4 and 1.8 resolve it, with lengths 1.07–1.16 times the chord. Toward the shoulder mass's medial side, the shoulder tangent turns toward the neck side's direction: the tangents' corner moves far below and the transition dips (length 5.25 at 0.5, 23.1 at 0.8). From 0.9 the tangents no longer meet and the transition is unresolved.
+- *Mass.* The mass candidate resolves in the same cases, but it always turns sharply where the forms cross: 98°–144° at the neck and 67°–79° at the shoulder across the bases (143.1° and 77.7° at the default proportions). A trapezius half-width of 1.2 neck half-widths crosses the neck above the reach of its side, and the candidate is unresolved.
+- *Evidence so far.* A smooth neck-to-shoulder line comes from the transition hypothesis without any trapezius mass. A trapezius mass alone produces two corners that the artistic reference does not show, which points toward a transition or a combination rather than a mass alone. This is recorded as evidence, not a decision; the hypothesis stays open for review.
+
+**Not built in this slice:** the combination hypothesis, integration into the combined character, saved transition parameters, a general transition framework, the torso below the shoulder, curriculum changes and artistic refinement (layer 5).
 
 ## Reproduce
 
@@ -218,7 +258,7 @@ Status: the refined model is the target for the integration milestone (#51). **T
 - **The combined character:** legacy oval masses, plus an outline built separately from contour stations (`BodyGeometry.contourStations`) and hand-shaped connecting curves (`body/body.results.js`).
 - **The arm and leg studies:** derived outlines from joint-anchored masses, common tangents and intersections (`body/limb-construction.logic.js` and its two specializations).
 
-In the combined character, the outline is parameterized separately from the masses drawn under it, so the two can disagree. The arm and leg lessons can show the legacy ovals beside the derived study's anchored masses. The neck-to-shoulder, torso and hip connections have no derived construction yet.
+In the combined character, the outline is parameterized separately from the masses drawn under it, so the two can disagree. The arm and leg lessons can show the legacy ovals beside the derived study's anchored masses. The neck-to-shoulder connection has a derived study in the Central body forms lesson (slice 2), not yet integrated into the combined character; the torso and hip connections have no derived construction yet.
 
 #### Control ownership
 
@@ -251,12 +291,14 @@ A control that affects more than one layer is therefore not, on that account, a 
 | `upperFullness`, `foreFullness`, `thighFullness`, `calfFullness` | The position of the legacy outline's widest station along the segment | 2 (mass shape: where the form is widest) | Ownership discrepancy: it moves the outline's widest point, not the mass's. Inactive in the derived studies. |
 | `upperTaper`, `foreTaper`, `thighTaper`, `calfTaper` | The legacy outline's width at the distal station (82% of the span) | 2 (mass shape) | Ownership discrepancy: in the derived construction, taper follows from the mass shape and the distal joint through the common tangent, so a separate taper competes with it. Inactive in the derived studies. |
 | `jointSoftness` | The curve-handle length between the legacy outline's stations, at every limb | 3, or 5 if it acts only on the resolved line | Undecided. Today it shapes the resolved legacy line, which fits layer 5. The transition experiments (slices 2 and 3) decide whether the intended adjustment changes how forms connect (layer 3). Inactive in the derived studies. |
-| `shoulderCurve` | A control point of the legacy shoulder-cap curve | 3 | Ownership discrepancy: it shapes a drawn curve rather than the shoulder mass's attachment to the trunk. Inactive in the arm study. |
-| `trapezius` | Control points of the neck-to-shoulder curve | 3 | Ownership discrepancy, pending: a hand-shaped curve standing in for a transition the neck-to-shoulder construction does not have yet (slice 2). |
+| `shoulderCurve` | A control point of the legacy shoulder-cap curve | 3 | Ownership discrepancy: it shapes a drawn curve rather than the shoulder mass's attachment to the trunk. Inactive in the arm study and the neck-to-shoulder study. |
+| `trapezius` | Control points of the neck-to-shoulder curve | 3 | Ownership discrepancy, pending: a hand-shaped curve standing in for the neck-to-shoulder transition. The derived study (slice 2) treats the trapezius as a hypothesis (transition or mass) and does not read this control; it is labeled "existing outline only" there. |
 | `ribTaper`, `waistCurve`, `hipCurve` | Control points of the torso's connecting curves from the underarm to the waist and hip | 3 | Ownership discrepancy, pending: hand-shaped curves between independent forms (slice 5). `ribTaper` ("Ribcage fullness") scales a curve handle from the thorax width, not the thorax. `hipCurve` is drawn only by the torso renderer, so it has no effect in the legs lesson: applicability (#52). Inactive in the leg study. |
 | `headWidth`, `headHeight`, `headJaw`, `headCurvature` | Proxies for the shared head profile, applied from the body page only if the body construction resolves the result | Head construction | Outside the five body layers. The head laboratory classifies its own controls (#52). |
 | Derived-study inputs: joint radius scales and mass length scales (arm: `shoulderJoint`, `elbowJoint`, `upperLength`, `foreLength`; leg: `hipJoint`, `kneeJoint`, `thighLength`, `calfLength`) | Study-local inputs, not saved character parameters | 1 (joint radii) and 2 (mass lengths), once integrated | Direct ownership within the studies. They become character parameters only in their integration slice. |
+| Neck-to-shoulder study inputs: `neckAttachment`, `shoulderAttachment`, `transitionCurvature` (transition hypothesis) and `trapeziusWidth` (mass hypothesis) | Study-local inputs, not saved character parameters | 3 (attachments and curvature) and 2 (trapezius half-width), once integrated | Direct ownership within the study. The transition inputs never change a mass, and the half-width never changes the transition; the contour and its reported length and turns follow from both as derived dependencies. |
 | Overlap order (elbow, knee) | Study-local input selecting which inner lines are kept | 4 | Direct ownership. |
+| Trapezius hypothesis (transition, mass, neutral) | Study-local choice of which candidate is the contour | 4 | Direct ownership. It selects among resolved candidates; it builds nothing. |
 | No control today | | 5 | Refinement is deferred (#35, slice 8). |
 
 **Governing relationship, not geometry: the head–body ratio lock.** The lock (the body page's lock toggle, `setLock` in `body/body.build.js`) is not a construction control and belongs to no layer. It governs how the body unit, a layer 1 reference, responds to later head changes:
@@ -274,7 +316,7 @@ Locking and unlocking change no geometry by themselves. Locking stores the curre
 | Slice | Existing basis and next refinement | Completion checkpoint |
 |---|---|---|
 | Shared diagram interface | Head/body fit, zoom, sticky stage, grouped controls — implemented in this slice | Navigation and view state independent of geometry |
-| Neck and shoulders | Shared jaw/neck/shoulder roots, slope and roundness — refine contour attachment, neck fullness and upper-arm overlap | Connected head-to-shoulder silhouette |
+| Neck and shoulders | Shared jaw/neck/shoulder roots, slope and roundness — refine contour attachment, neck fullness and upper-arm overlap. Construction-derived neck-to-shoulder study (#51, slice 2) beside it: neck mass, the shared shoulder mass and a trapezius hypothesis (transition or mass), in `body/neck-shoulder-construction.logic.js` over the shared primitives and `body/shoulder-construction.logic.js` | Connected head-to-shoulder silhouette; derived study tests for tangency, attachment independence, mirrored sides, every basis and body-unit extreme, and reported unresolved relationships; saved characters unchanged |
 | Thorax and waist | Tangent central forms; refine positions of fullness, taper and regional transitions | Inspectable contours around unchanged masses |
 | Pelvis and buttocks | Heart-shaped reference, paired masses and hip joints; refine groin and outer thigh attachment | Smooth, connected pelvic transition |
 | Thighs, knees and calves | Joint-relative ovals and new regional station controls — implemented, review and refine default curves. Construction-derived leg study (#35) beside it: thigh and calf masses anchored on the hip and knee, specialized geometry in `body/leg-construction.logic.js` over the shared `body/limb-construction.logic.js` | Width and distribution adjustments with fixed joints; derived leg tests for straight, nearly straight, bent, mirrored and opposite bends; saved characters unchanged |
