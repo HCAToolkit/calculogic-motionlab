@@ -792,35 +792,37 @@ if(typeof module!=='undefined')module.exports=LegConstruction;
  * References (layer 1) come from the body construction: the head's neck root on the jaw, the neck reference (centre, half-width and
  * half-height), the neck base on the midline, the shoulder joint and the upper-arm segment. Nothing here moves them.
  * Masses (layer 2): the neck mass is the existing neck reference ellipse; the shoulder mass is the shared shoulder definition
- * (shoulder-construction.logic.js) on the standing side; the trapezius mass, used only by the mass hypothesis, spans from the neck
- * base to the shoulder joint centre, with a study-local half-width.
- * The trapezius is studied as a hypothesis, not assumed:
+ * (shoulder-construction.logic.js) on the standing side; the trapezius mass, used by the mass and combination hypotheses, spans
+ * from the neck base to the shoulder joint centre, with a study-local half-width.
  * The neck side is the head–neck attachment: the tangent from the neck root on the jaw to the neck mass, then the neck mass's
  * boundary down from that tangency. Where the neck is no wider than the jaw, the tangency is the neck's widest point.
- *   - transition: no trapezius mass; the contour leaves the neck side at an attachment point and joins the shoulder mass at
- *     another, along a conic (a rational quadratic) tangent to both masses. Its weight is the transition's curvature: 0 is the
- *     straight chord, with a corner at each attachment; larger weights bend it more tightly toward the corner where the two
- *     tangents meet. The transition's length is a result of the two attachments and is reported, not set.
- *   - mass: the contour follows the neck, trapezius and shoulder mass boundaries, turning where they cross.
- *   - a combination of the two (transitions joining a trapezius mass) is not constructed in this slice.
+ * Transitions (layer 3) keep three responsibilities apart: attachment (where the relationship is anchored on each form), extent
+ * (how much of the neighbouring boundaries and the space between them the transition takes over) and curvature (how it bends,
+ * the weight of a conic, a rational quadratic, whose control point is the corner where its two tangents meet). The resulting arc
+ * length is measured and reported, not set.
+ * The trapezius is studied as a hypothesis, not assumed:
+ *   - transition: no trapezius mass; the contour leaves the neck side and joins the shoulder mass through one transition;
+ *   - mass: the contour follows the neck, trapezius and shoulder mass boundaries, turning where they cross;
+ *   - combination: the same masses, joined at each crossing by a transition (extent 0 is the mass hypothesis).
  * Stages, kept apart as in the limb studies: construct (references and masses), relate (each hypothesis's candidate contour, its
  * attachments, tangents, crossings and corners, and every relationship that does not resolve) and select (which candidate is the
- * contour; neutral leaves both unresolved). A relationship that does not resolve is reported; no input is corrected and no other
- * form is reshaped to make it resolve. The transition inputs never change a mass, and the trapezius half-width never changes the
- * transition. */
+ * contour). Selection never changes whether a construction resolved. A relationship that does not resolve is reported; no input
+ * is corrected and no other form is reshaped to make it resolve. The transition inputs never change a mass, and the trapezius
+ * half-width never changes the transition hypothesis. */
 const NeckShoulderConstruction=(()=>{
  const L=LimbConstruction,S=ShoulderConstruction;
  const P=(x,y)=>({x,y}),sub=(p,q)=>P(p.x-q.x,p.y-q.y),add=(p,q)=>P(p.x+q.x,p.y+q.y),mul=(p,s)=>P(p.x*s,p.y*s),dot=(p,q)=>p.x*q.x+p.y*q.y,cross=(p,q)=>p.x*q.y-p.y*q.x,norm=p=>Math.hypot(p.x,p.y),unit=p=>mul(p,1/norm(p));
  const TAU=2*Math.PI,wrap=t=>((t%TAU)+TAU)%TAU,HALF=Math.PI/2;
- const hypotheses=['transition','mass','neutral'];
+ const hypotheses=['transition','mass','combination','neutral'];
  // Research inputs for the study only; they are not character parameters and are not saved.
- //   neckAttachment: where the transition leaves the neck side, from the neck mass's widest point (0) up to the neck root (1),
-//     measured along the side. Below the widest point the neck boundary already turns inward, so no curve tangent to both masses
-//     could leave from there and the attachment range stops at the widest point.
- //   shoulderAttachment: where it joins the shoulder mass, from the mass's proximal tip (0) to its medial side (1).
- //   transitionCurvature: the conic weight of the transition.
+ //   neckAttachment: the transition hypothesis's anchor on the neck side, from the neck mass's widest point (0) up to the neck
+//     root (1), measured along the side. Below the widest point the neck boundary already turns inward, and the conic used here
+//     could not leave from there tangentially, so the range stops at the widest point.
+ //   shoulderAttachment: its anchor on the shoulder mass, from the mass's proximal tip (0) to its medial side (1).
+ //   transitionExtent: how much of the neighbouring boundaries and the space between them a transition takes over (0 to 1).
+ //   transitionCurvature: the conic weight of a transition.
  //   trapeziusWidth: the trapezius mass's half-width, in neck half-widths.
- const studyDefaults={neckAttachment:.25,shoulderAttachment:0,transitionCurvature:1,trapeziusWidth:.5};
+ const studyDefaults={neckAttachment:.25,shoulderAttachment:0,transitionExtent:.6,transitionCurvature:1,trapeziusWidth:.5};
  const sides={'-1':"Viewer's left",'1':"Viewer's right"};
 
  // Pieces: lines, arcs on a shape (t0 and signed sweep, as in the limb construction) and conics. Each is evaluated by pieceAt.
@@ -838,7 +840,7 @@ const NeckShoulderConstruction=(()=>{
   const st={...studyDefaults,...study};
   for(const [k,v] of Object.entries(st))if(!Number.isFinite(v))throw Error(`Study input ${k} must be a finite number.`);
   if(!(st.trapeziusWidth>0))throw Error('Study input trapeziusWidth must be a positive number.');
-  for(const k of ['neckAttachment','shoulderAttachment'])if(st[k]<0||st[k]>1)throw Error(`Study input ${k} must be between 0 and 1.`);
+  for(const k of ['neckAttachment','shoulderAttachment','transitionExtent'])if(st[k]<0||st[k]>1)throw Error(`Study input ${k} must be between 0 and 1.`);
   if(st.transitionCurvature<0)throw Error('Study input transitionCurvature must not be negative.');
   const s=l.s,R=m.head.R,root=m.head.neckRoot(m.neckHalfWidth*R);
   const references={neckRoot:P(s*root.x/R,root.y/R),neckCentre:P(0,m.neckY),neckBase:P(0,m.neckY+m.neckR),shoulder:l.shoulder};
@@ -858,9 +860,26 @@ const NeckShoulderConstruction=(()=>{
  const corners=pieces=>pieces.slice(0,-1).map((q,i)=>{const a=pieceDir(q,1),b=pieceDir(pieces[i+1],0);return {at:q.to,between:[q.id,pieces[i+1].id],turn:Math.atan2(cross(a,b),dot(a,b))*180/Math.PI};});
  const ends=(pieces,problems)=>{for(let i=1;i<pieces.length;i++)if(norm(sub(pieces[i-1].to,pieces[i].from))>1e-6)problems.push(`${pieces[i-1].id} and ${pieces[i].id} do not meet.`);};
 
+ // Lengths along pieces. A position at a given length is found by bisection on the measured length, so arcs on ellipses are
+ // measured along the curve, not by their parameter.
+ const pathLength=ps=>ps.reduce((n,q)=>n+pieceLength(q),0);
+ const atLength=(q,d)=>{const total=pieceLength(q);if(d<=0)return 0;if(d>=total)return 1;let lo=0,hi=1;for(let it=0;it<40;it++){const mid=(lo+hi)/2;if(pieceLength(subPiece(q,0,mid))<d)lo=mid;else hi=mid;}return (lo+hi)/2;};
+ // A path without its last (or first) d of length.
+ const trimEnd=(ps,d)=>{const out=[...ps];while(out.length&&d>1e-12){const q=out.pop(),n=pieceLength(q);if(d<n-1e-12){out.push(subPiece(q,0,atLength(q,n-d)));d=0;}else d-=n;}return out;};
+ const trimStart=(ps,d)=>{const out=[...ps];while(out.length&&d>1e-12){const q=out.shift(),n=pieceLength(q);if(d<n-1e-12){out.unshift(subPiece(q,atLength(q,d),1));d=0;}else d-=n;}return out;};
+ const real=ps=>ps.filter(q=>q.kind==='arc'?Math.abs(q.sweep)>1e-12:norm(sub(q.to,q.from))>1e-12);
+ // Where two tangent lines meet: P + α·dP = Q − β·dQ, ahead of P and behind Q. Null when they do not meet there.
+ function corner(Pp,dP,Q,dQ){const chord=sub(Q,Pp),det=cross(dP,dQ);if(Math.abs(det)<=1e-12)return null;const alpha=cross(chord,dQ)/det,beta=cross(dP,chord)/det;return alpha>1e-9&&beta>1e-9?{at:add(Pp,mul(dP,alpha)),alpha,beta}:null;}
+ // A transition between two points with given directions: a conic of weight w with its control point at the tangents' corner
+ // (w = 0 is the straight chord). When the tangents do not meet ahead of it, this construction cannot connect them tangentially;
+ // that is a limitation of the conic, not a proof that no tangent curve exists. The chord is returned, unresolved.
+ function bridge(id,from,dFrom,to,dTo,w,relationship){const k=corner(from,dFrom,to,dTo);if(!k)return {piece:line(id,from,to,relationship),control:null,limitation:true};return {piece:w>0?{kind:'conic',id,from,to,control:k.at,w,relationship}:line(id,from,to,relationship),control:k.at,limitation:false};}
+ const limitationText=where=>`The tangents ${where} do not meet ahead of the transition, so this construction (a conic tangent to both) cannot connect them there; the straight chord is shown, unresolved. Another kind of curve is not ruled out.`;
+ const finish=(hypothesis,pieces,forms,unresolved,extra)=>{const problems=[];ends(pieces,problems);const inside=passesInside(pieces,forms);for(const x of inside)unresolved.push(`The ${x.piece} passes inside the ${x.form} mass.`);return {hypothesis,pieces,inside,corners:corners(pieces),unresolved,problems,resolved:!unresolved.length&&!problems.length,...extra};};
+
  // 2. Relationships: each hypothesis's candidate contour, from the neck root to the shoulder mass's lateral side.
  function relate(k){
-  const {s,study:st,references:ref,masses:{neck,shoulder,trapezius}}=k,dirNeck=s,dirOut=-s;
+  const {s,study:st,references:ref,masses:{neck,shoulder,trapezius}}=k,dirNeck=s,dirOut=-s,e=st.transitionExtent,w=st.transitionCurvature;
   const widest=L.point(neck,neckT(s,0)),endT=Math.PI-s*HALF,end=L.point(shoulder,endT),headProblems=[];
   // The head–neck tangent: from the neck root to the outer side of the neck mass. In the neck's own frame the mass is a unit
   // circle; of the two tangency points the outer one is taken.
@@ -874,54 +893,71 @@ const NeckShoulderConstruction=(()=>{
   const head=line('head–neck',ref.neckRoot,tangency,'head–neck tangent'),upperArc=arc('neck-side','neck',neck,tT,neckT(s,0),dirNeck);
   const side=[head,...(Math.abs(upperArc.sweep)>1e-9&&Math.abs(upperArc.sweep)<Math.PI?[upperArc]:[])];
   const common={neckRoot:ref.neckRoot,tangency,widest,end};
-  // The side up to a point measured from the widest point (0) to the root (1) along it.
-  const sideTo=f=>{const lengths=side.map(pieceLength);let d=(1-f)*lengths.reduce((a,b)=>a+b,0);const out=[];for(let i=0;i<side.length&&d>1e-12;i++){if(d>=lengths[i]-1e-12){out.push(side[i]);d-=lengths[i];}else{out.push(subPiece(side[i],0,d/lengths[i]));d=0;}}return out;};
+  // The side down to a point measured from the widest point (0) up to the root (1) along it.
+  const sideTo=f=>trimEnd(side,f*pathLength(side));
 
-  // Transition hypothesis.
+  // Transition hypothesis. The attachments are anchors on each form: where the neck side and the shoulder mass are left. From
+  // each anchor a rail continues the form's tangent into the space between the forms; the rails meet at the junction's corner.
+  // The extent is how much of the rails the curve takes over, from the corner back toward the anchors: 0 keeps the corner, 1
+  // reaches the anchors (the curve then leaves the forms directly). The curvature is the curve's conic weight within that
+  // extent. The connection's arc length, anchor to anchor, is measured and reported.
   const transition=(()=>{
    const unresolved=[...headProblems],tB=shoulderT(s,st.shoulderAttachment),B=L.point(shoulder,tB);
    const neckSide=sideTo(st.neckAttachment),last=neckSide[neckSide.length-1],A=neckSide.length?last.to:ref.neckRoot,shoulderArc=arc('shoulder-arc','shoulder',shoulder,tB,endT,dirOut);
-   const dA=neckSide.length?pieceDir(last,1):pieceDir(head,0),dB=pieceDir({...shoulderArc,sweep:shoulderArc.sweep||dirOut*1e-9},0),chord=sub(B,A),det=cross(dA,dB);
-   // The tangents' corner: A + α·dA = B − β·dB, ahead of A and behind B.
-   const alpha=Math.abs(det)>1e-12?cross(chord,dB)/det:NaN,beta=Math.abs(det)>1e-12?cross(dA,chord)/det:NaN,meets=alpha>1e-9&&beta>1e-9;
-   const tangents={neck:{at:A,dir:dA},shoulder:{at:B,dir:dB},control:meets?add(A,mul(dA,alpha)):null};
-   let bridge;
-   if(meets&&st.transitionCurvature>0)bridge={kind:'conic',id:'transition',from:A,to:B,control:tangents.control,w:st.transitionCurvature,relationship:'neck–shoulder transition'};
-   else{bridge=line('transition',A,B,'neck–shoulder transition');if(!meets&&st.transitionCurvature>0)unresolved.push('The neck and shoulder tangents at the attachments do not meet ahead of the transition, so no curve tangent to both exists there; the straight chord is shown, unresolved.');}
-   const pieces=[...neckSide,bridge,shoulderArc].filter(q=>q.kind!=='arc'||Math.abs(q.sweep)>1e-12),problems=[];ends(pieces,problems);
-   const inside=passesInside(pieces,{neck,shoulder});for(const x of inside)unresolved.push(`The ${x.piece} passes inside the ${x.form} mass.`);
-   const length=pieceLength(bridge);
-   return {hypothesis:'transition',pieces,attachments:{neck:A,shoulder:B},tangents,meets,transitionLength:length,chord:norm(chord),crossings:[],inside,corners:corners(pieces),unresolved,problems,resolved:!unresolved.length&&!problems.length};
+   const dA=neckSide.length?pieceDir(last,1):pieceDir(head,0),dB=pieceDir({...shoulderArc,sweep:shoulderArc.sweep||dirOut*1e-9},0),K=corner(A,dA,B,dB);
+   let connection,fillet=null;
+   if(!K){unresolved.push(limitationText('of the neck side and the shoulder mass at the attachments'));connection=[line('transition',A,B,'neck–shoulder transition')];}
+   else{const F1=add(A,mul(dA,K.alpha*(1-e))),F2=sub(B,mul(dB,K.beta*(1-e)));
+    fillet=e>1e-12?bridge('transition',F1,dA,F2,dB,w,'neck–shoulder transition').piece:null;
+    connection=real([line('neck-rail',A,F1,'neck tangent rail'),...(fillet?[fillet]:[]),line('shoulder-rail',F2,B,'shoulder tangent rail')]);}
+   const pieces=real([...neckSide,...connection,shoulderArc]);
+   return finish('transition',pieces,{neck,shoulder},unresolved,{attachments:{neck:A,shoulder:B},tangents:{neck:{at:A,dir:dA},shoulder:{at:B,dir:dB},corner:K?K.at:null},transitionLength:pathLength(connection),filletLength:fillet?pieceLength(fillet):0,chord:norm(sub(B,A)),crossings:[]});
   })();
 
-  // Mass hypothesis.
-  const mass=(()=>{
-   const unresolved=[...headProblems],problems=[],upper=p=>s*dot(sub(p,trapezius.c),trapezius.n)>0,along=p=>dot(sub(p,trapezius.c),trapezius.u);
-   const withNeck=L.boundaryCrossings(trapezius,neck).filter(p=>upper(p)&&s*p.x>0).sort((p,q)=>along(q)-along(p));
-   const X1=withNeck[0];
-   const withShoulder=L.boundaryCrossings(trapezius,shoulder).filter(p=>upper(p)&&(!X1||along(p)>along(X1))).sort((p,q)=>along(p)-along(q));
-   const X2=withShoulder[0];
-   if(!X1)unresolved.push("The trapezius mass's upper side does not cross the neck mass on this side.");
-   if(!X2)unresolved.push("The trapezius mass's upper side does not cross the shoulder mass beyond the neck.");
-   const crossings=[X1&&{id:'neck×trapezius',at:X1,of:['neck','trapezius']},X2&&{id:'trapezius×shoulder',at:X2,of:['trapezius','shoulder']}].filter(Boolean);
-   if(!X1||!X2)return {hypothesis:'mass',pieces:[head],attachments:{},crossings,inside:[],corners:[],unresolved,problems,resolved:false};
-   const tX1=L.param(neck,X1),progress=t=>dirNeck>0?wrap(t-tT):wrap(tT-t);
+  // The trapezius mass's crossings with the neck and shoulder masses, on its upper side: the mass and combination hypotheses' junctions.
+  const upper=p=>s*dot(sub(p,trapezius.c),trapezius.n)>0,along=p=>dot(sub(p,trapezius.c),trapezius.u);
+  const X1=L.boundaryCrossings(trapezius,neck).filter(p=>upper(p)&&s*p.x>0).sort((p,q)=>along(q)-along(p))[0];
+  const X2=L.boundaryCrossings(trapezius,shoulder).filter(p=>upper(p)&&(!X1||along(p)>along(X1))).sort((p,q)=>along(p)-along(q))[0];
+  const crossings=[X1&&{id:'neck×trapezius',at:X1,of:['neck','trapezius']},X2&&{id:'trapezius×shoulder',at:X2,of:['trapezius','shoulder']}].filter(Boolean);
+  const massProblems=[...headProblems];
+  if(!X1)massProblems.push("The trapezius mass's upper side does not cross the neck mass on this side.");
+  if(!X2)massProblems.push("The trapezius mass's upper side does not cross the shoulder mass beyond the neck.");
+  let neckPath=null,trapArc=null,shoulderArc=null;
+  if(X1&&X2){const tX1=L.param(neck,X1),progress=t=>dirNeck>0?wrap(t-tT):wrap(tT-t);
    // The neck boundary is followed down from the head–neck tangency to the base; a crossing outside that arc is not on the side.
-   if(!(progress(tX1)>1e-9&&progress(tX1)<=progress(HALF)+1e-9))unresolved.push('The trapezius mass meets the neck outside its side below the head–neck tangency, so the neck side does not reach it.');
-   const pieces=[head,arc('neck-arc','neck',neck,tT,tX1,dirNeck),arc('trapezius-arc','trapezius',trapezius,L.param(trapezius,X1),L.param(trapezius,X2),-s),arc('shoulder-arc','shoulder',shoulder,L.param(shoulder,X2),endT,dirOut)].filter(q=>q.kind!=='arc'||Math.abs(q.sweep)>1e-12);
-   ends(pieces,problems);
-   const inside=passesInside(pieces,{neck,shoulder,trapezius});for(const x of inside)unresolved.push(`The ${x.piece} passes inside the ${x.form} mass.`);
-   return {hypothesis:'mass',pieces,attachments:{neck:X1,shoulder:X2},crossings,inside,corners:corners(pieces),unresolved,problems,resolved:!unresolved.length&&!problems.length};
+   if(!(progress(tX1)>1e-9&&progress(tX1)<=progress(HALF)+1e-9))massProblems.push('The trapezius mass meets the neck outside its side below the head–neck tangency, so the neck side does not reach it.');
+   neckPath=real([head,arc('neck-arc','neck',neck,tT,tX1,dirNeck)]);trapArc=arc('trapezius-arc','trapezius',trapezius,L.param(trapezius,X1),L.param(trapezius,X2),-s);shoulderArc=arc('shoulder-arc','shoulder',shoulder,L.param(shoulder,X2),endT,dirOut);}
+  const forms={neck,shoulder,trapezius},unbuilt=h=>({hypothesis:h,pieces:[head],attachments:{},crossings,inside:[],corners:[],unresolved:[...massProblems],problems:[],resolved:false});
+
+  // Mass hypothesis: the boundaries themselves, turning where they cross.
+  const mass=neckPath?finish('mass',real([...neckPath,trapArc,shoulderArc]),forms,[...massProblems],{attachments:{neck:X1,shoulder:X2},crossings}):unbuilt('mass');
+
+  // Combination hypothesis: the same masses, joined at each crossing by a transition. The attachments are the crossings, so they
+  // follow the masses. At each junction the extent is the share of each neighbouring boundary the transition takes over: of the
+  // neck side above the crossing, of the trapezius mass's upper side up to its middle between the two junctions (so the two
+  // transitions never compete for it), and of the shoulder mass's boundary up to its proximal tip, where the cap turns down and a
+  // transition bending this way could no longer follow it (none, where the crossing lies beyond the tip). Extent 0 is the mass hypothesis.
+  const combination=(()=>{
+   if(!neckPath)return unbuilt('combination');
+   const unresolved=[...massProblems],half=pieceLength(trapArc)/2,neckKept=trimEnd(neckPath,e*pathLength(neckPath)),[trapKept]=trimEnd(trimStart([trapArc],e*half),e*half),toTip=arc('','shoulder',shoulder,shoulderArc.t0,Math.PI,dirOut),shoulderShare=Math.abs(toTip.sweep)<Math.abs(shoulderArc.sweep)?pieceLength(toTip):0,shoulderKept=trimStart([shoulderArc],e*shoulderShare);
+   if(e<=1e-12)return finish('combination',real([...neckPath,trapArc,shoulderArc]),forms,unresolved,{attachments:{neck:X1,shoulder:X2},crossings,transitions:[]});
+   const F1=neckKept.length?neckKept[neckKept.length-1].to:ref.neckRoot,dF1=neckKept.length?pieceDir(neckKept[neckKept.length-1],1):pieceDir(head,0);
+   const j1=bridge('neck-transition',F1,dF1,trapKept.from,pieceDir(trapKept,0),w,'neck–trapezius transition'),j2=bridge('shoulder-transition',trapKept.to,pieceDir(trapKept,1),shoulderKept[0].from,pieceDir(shoulderKept[0],0),w,'trapezius–shoulder transition');
+   if(j1.limitation)unresolved.push(limitationText('of the neck side and the trapezius mass at the transition'));
+   if(j2.limitation)unresolved.push(limitationText('of the trapezius and shoulder masses at the transition'));
+   return finish('combination',real([...neckKept,j1.piece,trapKept,j2.piece,...shoulderKept]),forms,unresolved,{attachments:{neck:X1,shoulder:X2},crossings,transitions:[{id:'neck-transition',from:F1,to:trapKept.from,corner:j1.control},{id:'shoulder-transition',from:trapKept.to,to:shoulderKept[0].from,corner:j2.control}]});
   })();
-  return {s,common,candidates:{transition,mass}};
+  return {s,common,candidates:{transition,mass,combination}};
  }
 
- // 3. Selection: the chosen hypothesis's candidate is the contour when it resolves. Neutral, or a candidate that does not resolve,
- // leaves its pieces unresolved: they are drawn as candidates, never as the contour.
+ // 3. Selection, a viewing decision that never changes whether a construction resolved. The chosen hypothesis's candidate is the
+ // contour when it resolves; when it does not, it is unresolved. Neutral selects none: the candidates that resolve are offered for
+ // comparison, and only those that do not resolve are unresolved.
  function select(r,hypothesis){
   if(!hypotheses.includes(hypothesis))throw Error(`Trapezius hypothesis must be one of: ${hypotheses.join(', ')}.`);
-  if(hypothesis==='neutral')return {hypothesis,contour:[],unresolved:Object.values(r.candidates).flatMap(c=>c.pieces.map(q=>({...q,candidate:c.hypothesis})))};
-  const c=r.candidates[hypothesis];return c.resolved?{hypothesis,contour:c.pieces,unresolved:[]}:{hypothesis,contour:[],unresolved:c.pieces.map(q=>({...q,candidate:c.hypothesis}))};
+  const all=Object.values(r.candidates),tag=c=>c.pieces.map(q=>({...q,candidate:c.hypothesis}));
+  if(hypothesis==='neutral')return {hypothesis,contour:[],comparison:all.filter(c=>c.resolved).flatMap(tag),unresolved:all.filter(c=>!c.resolved).flatMap(tag)};
+  const c=r.candidates[hypothesis];return c.resolved?{hypothesis,contour:c.pieces,comparison:[],unresolved:[]}:{hypothesis,contour:[],comparison:[],unresolved:tag(c)};
  }
  // The two sides' resolved constructions are kept, so a change of hypothesis or layers reuses them instead of rebuilding.
  const cached=L.cache(2);
@@ -981,11 +1017,14 @@ const BodyFigures=(()=>{
  }
  const derivedArm=(m,l,step,L,view)=>derivedLimb(ArmConstruction,()=>ArmConstruction.resolve(l,m.p,{detailScale:m.detailScale,scaleUnit:m.scaleUnit,detailUnit:m.detailUnit,study:view.study}),G.P(l.shoulder.x-1.1,-.45),step,L,view);
  // Construction-derived neck-to-shoulder study (#51): draw what NeckShoulderConstruction derives for each side; no geometry is decided here.
- // A conic transition is drawn as a fine polyline through points the logic evaluates.
- const neckLayers=['derivedJoints','studyMasses','attachments','attachmentTangents','intersections','retained','exterior','unresolved'];
+ // A conic transition is drawn as a fine polyline through points the logic evaluates. Candidates offered for comparison (resolved,
+ // not selected) and unresolved candidates are drawn differently, since selection never decides whether a construction resolved.
+ const neckLayers=['derivedJoints','studyMasses','attachments','attachmentTangents','intersections','retained','exterior','candidates','unresolved'];
+ const candidateColour={transition:C.teal,mass:C.blue,combination:C.magenta};
  const neckPath=q=>q.kind==='conic'?'M'+Array.from({length:49},(_,k)=>pt(NeckShoulderConstruction.pieceAt(q,k/48))).join(' L'):segmentPath(q);
  const neckMark=(q,c,w,extra='')=>`<path data-segment="${q.id}" data-relationship="${q.relationship}"${q.candidate?` data-candidate="${q.candidate}"`:''} d="${neckPath(q)}" fill="none" stroke="${c}" stroke-width="${w}" ${extra}/>`;
  const marker=(attr,p,c=C.gold,r=.035)=>`<circle ${attr} cx="${fmt(p.x)}" cy="${fmt(p.y)}" r="${r}" fill="${c}"/>`;
+ const controlPolygon=(id,a,k,b)=>`<path data-tangent="${id}" d="M${pt(a)} L${pt(k)} L${pt(b)}" fill="none" stroke="${C.magenta}" stroke-width=".014"/>`;
  function derivedNeckShoulder(m,step,L,view){
   // Opt-in like the limb studies: with none of its layers visible, nothing is resolved. Its forms appear with the attachments (step 8).
   if(step<8||!neckLayers.some(n=>L[n]))return '';
@@ -996,11 +1035,13 @@ const BodyFigures=(()=>{
   if(L.studyMasses)g.push(grp('studyMasses',`<g data-mass="neck">${shape(sides[0].construction.masses.neck)}</g>`+each(({construction:k})=>`<g data-mass="shoulder">${shape(k.masses.shoulder)}</g>`+(hypothesis==='transition'?'':`<g data-mass="trapezius">${shape(k.masses.trapezius,C.teal,'stroke-dasharray=".09 .05"')}</g>`))));
   if(step<9)return g.join('');
   const used=({relations:r})=>hypothesis==='neutral'?Object.values(r.candidates):[r.candidates[hypothesis]];
-  if(L.attachments)g.push(grp('attachments',each(x=>{const c=x.relations.common;return marker('data-reference="neck root"',c.neckRoot,C.blue)+marker('data-reference="head–neck tangency"',c.tangency,C.blue)+marker('data-reference="shoulder end"',c.end,C.blue)+used(x).filter(k=>k.hypothesis==='transition').map(k=>marker('data-attachment="neck"',k.attachments.neck,C.gold,.05)+marker('data-attachment="shoulder"',k.attachments.shoulder,C.gold,.05)).join('');})));
-  if(L.attachmentTangents)g.push(grp('attachmentTangents',each(x=>used(x).filter(k=>k.hypothesis==='transition').map(k=>{const t=k.tangents,reach=.45*k.chord,stub=(a,d,sgn)=>line(a,G.P(a.x+sgn*d.x*reach,a.y+sgn*d.y*reach),C.magenta,.014);return t.control?`<path data-tangent="transition control" d="M${pt(t.neck.at)} L${pt(t.control)} L${pt(t.shoulder.at)}" fill="none" stroke="${C.magenta}" stroke-width=".014"/>`:stub(t.neck.at,t.neck.dir,1)+stub(t.shoulder.at,t.shoulder.dir,-1);}).join(''))));
-  if(L.intersections)g.push(grp('intersections',each(x=>used(x).flatMap(k=>k.crossings).map(c=>`<circle data-intersection="${c.id}" cx="${fmt(c.at.x)}" cy="${fmt(c.at.y)}" r=".06" fill="none" stroke="${C.magenta}" stroke-width=".02"/>`).join(''))));
-  if(L.retained)g.push(grp('retained',each(({selection:sel})=>[...sel.contour,...sel.unresolved].filter(q=>q.kind==='arc').map(q=>neckMark(q,C.teal,.075,'stroke-opacity=".4"')).join(''))));
+  if(L.attachments)g.push(grp('attachments',each(x=>{const c=x.relations.common;return marker('data-reference="neck root"',c.neckRoot,C.blue)+marker('data-reference="head–neck tangency"',c.tangency,C.blue)+marker('data-reference="shoulder end"',c.end,C.blue)+used(x).filter(k=>k.hypothesis!=='mass'&&k.attachments.neck).map(k=>marker(`data-attachment="neck" data-candidate="${k.hypothesis}"`,k.attachments.neck,C.gold,.05)+marker(`data-attachment="shoulder" data-candidate="${k.hypothesis}"`,k.attachments.shoulder,C.gold,.05)+(k.transitions||[]).map(t=>marker(`data-transition-end="${t.id}"`,t.from,C.magenta)+marker(`data-transition-end="${t.id}"`,t.to,C.magenta)).join('')).join('');})));
+  // Tangents: the transition hypothesis's rails from each anchor to their corner, and each transition's control polygon.
+  if(L.attachmentTangents)g.push(grp('attachmentTangents',each(x=>used(x).map(k=>{if(k.hypothesis==='transition'&&k.tangents.corner)return controlPolygon('transition rails',k.tangents.neck.at,k.tangents.corner,k.tangents.shoulder.at);return (k.transitions||[]).filter(t=>t.corner).map(t=>controlPolygon(t.id,t.from,t.corner,t.to)).join('');}).join(''))));
+  if(L.intersections)g.push(grp('intersections',each(x=>used(x).flatMap(k=>k.crossings).filter((c,i,a)=>a.findIndex(o=>o.id===c.id)===i).map(c=>`<circle data-intersection="${c.id}" cx="${fmt(c.at.x)}" cy="${fmt(c.at.y)}" r=".06" fill="none" stroke="${C.magenta}" stroke-width=".02"/>`).join(''))));
+  if(L.retained)g.push(grp('retained',each(({selection:sel})=>sel.contour.filter(q=>q.kind==='arc').map(q=>neckMark(q,C.teal,.075,'stroke-opacity=".4"')).join(''))));
   if(L.exterior)g.push(grp('exterior',each(({selection:sel})=>sel.contour.map(q=>neckMark(q,C.ink,.036)).join(''))));
+  if(L.candidates)g.push(grp('candidates',each(({selection:sel})=>sel.comparison.map(q=>neckMark(q,candidateColour[q.candidate],.024,'stroke-dasharray=".12 .05" data-comparison="true"')).join(''))));
   if(L.unresolved)g.push(grp('unresolved',each(({selection:sel})=>sel.unresolved.map(q=>neckMark(q,C.gold,.028,'stroke-dasharray=".07 .05" data-unresolved="true"')).join(''))));
   return g.join('');
  }
@@ -1026,7 +1067,7 @@ if(typeof module!=='undefined')module.exports=BodyFigures;
 /* Lesson order and experimental controls; no dependency on application code. */
 const BodyCatalog={
  proportions:{title:'Whole-figure proportions',steps:[['Head-unit ruler','One head unit is the full cranial-top-to-chin height of the shared head.'],['Landmark references','Compare the selected artistic basis with the actual constructed landmarks. Gold guides are calculated from the model, not fixed anatomy.'],['Skeletal attachments','Place joints using the proportional basis and individual adjustments.'],['Anatomical masses','Apply the existing circles, ovals and pelvic heart construction to the same references.']],layers:['ruler','landmarks','head','skeleton','joints','neck','thorax','waist','pelvis','glutes','upper','forearm','thigh','calf','feet'],controls:['height','neck','shoulders','thorax','thoraxWidth','thoraxHeight','waistWidth','waistHeight','navelOffset','pelvis','pelvisHeight','hipJoint','legBalance','legShare','armLength','upperArmLength','forearmLength']},
- central:{title:'Central body forms',steps:[['Primary head','Compose the original V4 head renderer, retaining its actual contour and geometric references; no facial features.'],['Smaller head circles','Retain the two proportional circles and chin endpoint.'],['Neck','Continue the circular neck reference beneath the chin; connect the jaw-side roots into the shoulder line.'],['Thorax','Establish a larger primary circle and its reference square.'],['Lower thorax','Place a half-diameter circle in its lower half.'],['Waist','Repeat that circle immediately below; the waist has its own square and diagonals.'],['Pelvis','Continue the central circle chain; add the heart-shaped pelvic reference and overlapping buttocks behind it.'],['Attachments','Place shoulder and hip joint references; hip centers are inside the lateral contour.'],['Contours','Connect the neck, shoulders, thorax and waist into the pelvis. These are candidate artist contours. Experimental: Derived contour study builds the neck-to-shoulder outline from the neck, shoulder and trapezius constructions, with no artistic adjustment; choose whether the trapezius is studied as a transition or as a mass.']],layers:['guides','head','neck','thorax','waist','glutes','pelvis','joints','contours','derivedJoints','studyMasses','attachments','attachmentTangents','intersections','retained','exterior','unresolved'],controls:['headWidth','headHeight','headJaw','headCurvature','neck','neckWidth','thorax','pelvis','shoulders','hipJoint','glute','thoraxWidth','thoraxHeight','waistWidth','waistHeight','navelOffset','pelvisHeight','shoulderCurve','trapezius','ribTaper','waistCurve','hipCurve']},
+ central:{title:'Central body forms',steps:[['Primary head','Compose the original V4 head renderer, retaining its actual contour and geometric references; no facial features.'],['Smaller head circles','Retain the two proportional circles and chin endpoint.'],['Neck','Continue the circular neck reference beneath the chin; connect the jaw-side roots into the shoulder line.'],['Thorax','Establish a larger primary circle and its reference square.'],['Lower thorax','Place a half-diameter circle in its lower half.'],['Waist','Repeat that circle immediately below; the waist has its own square and diagonals.'],['Pelvis','Continue the central circle chain; add the heart-shaped pelvic reference and overlapping buttocks behind it.'],['Attachments','Place shoulder and hip joint references; hip centers are inside the lateral contour.'],['Contours','Connect the neck, shoulders, thorax and waist into the pelvis. These are candidate artist contours. Experimental: Derived contour study builds the neck-to-shoulder outline from the neck, shoulder and trapezius constructions, with no artistic adjustment; choose whether the trapezius is studied as a transition, as a mass, or as a mass joined by transitions, or compare all three.']],layers:['guides','head','neck','thorax','waist','glutes','pelvis','joints','contours','derivedJoints','studyMasses','attachments','attachmentTangents','intersections','retained','exterior','candidates','unresolved'],controls:['headWidth','headHeight','headJaw','headCurvature','neck','neckWidth','thorax','pelvis','shoulders','hipJoint','glute','thoraxWidth','thoraxHeight','waistWidth','waistHeight','navelOffset','pelvisHeight','shoulderCurve','trapezius','ribTaper','waistCurve','hipCurve']},
  arm:{title:'Arm forms',steps:[['Joint chain','Connect shoulder, elbow and wrist; the bend is a fixed reference pose.'],['Localized ovals','Place a shoulder oval around the shoulder and an elongated forearm oval overlapping the elbow.'],['Connecting contours','Connect the regional masses along the skeletal segments.'],['Contour study','Use Contour study to isolate the silhouette, or retain any guides with the layer controls. Experimental: Derived contour study builds the outline only from masses anchored on their joints, common tangents and their intersections, with no artistic adjustment; choose which form is nearer the viewer at the elbow.']],layers:['skeleton','joints','upper','forearm','contours','stations','derivedJoints','seated','tangents','contacts','intersections','retained','exterior','interior'],controls:['arm','forearm','armLength','upperArmLength','forearmLength','shoulderCurve','jointSoftness','upperFullness','upperContour','upperTaper','foreFullness','foreContour','foreTaper']},
  legs:{title:'Pelvis and leg forms',steps:[['Pelvis and joints','Heart-shaped pelvis, hip, knee and ankle chain.'],['Buttocks and lower-leg masses','Add the paired rounded buttock masses behind the pelvis, calf ovals overlapping the knees, and simple foot masses.'],['Thighs and contours','Each thigh oval surrounds the hip-to-knee axis and extends beyond both joint centers. It overlaps the buttock and hip region instead of floating between joints.'],['Contour study','Use Contour study to isolate the leg contour, or overlay the guides. Detailed feet and anatomical landmarks are separate future lessons. Experimental: Derived contour study builds each leg outline only from the thigh and calf masses anchored on the hip and knee, common tangents and their intersections, with no artistic adjustment; choose which form is nearer the viewer at the knee. A nearly straight knee may have no inner crease.']],layers:['pelvis','glutes','skeleton','joints','thigh','calf','feet','contours','stations','derivedJoints','seated','tangents','contacts','intersections','retained','exterior','interior'],controls:['height','thorax','pelvis','hipJoint','glute','thigh','calf','legBalance','legShare','pelvisHeight','kneeSpan','ankleSpan','hipCurve','jointSoftness','thighFullness','thighContour','thighTaper','calfFullness','calfContour','calfTaper']},
  combined:{title:'Combined body construction',steps:[['Cumulative experiment','Use the same central, arm and leg models together. Compare head units and adjustable regional shapes. No spatial rotation or tracking yet.']],layers:['ruler','landmarks','guides','head','face','ears','neck','thorax','waist','pelvis','glutes','skeleton','joints','upper','forearm','thigh','calf','feet','contours','stations'],controls:Object.keys(BodyGeometry.defaults).filter(k=>!['basis','headRef','detailReference'].includes(k))}
@@ -1054,14 +1095,14 @@ const LegStudyControls={hipJoint:['Hip joint radius scale',.6,1.4,.05],kneeJoint
 // Leg-lesson controls that shape only the existing connecting contours; the derived study does not read them.
 const LegStudyLegacyControls=['hipCurve','jointSoftness','thighFullness','thighContour','thighTaper','calfFullness','calfContour','calfTaper'];
 // Research inputs for the construction-derived neck-to-shoulder study; view state for inspection, not character parameters.
-const NeckStudyControls={neckAttachment:['Neck attachment (widest point → neck root)',0,1,.05],shoulderAttachment:['Shoulder attachment (mass tip → medial side)',0,1,.05],transitionCurvature:['Transition curvature (conic weight; 0 is straight)',0,3,.05],trapeziusWidth:['Trapezius mass half-width (× neck half-width)',.2,1.2,.05]};
+const NeckStudyControls={neckAttachment:['Neck attachment (widest point → neck root)',0,1,.05],shoulderAttachment:['Shoulder attachment (mass tip → medial side)',0,1,.05],transitionExtent:['Transition extent (0 keeps the corner, 1 spans to the attachments)',0,1,.05],transitionCurvature:['Transition curvature (conic weight; 0 is straight)',0,3,.05],trapeziusWidth:['Trapezius mass half-width (× neck half-width)',.2,1.2,.05]};
 // Central-lesson controls that shape only the existing neck and shoulder curves; the derived study does not read them.
 const NeckStudyLegacyControls=['trapezius','shoulderCurve'];
 // What the derived-study panel says for each lesson that has one: its inputs, the label of its view choice (an overlap order or a
 // hypothesis) and of each option, and the names its status uses.
 const DerivedStudyText={
  arm:{controls:ArmStudyControls,legacy:ArmStudyLegacyControls,choiceLabel:'Elbow overlap order',choices:{neutral:'Neutral · unresolved study',upper:'Upper arm nearer the viewer',forearm:'Forearm nearer the viewer'},masses:{upper:'Shoulder mass',forearm:'Forearm mass'},limbs:['Arm'],widths:'Shoulder and Forearm mass scale set the widths, and the arm length controls move the joints.'},
- central:{controls:NeckStudyControls,legacy:NeckStudyLegacyControls,choiceLabel:'Trapezius hypothesis',choices:{neutral:'Neutral · both candidates unresolved',transition:'Trapezius as a transition',mass:'Trapezius as a mass'},sides:["Viewer's left","Viewer's right"],widths:'Neck mass scale and neck width set the neck mass; the shoulder mass is the arm study\'s, from Shoulder mass scale (Arm forms lesson); the shoulder span moves the shoulder joints. The attachments and curvature shape only the transition hypothesis, and the trapezius half-width only the mass hypothesis.'},
+ central:{controls:NeckStudyControls,legacy:NeckStudyLegacyControls,choiceLabel:'Trapezius hypothesis',choices:{neutral:'Neutral · compare candidates, none selected',transition:'Trapezius as a transition',mass:'Trapezius as a mass',combination:'Trapezius mass joined by transitions'},sides:["Viewer's left","Viewer's right"],widths:'Neck mass scale and neck width set the neck mass; the shoulder mass is the arm study\'s, from Shoulder mass scale (Arm forms lesson); the shoulder span moves the shoulder joints. The attachments shape only the transition hypothesis; extent and curvature shape every transition; the trapezius half-width shapes the mass and combination hypotheses. In the combination the attachments are the crossings, so they follow the masses.'},
  legs:{controls:LegStudyControls,legacy:LegStudyLegacyControls,choiceLabel:'Knee overlap order',choices:{neutral:'Neutral · unresolved study',thigh:'Thigh nearer the viewer',calf:'Calf nearer the viewer'},masses:{thigh:'Thigh mass',calf:'Calf mass'},limbs:["Viewer's left leg","Viewer's right leg"],widths:'Thigh and Calf mass scale set the widths, and the leg proportions move the joints. The hip joint joins the thigh outline only where the boundaries put it; the pelvis, buttocks and crotch are not part of this study.'}};
 
 ;
@@ -1119,7 +1160,7 @@ function mountBodyLesson(root=document,shared=HeadProfile.createStore()){
  const limbReport=(resolved,text)=>resolved.map(({construction:c,relations:r},i)=>{const seats=c.seating.map(x=>`${text.masses[x.mass]}: half-width ${f2(x.halfWidth)}; containing the ${x.joint} joint needs ${x.containmentHalfWidth===null?'a longer mass':f2(x.containmentHalfWidth)} → ${x.relationship}.`),turns=r.corners.filter(c=>Math.abs(c.turn)>.5).map(c=>`${f2(Math.abs(c.turn))}° at ${c.between.join(' → ')}`);return [...(resolved.length>1?[`${text.limbs[i]} (bend ${f2(Math.abs(c.bend))}°):`]:[]),...seats,r.problems.length?r.problems.join(' '):`Exterior turns: ${turns.length?turns.join('; '):'none'}; every other join is smooth.${r.crease.derived?'':` No inner crease: ${r.crease.reason} The exterior is still a resolved contour.`}`].join(' ');}).join(' ');
  // The neck-to-shoulder report, per side: the shoulder mass against containment, then each hypothesis's candidate: its joins, the
  // transition's length, and every relationship that does not resolve. Which candidate is the contour follows the chosen hypothesis.
- const neckReport=(resolved,text,choice)=>resolved.map(({construction:c,relations:r},i)=>{const turns=k=>{const t=k.corners.filter(x=>Math.abs(x.turn)>.5).map(x=>`${f2(Math.abs(x.turn))}° at ${x.between.join(' → ')}`);return t.length?`turns ${t.join('; ')}; every other join is smooth`:'every join is smooth';},T=r.candidates.transition,M=r.candidates.mass,state=k=>k.resolved?(choice===k.hypothesis?'the contour':'resolved, not selected'):'unresolved: '+[...k.unresolved,...k.problems].join(' ');return [`${text.sides[i]}: shoulder mass half-width ${f2(c.seating.halfWidth)}; containing the shoulder joint needs ${c.seating.containmentHalfWidth===null?'a longer mass':f2(c.seating.containmentHalfWidth)} → ${c.seating.relationship}.`,`Transition: ${state(T)}${T.resolved?`; ${turns(T)}; length ${f2(T.transitionLength)} over a chord of ${f2(T.chord)}${T.tangents.control?'':', straight'}`:''}.`,`Mass: ${state(M)}${M.resolved?`; ${turns(M)}`:''}.`].join(' ');}).join(' ')+(choice==='neutral'?' Neutral: neither candidate is the contour.':'');
+ const neckReport=(resolved,text,choice)=>resolved.map(({construction:c,relations:r},i)=>{const turns=k=>{const t=k.corners.filter(x=>Math.abs(x.turn)>.5).map(x=>`${f2(Math.abs(x.turn))}° at ${x.between.join(' → ')}`);return t.length?`turns ${t.join('; ')}; every other join is smooth`:'every join is smooth';},state=k=>k.resolved?(choice===k.hypothesis?'the contour':choice==='neutral'?'resolved, offered for comparison':'resolved, not selected'):'unresolved: '+[...k.unresolved,...k.problems].join(' ').replace(/\.$/,''),line=(name,k,extra='')=>`${name}: ${state(k)}${k.resolved?`; ${turns(k)}${extra}`:''}.`,T=r.candidates.transition;return [`${text.sides[i]}: shoulder mass half-width ${f2(c.seating.halfWidth)}; containing the shoulder joint needs ${c.seating.containmentHalfWidth===null?'a longer mass':f2(c.seating.containmentHalfWidth)} → ${c.seating.relationship}.`,line('Transition',T,T.resolved?`; arc length ${f2(T.transitionLength)} anchor to anchor (chord ${f2(T.chord)}), ${T.filletLength>0?`of which the curve is ${f2(T.filletLength)}`:'with no curve: the rails meet at their corner'}`:''),line('Mass',r.candidates.mass),line('Combination',r.candidates.combination)].join(' ');}).join(' ')+(choice==='neutral'?' Neutral selects none: resolved candidates are compared, not unresolved.':'');
  const derivedStudies={
   arm:{logic:ArmConstruction,choices:ArmConstruction.overlapOrders,choiceKey:'overlap',report:limbReport,resolve:(m,s)=>[ArmConstruction.resolve(G.armStudy(m.p),m.p,{detailScale:m.detailScale,scaleUnit:m.scaleUnit,detailUnit:m.detailUnit,study:s})]},
   legs:{logic:LegConstruction,choices:LegConstruction.overlapOrders,choiceKey:'overlap',report:limbReport,resolve:(m,s)=>m.sides.map(l=>LegConstruction.resolve(l,m,{study:s}))},
@@ -1141,8 +1182,8 @@ function mountBodyLesson(root=document,shared=HeadProfile.createStore()){
  // in the head lessons arrive through the shared store's subscription instead and are not checked here.
  function changeHead(patch){let next;try{next=HeadProfile.normalize({...currentHead(),...patch});}catch(e){refuse(e.message);return false;}const err=resolves(withHead(params,next));if(err){refuse(err);return false;}shared.update(next);return true;}
  const headKeys=BodyHeadProxies;
- const names={guides:'Geometric guides',head:'Head construction',face:'Facial features',ears:'Ears',neck:'Neck',thorax:'Thorax',waist:'Waist',pelvis:'Pelvic reference',glutes:'Buttock masses',skeleton:'Skeletal connections',joints:'Joint references',upper:'Shoulder oval',forearm:'Forearm oval',thigh:'Thigh ovals',calf:'Calf ovals',feet:'Hand / foot masses',contours:'Connecting contours',ruler:'Head-unit ruler',landmarks:'Landmark guides',stations:'Contour fullness and taper points',derivedJoints:'Derived joint references (study radii)',seated:'Anchored masses (derived study)',tangents:'Common tangents',contacts:'Contact points and tips',intersections:'Intersections and shared boundaries',retained:'Retained boundary arcs',exterior:'Derived exterior contour',interior:'Derived interior contour (inner crease)',studyMasses:'Study masses (neck, shoulder and trapezius)',attachments:'Attachment points and references',attachmentTangents:'Attachment tangents and transition control',unresolved:'Unresolved candidates'};
- const derivedLayers=['derivedJoints','seated','tangents','contacts','intersections','retained','exterior','interior','studyMasses','attachments','attachmentTangents','unresolved'];
+ const names={guides:'Geometric guides',head:'Head construction',face:'Facial features',ears:'Ears',neck:'Neck',thorax:'Thorax',waist:'Waist',pelvis:'Pelvic reference',glutes:'Buttock masses',skeleton:'Skeletal connections',joints:'Joint references',upper:'Shoulder oval',forearm:'Forearm oval',thigh:'Thigh ovals',calf:'Calf ovals',feet:'Hand / foot masses',contours:'Connecting contours',ruler:'Head-unit ruler',landmarks:'Landmark guides',stations:'Contour fullness and taper points',derivedJoints:'Derived joint references (study radii)',seated:'Anchored masses (derived study)',tangents:'Common tangents',contacts:'Contact points and tips',intersections:'Intersections and shared boundaries',retained:'Retained boundary arcs',exterior:'Derived exterior contour',interior:'Derived interior contour (inner crease)',studyMasses:'Study masses (neck, shoulder and trapezius)',attachments:'Attachment points and references',attachmentTangents:'Attachment tangents and transition control',candidates:'Candidates for comparison (resolved, not selected)',unresolved:'Unresolved candidates'};
+ const derivedLayers=['derivedJoints','seated','tangents','contacts','intersections','retained','exterior','interior','studyMasses','attachments','attachmentTangents','candidates','unresolved'];
  function persistBody(){ $('character-status').textContent=BodyProfile.save(params)?'Body saved in this browser.':'Body retained in this session; export JSON for portability.';}
  function applyBody(p,head=currentHead()){const next=withHead({...G.defaults,...BodyProfile.normalize(p)},head),err=resolves(next);if(err){refuse(err);return false;}params=next;persistBody();build();update();return true;}
  function setPreset(p){if(p==='derived'){for(const k of cat[kind].layers)layers[k]=['skeleton',...derivedLayers].includes(k);step=cat[kind].steps.length;update();return;}for(const k of cat[kind].layers)layers[k]=derivedLayers.includes(k)?false:p==='full'?!['face','ears','stations'].includes(k):(p==='forms'?!['guides','ruler','contours','face','ears','stations'].includes(k):p==='contour'?['head','contours','feet',...(courseLesson?.presentation==='finished'?['face','ears']:[])].includes(k):false);if(p==='contour'&&kind!=='combined')step=cat[kind].steps.length;update();}

@@ -47,11 +47,14 @@ const BodyFigures=(()=>{
  }
  const derivedArm=(m,l,step,L,view)=>derivedLimb(ArmConstruction,()=>ArmConstruction.resolve(l,m.p,{detailScale:m.detailScale,scaleUnit:m.scaleUnit,detailUnit:m.detailUnit,study:view.study}),G.P(l.shoulder.x-1.1,-.45),step,L,view);
  // Construction-derived neck-to-shoulder study (#51): draw what NeckShoulderConstruction derives for each side; no geometry is decided here.
- // A conic transition is drawn as a fine polyline through points the logic evaluates.
- const neckLayers=['derivedJoints','studyMasses','attachments','attachmentTangents','intersections','retained','exterior','unresolved'];
+ // A conic transition is drawn as a fine polyline through points the logic evaluates. Candidates offered for comparison (resolved,
+ // not selected) and unresolved candidates are drawn differently, since selection never decides whether a construction resolved.
+ const neckLayers=['derivedJoints','studyMasses','attachments','attachmentTangents','intersections','retained','exterior','candidates','unresolved'];
+ const candidateColour={transition:C.teal,mass:C.blue,combination:C.magenta};
  const neckPath=q=>q.kind==='conic'?'M'+Array.from({length:49},(_,k)=>pt(NeckShoulderConstruction.pieceAt(q,k/48))).join(' L'):segmentPath(q);
  const neckMark=(q,c,w,extra='')=>`<path data-segment="${q.id}" data-relationship="${q.relationship}"${q.candidate?` data-candidate="${q.candidate}"`:''} d="${neckPath(q)}" fill="none" stroke="${c}" stroke-width="${w}" ${extra}/>`;
  const marker=(attr,p,c=C.gold,r=.035)=>`<circle ${attr} cx="${fmt(p.x)}" cy="${fmt(p.y)}" r="${r}" fill="${c}"/>`;
+ const controlPolygon=(id,a,k,b)=>`<path data-tangent="${id}" d="M${pt(a)} L${pt(k)} L${pt(b)}" fill="none" stroke="${C.magenta}" stroke-width=".014"/>`;
  function derivedNeckShoulder(m,step,L,view){
   // Opt-in like the limb studies: with none of its layers visible, nothing is resolved. Its forms appear with the attachments (step 8).
   if(step<8||!neckLayers.some(n=>L[n]))return '';
@@ -62,11 +65,13 @@ const BodyFigures=(()=>{
   if(L.studyMasses)g.push(grp('studyMasses',`<g data-mass="neck">${shape(sides[0].construction.masses.neck)}</g>`+each(({construction:k})=>`<g data-mass="shoulder">${shape(k.masses.shoulder)}</g>`+(hypothesis==='transition'?'':`<g data-mass="trapezius">${shape(k.masses.trapezius,C.teal,'stroke-dasharray=".09 .05"')}</g>`))));
   if(step<9)return g.join('');
   const used=({relations:r})=>hypothesis==='neutral'?Object.values(r.candidates):[r.candidates[hypothesis]];
-  if(L.attachments)g.push(grp('attachments',each(x=>{const c=x.relations.common;return marker('data-reference="neck root"',c.neckRoot,C.blue)+marker('data-reference="head–neck tangency"',c.tangency,C.blue)+marker('data-reference="shoulder end"',c.end,C.blue)+used(x).filter(k=>k.hypothesis==='transition').map(k=>marker('data-attachment="neck"',k.attachments.neck,C.gold,.05)+marker('data-attachment="shoulder"',k.attachments.shoulder,C.gold,.05)).join('');})));
-  if(L.attachmentTangents)g.push(grp('attachmentTangents',each(x=>used(x).filter(k=>k.hypothesis==='transition').map(k=>{const t=k.tangents,reach=.45*k.chord,stub=(a,d,sgn)=>line(a,G.P(a.x+sgn*d.x*reach,a.y+sgn*d.y*reach),C.magenta,.014);return t.control?`<path data-tangent="transition control" d="M${pt(t.neck.at)} L${pt(t.control)} L${pt(t.shoulder.at)}" fill="none" stroke="${C.magenta}" stroke-width=".014"/>`:stub(t.neck.at,t.neck.dir,1)+stub(t.shoulder.at,t.shoulder.dir,-1);}).join(''))));
-  if(L.intersections)g.push(grp('intersections',each(x=>used(x).flatMap(k=>k.crossings).map(c=>`<circle data-intersection="${c.id}" cx="${fmt(c.at.x)}" cy="${fmt(c.at.y)}" r=".06" fill="none" stroke="${C.magenta}" stroke-width=".02"/>`).join(''))));
-  if(L.retained)g.push(grp('retained',each(({selection:sel})=>[...sel.contour,...sel.unresolved].filter(q=>q.kind==='arc').map(q=>neckMark(q,C.teal,.075,'stroke-opacity=".4"')).join(''))));
+  if(L.attachments)g.push(grp('attachments',each(x=>{const c=x.relations.common;return marker('data-reference="neck root"',c.neckRoot,C.blue)+marker('data-reference="head–neck tangency"',c.tangency,C.blue)+marker('data-reference="shoulder end"',c.end,C.blue)+used(x).filter(k=>k.hypothesis!=='mass'&&k.attachments.neck).map(k=>marker(`data-attachment="neck" data-candidate="${k.hypothesis}"`,k.attachments.neck,C.gold,.05)+marker(`data-attachment="shoulder" data-candidate="${k.hypothesis}"`,k.attachments.shoulder,C.gold,.05)+(k.transitions||[]).map(t=>marker(`data-transition-end="${t.id}"`,t.from,C.magenta)+marker(`data-transition-end="${t.id}"`,t.to,C.magenta)).join('')).join('');})));
+  // Tangents: the transition hypothesis's rails from each anchor to their corner, and each transition's control polygon.
+  if(L.attachmentTangents)g.push(grp('attachmentTangents',each(x=>used(x).map(k=>{if(k.hypothesis==='transition'&&k.tangents.corner)return controlPolygon('transition rails',k.tangents.neck.at,k.tangents.corner,k.tangents.shoulder.at);return (k.transitions||[]).filter(t=>t.corner).map(t=>controlPolygon(t.id,t.from,t.corner,t.to)).join('');}).join(''))));
+  if(L.intersections)g.push(grp('intersections',each(x=>used(x).flatMap(k=>k.crossings).filter((c,i,a)=>a.findIndex(o=>o.id===c.id)===i).map(c=>`<circle data-intersection="${c.id}" cx="${fmt(c.at.x)}" cy="${fmt(c.at.y)}" r=".06" fill="none" stroke="${C.magenta}" stroke-width=".02"/>`).join(''))));
+  if(L.retained)g.push(grp('retained',each(({selection:sel})=>sel.contour.filter(q=>q.kind==='arc').map(q=>neckMark(q,C.teal,.075,'stroke-opacity=".4"')).join(''))));
   if(L.exterior)g.push(grp('exterior',each(({selection:sel})=>sel.contour.map(q=>neckMark(q,C.ink,.036)).join(''))));
+  if(L.candidates)g.push(grp('candidates',each(({selection:sel})=>sel.comparison.map(q=>neckMark(q,candidateColour[q.candidate],.024,'stroke-dasharray=".12 .05" data-comparison="true"')).join(''))));
   if(L.unresolved)g.push(grp('unresolved',each(({selection:sel})=>sel.unresolved.map(q=>neckMark(q,C.gold,.028,'stroke-dasharray=".07 .05" data-unresolved="true"')).join(''))));
   return g.join('');
  }
