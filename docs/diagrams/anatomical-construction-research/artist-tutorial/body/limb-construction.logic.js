@@ -22,21 +22,26 @@ const LimbConstruction=(()=>{
  const level=(e,p)=>{const d=sub(p,e.c),x=dot(d,e.u)/e.a,y=dot(d,e.n)/e.b;return x*x+y*y;}; // <1 inside, 1 on the boundary
  const support=(e,m)=>{const mu=dot(m,e.u),mn=dot(m,e.n),k=Math.hypot(e.a*mu,e.b*mn);return {h:dot(e.c,m)+k,at:add(e.c,add(mul(e.u,e.a*e.a*mu/k),mul(e.n,e.b*e.b*mn/k)))};};
  const contains=(outer,inner,tol=1e-9)=>Array.from({length:180},(_,i)=>point(inner,i/180*TAU)).every(p=>level(outer,p)<=1+tol);
- // Points where a circle's boundary crosses an ellipse's boundary.
+ // Points where the boundary of the first shape (a joint circle or any other shape) crosses the second shape's boundary.
  function boundaryCrossings(circle,e){const out=[],N=720,f=t=>level(e,point(circle,t))-1;for(let i=0;i<N;i++){let lo=i/N*TAU,hi=(i+1)/N*TAU,flo=f(lo);if(!(flo*f(hi)<0))continue;for(let k=0;k<60;k++){const mid=(lo+hi)/2,fm=f(mid);if(flo*fm<=0)hi=mid;else{lo=mid;flo=fm;}}const at=point(circle,(lo+hi)/2);if(!out.some(q=>norm(sub(q,at))<1e-7))out.push(at);}return out;}
 
  // 1. Construction.
+ // A joint is a circle of radius r at c, given the segment's frame so its parameters run like the masses'.
+ const jointShape=(c,r,seg)=>({c,u:seg.u,n:seg.n,a:r,b:r,r});
  function anchored(seg,joint,length,b){const tip=sub(joint.c,mul(seg.u,joint.r)),a=length/2;return {c:add(tip,mul(seg.u,a)),u:seg.u,n:seg.n,a,b,tip,length};}
  // Smallest half-width at which an anchored mass contains its joint. With the tip shared, the joint fits exactly when
  // a ≥ r and b² ≥ a·r (the mass's tip is at least as round as the joint); null when no width can, because the mass is too short.
  const containmentHalfWidth=(mass,joint)=>mass.a>=joint.r?Math.sqrt(mass.a*joint.r):null;
+ // How an anchored mass sits on its joint: its half-width against the minimum containing one, which of the three relationships holds,
+ // and where the boundaries cross away from the shared tip.
+ function seat(m,j){const min=containmentHalfWidth(m,j),contained=min!==null&&m.b>=min,within=!contained&&contains(j,m);return {halfWidth:m.b,containmentHalfWidth:min,contains:contained,relationship:contained?'mass contains joint':within?'mass within joint':'boundaries intersect',crossings:boundaryCrossings(j,m).filter(at=>norm(sub(at,m.tip))>1e-6)};}
  // spec: {segments:[proximal, distal], joints:[{id,c,r}×3], regions:[{name,massId,length,halfWidth}×2]}. Joint 0 lies on the
  // proximal segment, joints 1 and 2 on the distal one; region i's mass is anchored on joint i along segment i.
  function construct(spec){
-  const [s0,s1]=spec.segments,circle=(c,r,seg)=>({c,u:seg.u,n:seg.n,a:r,b:r,r});
-  const joints=Object.fromEntries(spec.joints.map((j,i)=>[j.id,circle(j.c,j.r,i===0?s0:s1)]));
+  const [s0,s1]=spec.segments;
+  const joints=Object.fromEntries(spec.joints.map((j,i)=>[j.id,jointShape(j.c,j.r,i===0?s0:s1)]));
   const masses=Object.fromEntries(spec.regions.map((g,i)=>[g.name,anchored(i===0?s0:s1,joints[spec.joints[i].id],g.length,g.halfWidth)]));
-  const seating=spec.regions.map((g,i)=>[g.name,spec.joints[i].id]).map(([mass,joint])=>{const m=masses[mass],j=joints[joint],min=containmentHalfWidth(m,j);const contained=min!==null&&m.b>=min,within=!contained&&contains(j,m);return {mass,joint,halfWidth:m.b,containmentHalfWidth:min,contains:contained,relationship:contained?'mass contains joint':within?'mass within joint':'boundaries intersect',crossings:boundaryCrossings(j,m).filter(at=>norm(sub(at,m.tip))>1e-6)};});
+  const seating=spec.regions.map((g,i)=>[g.name,spec.joints[i].id]).map(([mass,joint])=>({mass,joint,...seat(masses[mass],joints[joint])}));
   // The inner side of the bend is the rotational side the distal segment turns toward; `inner` is that side as a unit normal per segment.
   // A straight chain (the segments collinear, up to floating-point rounding of computed joint positions) has no inner
   // side: `inner` is null and no crease is derived. The tolerance is numerical only; it is not a judgement of how straight
@@ -158,6 +163,7 @@ const LimbConstruction=(()=>{
  }
  // A small cache of resolved constructions, so a visibility change (overlap order, layers) reuses one instead of rebuilding.
  function cache(size){const entries=[];return (key,make)=>{const hit=entries.find(e=>e.key===key);if(hit)return hit.value;const value=make();entries.unshift({key,value});entries.length=Math.min(entries.length,size);return value;};}
- return {point,param,level,support,contains,containmentHalfWidth,beltHull,signedDistance,pieceAt,pieceDir,construct,relate,select,cache};
+ // The single-form primitives are exported for regional studies that are not a two-segment chain (the neck-to-shoulder study).
+ return {point,param,level,support,contains,containmentHalfWidth,jointShape,anchored,seat,boundaryCrossings,beltHull,signedDistance,pieceAt,pieceDir,construct,relate,select,cache};
 })();
 if(typeof module!=='undefined')module.exports=LimbConstruction;

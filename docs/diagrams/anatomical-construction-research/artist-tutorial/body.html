@@ -533,21 +533,26 @@ const LimbConstruction=(()=>{
  const level=(e,p)=>{const d=sub(p,e.c),x=dot(d,e.u)/e.a,y=dot(d,e.n)/e.b;return x*x+y*y;}; // <1 inside, 1 on the boundary
  const support=(e,m)=>{const mu=dot(m,e.u),mn=dot(m,e.n),k=Math.hypot(e.a*mu,e.b*mn);return {h:dot(e.c,m)+k,at:add(e.c,add(mul(e.u,e.a*e.a*mu/k),mul(e.n,e.b*e.b*mn/k)))};};
  const contains=(outer,inner,tol=1e-9)=>Array.from({length:180},(_,i)=>point(inner,i/180*TAU)).every(p=>level(outer,p)<=1+tol);
- // Points where a circle's boundary crosses an ellipse's boundary.
+ // Points where the boundary of the first shape (a joint circle or any other shape) crosses the second shape's boundary.
  function boundaryCrossings(circle,e){const out=[],N=720,f=t=>level(e,point(circle,t))-1;for(let i=0;i<N;i++){let lo=i/N*TAU,hi=(i+1)/N*TAU,flo=f(lo);if(!(flo*f(hi)<0))continue;for(let k=0;k<60;k++){const mid=(lo+hi)/2,fm=f(mid);if(flo*fm<=0)hi=mid;else{lo=mid;flo=fm;}}const at=point(circle,(lo+hi)/2);if(!out.some(q=>norm(sub(q,at))<1e-7))out.push(at);}return out;}
 
  // 1. Construction.
+ // A joint is a circle of radius r at c, given the segment's frame so its parameters run like the masses'.
+ const jointShape=(c,r,seg)=>({c,u:seg.u,n:seg.n,a:r,b:r,r});
  function anchored(seg,joint,length,b){const tip=sub(joint.c,mul(seg.u,joint.r)),a=length/2;return {c:add(tip,mul(seg.u,a)),u:seg.u,n:seg.n,a,b,tip,length};}
  // Smallest half-width at which an anchored mass contains its joint. With the tip shared, the joint fits exactly when
  // a ≥ r and b² ≥ a·r (the mass's tip is at least as round as the joint); null when no width can, because the mass is too short.
  const containmentHalfWidth=(mass,joint)=>mass.a>=joint.r?Math.sqrt(mass.a*joint.r):null;
+ // How an anchored mass sits on its joint: its half-width against the minimum containing one, which of the three relationships holds,
+ // and where the boundaries cross away from the shared tip.
+ function seat(m,j){const min=containmentHalfWidth(m,j),contained=min!==null&&m.b>=min,within=!contained&&contains(j,m);return {halfWidth:m.b,containmentHalfWidth:min,contains:contained,relationship:contained?'mass contains joint':within?'mass within joint':'boundaries intersect',crossings:boundaryCrossings(j,m).filter(at=>norm(sub(at,m.tip))>1e-6)};}
  // spec: {segments:[proximal, distal], joints:[{id,c,r}×3], regions:[{name,massId,length,halfWidth}×2]}. Joint 0 lies on the
  // proximal segment, joints 1 and 2 on the distal one; region i's mass is anchored on joint i along segment i.
  function construct(spec){
-  const [s0,s1]=spec.segments,circle=(c,r,seg)=>({c,u:seg.u,n:seg.n,a:r,b:r,r});
-  const joints=Object.fromEntries(spec.joints.map((j,i)=>[j.id,circle(j.c,j.r,i===0?s0:s1)]));
+  const [s0,s1]=spec.segments;
+  const joints=Object.fromEntries(spec.joints.map((j,i)=>[j.id,jointShape(j.c,j.r,i===0?s0:s1)]));
   const masses=Object.fromEntries(spec.regions.map((g,i)=>[g.name,anchored(i===0?s0:s1,joints[spec.joints[i].id],g.length,g.halfWidth)]));
-  const seating=spec.regions.map((g,i)=>[g.name,spec.joints[i].id]).map(([mass,joint])=>{const m=masses[mass],j=joints[joint],min=containmentHalfWidth(m,j);const contained=min!==null&&m.b>=min,within=!contained&&contains(j,m);return {mass,joint,halfWidth:m.b,containmentHalfWidth:min,contains:contained,relationship:contained?'mass contains joint':within?'mass within joint':'boundaries intersect',crossings:boundaryCrossings(j,m).filter(at=>norm(sub(at,m.tip))>1e-6)};});
+  const seating=spec.regions.map((g,i)=>[g.name,spec.joints[i].id]).map(([mass,joint])=>({mass,joint,...seat(masses[mass],joints[joint])}));
   // The inner side of the bend is the rotational side the distal segment turns toward; `inner` is that side as a unit normal per segment.
   // A straight chain (the segments collinear, up to floating-point rounding of computed joint positions) has no inner
   // side: `inner` is null and no crease is derived. The tolerance is numerical only; it is not a judgement of how straight
@@ -669,14 +674,35 @@ const LimbConstruction=(()=>{
  }
  // A small cache of resolved constructions, so a visibility change (overlap order, layers) reuses one instead of rebuilding.
  function cache(size){const entries=[];return (key,make)=>{const hit=entries.find(e=>e.key===key);if(hit)return hit.value;const value=make();entries.unshift({key,value});entries.length=Math.min(entries.length,size);return value;};}
- return {point,param,level,support,contains,containmentHalfWidth,beltHull,signedDistance,pieceAt,pieceDir,construct,relate,select,cache};
+ // The single-form primitives are exported for regional studies that are not a two-segment chain (the neck-to-shoulder study).
+ return {point,param,level,support,contains,containmentHalfWidth,jointShape,anchored,seat,boundaryCrossings,beltHull,signedDistance,pieceAt,pieceDir,construct,relate,select,cache};
 })();
 if(typeof module!=='undefined')module.exports=LimbConstruction;
 
 ;
+/* The shoulder joint and the shoulder mass: one definition shared by the arm study and the neck-to-shoulder study (#35, #51). Planar.
+ * This module owns the shoulder joint's radius and the shoulder mass's dimensions. The mass is anchored by its proximal tip on
+ * the joint's proximal boundary, on the upper-arm segment (the shared construction principle in limb-construction.logic.js).
+ * Each study supplies its own references: the arm study its bent reference pose, the neck-to-shoulder study the standing side of
+ * BodyGeometry.build. Either computes the shoulder once, here, and neither depends on the other study's solver. */
+const ShoulderConstruction=(()=>{
+ const L=LimbConstruction;
+ // The joint: the shoulder centre and its radius. shoulderJoint is a study input of the arm study; other studies use the default.
+ const joint=(l,{detailUnit=1,shoulderJoint=1}={})=>({id:'shoulder',c:l.shoulder,r:.32*detailUnit*shoulderJoint});
+ // The mass, as a region of the shared construction. Its default length reaches the distal end of the original shoulder oval
+ // (.38 of the upper segment from the joint centre); its half-width is the Shoulder mass scale in the scale unit.
+ const region=(l,p,j,{scaleUnit=1,upperLength=1}={})=>({name:'upper',massId:'shoulder mass',length:(.38*l.upper.length+j.r)*upperLength,halfWidth:.42*p.arm*scaleUnit});
+ // Both shapes and how the mass sits on the joint, for a study that is not a two-segment chain.
+ function construct(l,p,opts={}){const j=joint(l,opts),g=region(l,p,j,opts),shape=L.jointShape(j.c,j.r,l.upper),mass=L.anchored(l.upper,shape,g.length,g.halfWidth);return {joint:shape,mass,seating:{mass:'upper',joint:'shoulder',...L.seat(mass,shape)}};}
+ return {joint,region,construct};
+})();
+if(typeof module!=='undefined')module.exports=ShoulderConstruction;
+
+;
 /* Construction-derived arm contour, an experiment for #35. Planar, in the coordinates of BodyGeometry.armStudy.
  * The arm owns its meaning: the shoulder, elbow and wrist joints, the shoulder and forearm masses, their dimensions and
- * the study's research inputs. The geometry (anchoring, containment, tangents, intersections, the exterior and the
+ * the study's research inputs. The shoulder joint and mass are the shared definition in shoulder-construction.logic.js.
+ * The geometry (anchoring, containment, tangents, intersections, the exterior and the
  * crease candidates) is the shared two-segment limb construction in limb-construction.logic.js.
  * Construction principle: a mass built over a joint is anchored by its proximal tip to the joint's proximal boundary,
  * on the segment axis, and extends distally along that axis. Width and length never move the tip. Containment of the
@@ -689,7 +715,7 @@ if(typeof module!=='undefined')module.exports=LimbConstruction;
  *   3. select    – which candidates are drawn, for a manually chosen planar overlap order at the elbow.
  * No artistic adjustment is applied. */
 const ArmConstruction=(()=>{
- const L=LimbConstruction;
+ const L=LimbConstruction,S=ShoulderConstruction;
  const overlapOrders=['upper','forearm','neutral'];
  // Research inputs for the study only; they are not character parameters and are not saved.
  const studyDefaults={shoulderJoint:1,elbowJoint:1,upperLength:1,foreLength:1};
@@ -700,10 +726,11 @@ const ArmConstruction=(()=>{
  function construct(l,p,{detailScale=1,scaleUnit=1,detailUnit=scaleUnit,study={}}={}){
   const s={...studyDefaults,...study};
   for(const [k,v] of Object.entries(s))if(!(Number.isFinite(v)&&v>0))throw Error(`Study input ${k} must be a positive number.`);
-  const r={shoulder:.32*detailUnit*s.shoulderJoint,elbow:.20*detailUnit*s.elbowJoint,wrist:.11*detailUnit};
-  // Default lengths reach the distal ends of the original ovals (.38 and .55 of each segment from its joint centre).
-  const k=L.construct({segments:[l.upper,l.fore],joints:[{id:'shoulder',c:l.shoulder,r:r.shoulder},{id:'elbow',c:l.elbow,r:r.elbow},{id:'wrist',c:l.wrist,r:r.wrist}],
-   regions:[{name:'upper',massId:'shoulder mass',length:(.38*l.upper.length+r.shoulder)*s.upperLength,halfWidth:.42*p.arm*scaleUnit},{name:'forearm',massId:'forearm mass',length:(.55*l.fore.length+r.elbow)*s.foreLength,halfWidth:.32*p.forearm*scaleUnit}]});
+  // The shoulder joint and mass are the shared shoulder definition (shoulder-construction.logic.js), applied to this pose.
+  const shoulder=S.joint(l,{detailUnit,shoulderJoint:s.shoulderJoint}),r={elbow:.20*detailUnit*s.elbowJoint,wrist:.11*detailUnit};
+  // The forearm's default length reaches the distal end of the original oval (.55 of the segment from the elbow centre).
+  const k=L.construct({segments:[l.upper,l.fore],joints:[shoulder,{id:'elbow',c:l.elbow,r:r.elbow},{id:'wrist',c:l.wrist,r:r.wrist}],
+   regions:[S.region(l,p,shoulder,{scaleUnit,upperLength:s.upperLength}),{name:'forearm',massId:'forearm mass',length:(.55*l.fore.length+r.elbow)*s.foreLength,halfWidth:.32*p.forearm*scaleUnit}]});
   return {study:s,...k};
  }
  const relate=k=>L.relate(k,chain);
