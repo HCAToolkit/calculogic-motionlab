@@ -585,6 +585,71 @@ A few frames were *degenerate* (a hand detected but not solvable): left 10 in cl
 - A filter cannot be judged on the right hand. It also cannot address tracking discontinuities: a held or released hand and a reacquisition jump are separate problems from variation within a segment, owned by the hold policy and by reliability work. A filter must restart, not smooth, across them, and its evaluation must report jumps apart from within-segment variation.
 - Fit excursions are solver and anatomy questions. A temporal filter can attenuate their visible effects without correcting their underlying cause.
 
+## Field observations: exploratory recordings during the first live-filter test (December 2026)
+
+The owner's first session after live hand filtering merged (#57), with Warudo, OBS, an estimated 16–18 browser tabs (owner's estimate; the exact count is unknown) and the other usual applications running. The computer had been running for about three days (owner's estimate: from Friday 11 December in the afternoon, about 71–72 hours when it was shut down on Monday 14 December; not measured by the system). Seven clips (E1–E7). They are **exploratory performance evidence**: not validation recordings (D6), and not used to choose or adjust filter parameters. Derived statistics only; the clips stay on the owner's machine. All seven used the December configuration (640×360 live camera, `source-capture` timestamps, Holistic GPU with a verified model hash and face blendshapes, JPEG 0.92, clip v2, four persistence slots, 20 outstanding frames).
+
+| Clip | Span | Saved (per s) | Perceived per s, while frames arrived | Camera per s | Recorder skips | Source misses | Inference median | JPEG encode median | Encodes over 600 ms | Status |
+|---|---|---|---|---|---|---|---|---|---|---|
+| E1 | 18.8 s | 84 (4.4) | 16.4 | 24.1 | 224 | 146 | 52 ms | 1,158 ms | 61 % | complete |
+| E2 | 29.5 s | 96 (3.2) | 16.1 | 24.3 | 378 | 242 | 55 ms | 1,208 ms | 83 % | complete |
+| E3 | 29.3 s | 194 (6.6) | 16.9 | 26.7 | 300 | 288 | 57 ms | 79 ms | 37 % | partial |
+| E4 | 18.4 s | 107 (5.8) | 18.2 | 29.5 | 228 | 208 | 59 ms | 90 ms | 47 % | partial |
+| E5 | 20.4 s | 68 (3.3) | 16.9 | 24.8 | 277 | 160 | 54 ms | 1,206 ms | 84 % | complete |
+| E6 | 22.1 s | 85 (3.8) | 15.8 | 24.7 | 264 | 196 | 58 ms | 1,184 ms | 66 % | complete |
+| E7 | 36.0 s | 96 (2.6) | 16.7 | 24.2 | 97 | 680 | 59 ms | 80 ms | 42 % | complete |
+
+*Perceived* counts saved frames and recorder skips (every perceived frame is offered to the recorder); *camera* adds the source misses. E7's perceived rate excludes its two stalls.
+
+**Observed:**
+- **Perception kept its rate while the recorder fell behind.** 16–18 frames per second while frames arrived, with inference at a median of 52–59 ms, which by itself caps processing near 16–19 per second. The camera presented about 24–30 frames per second (about 15 in December; the cause of the difference isn't established), so most source misses are frames presented while inference ran.
+- **The recorder's limit was the encoding stage.** `encodeMs` is the asynchronous wall-clock latency of that stage: from the start of the frame's persistence until execution resumes after the encoding promise settles, so it includes waiting for the promise and for the continuation to be scheduled. It is not the isolated CPU or GPU cost of the conversion. It was bimodal: either 5–90 ms or close to 1.2 s, switching within a clip in runs of 4, 8, 12 or 16 frames. December's medians were 7–8 ms. With four slots and an encoding stage of about 1.2 s, the recorder's capacity is roughly 3.3 frames per second, an approximation that matches the saved rates; the queue stayed full (20 of 20) and frames waited up to about 6.5 s for a slot.
+- **The four slow encodes of a run did not finish together.** They started about 70 ms apart and each took its own ~1.2 s (median spread of starts 231 ms, of ends 165 ms). That argues against four conversions waiting on one shared event. One run that turned fast did end within 30 ms.
+- **E6, with MotionLab visible throughout (owner's account), encoded slowly for most of the clip.** That weakens an explanation by window visibility alone. It doesn't rule out other scheduling or throttling effects.
+- **E7 has two complete stops in frame delivery:** 5.2–20.1 s (14.9 s) and 24.1–33.8 s (9.6 s). No frame was delivered to MotionLab's processing callback. When delivery resumed, the presented-frame counter (`presentedFrames`) had advanced by 351 and 220 frames across the gaps (about 23 per second). The interruption is established for MotionLab's callback, not for every camera or browser subsystem. The misses are counted when the next frame arrives, so they don't show what the page did meanwhile. Saving between the stops was mostly fast.
+- **E3 and E4 ended partial** with `InvalidStateError` on `close-image`, like clip 6 in December and the first recording session. That makes four occurrences across three sessions: not a rate.
+
+**Owner's account of E7 (not recorded in the clip):** MotionLab visible, then Warudo brought in front without maximizing, then Warudo maximized. Which stop belongs to which condition is not established. The last resumption ends 2.2 s before the recording does, which fits returning to MotionLab to stop it, but that is an inference.
+
+**Inferred, consistent with known limitations:** the stops match the known behavior under "Known technical debt": the browser stops presenting video frames to a hidden or covered page, so `requestVideoFrameCallback` stops firing. With no frames, the hold policy isn't evaluated: what the stops establish is an **absence of pose updates**, not a release. Three levels stay apart: MotionLab submitted no new pose messages (it submits at most one per processed frame, and only while the bridge is connected); the bridge relays only what it is submitted, so it relayed none; what the avatar showed meanwhile is the receiver's behavior.
+
+**Hypotheses for the slow encodes, not established:** contention for the GPU or the browser's GPU process with Warudo, OBS and inference (if the December clips were made without Warudo and OBS running, that would fit); browser task scheduling under load; accumulated state after extended uptime (browser resources, memory pressure, graphics-runtime state), which no evidence here supports or rules out. Visibility-dependent throttling alone is weakened as an explanation by E6. Nothing here isolates any of them.
+
+### E8: reduced-workload recording (15 December 2026)
+
+This is the reduced-workload recording that investigation B asked for, made after the owner restarted the computer. It is a **healthy reduced-workload baseline**, and like E1–E7 it is exploratory evidence, not a D6 validation recording. It is not a single-variable comparison with E1–E7, and it is not an acceptance threshold. Derived statistics only.
+
+**Configuration (recorded in the manifest):** the same as E1–E7. 640×360 live camera, `source-capture` timestamps, Holistic GPU with a verified model hash and face blendshapes, JPEG 0.92, clip v2, four persistence slots, 20 outstanding frames.
+
+**Conditions (owner's account):**
+- Warudo and OBS fully closed.
+- 13 browser tabs open.
+- Recorded after the computer was restarted.
+
+**Requested but not confirmed by the owner:**
+- MotionLab visible throughout. This is consistent with the absence of delivery stops, but that doesn't confirm it.
+- The VMC bridge not started.
+- `main` pulled before starting. The clip doesn't record the MotionLab revision.
+
+**Observed** (from the manifest and `raw-observations.jsonl`):
+
+| Clip | Span | Saved (per s) | Perceived per s | Camera per s | Recorder skips | Source misses | Inference median | Encoding stage median (p95, max) | Encodes over 600 ms | Peak pending | Status |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| E8 | 37.3 s | 561 (15.0) | 15.0 | 15.1 | 0 | 1 | 33 ms | 5.9 ms (9.9 ms, 61.6 ms) | 0 % | 3 of 20 | complete |
+
+- The recorder kept up. Queue wait was at most 0.1 ms, and the largest interval between saved frames was 144 ms. The median interval was 64.1 ms, the same as in every December baseline clip.
+- The camera delivered about 15 frames per second, as in December, not the 24–30 of E1–E7.
+- The inference median was 33 ms, not 52–59 ms. This is a measured result in its own right, separate from the encoding stage's. Nothing here establishes that the two have a common cause, so baseline records keep measurements across the whole pipeline, not the encoder's alone.
+
+**Conditions that changed from E1–E7.** None of these is isolated:
+- the computer was restarted, after about three days of uptime (owner's estimate);
+- Warudo and OBS were closed;
+- 13 browser tabs were open, against an estimated 16–18;
+- the camera delivery rate was lower, which lowers the recorder's incoming load but doesn't explain encoding-stage waits of about 1.2 s;
+- the inference time was lower.
+
+E8 shows that the current recorder can keep up under these conditions without changes. It doesn't attribute the slow encodes of E1–E7 to GPU contention, extended uptime or any other single cause, and it is no reason to replace the encoder.
+
 ## Perception benchmark diagnostics
 
 Roadmap item 6. Method and cases: issue #15. This section describes the measurement boundaries and who owns each measurement. Results go under field observations once measured; none exist yet.
@@ -1150,6 +1215,220 @@ Details settled during implementation:
 
 **Not in this section's scope:** a production default, acceptance thresholds, interpolation or blending, landmark filtering, solver, hold-policy, recorder or clip-format changes, a provider registry, a general motion or output-routing framework, an in-app filter comparison report, free numeric parameter entry, MCP exposure, and conclusions about the right hand.
 
+## Proposal: performance investigations before formal filter validation
+
+Classification: Draft proposal, pending independent review and the owner's adoption. Nothing here is implemented or authorized for implementation. It records the owner's priority, proposes how the investigations are scoped, and describes current behavior where the investigations depend on it. It selects no runtime, changes no repository structure and sets no thresholds. Evidence: "Field observations: exploratory recordings during the first live-filter test (December 2026)".
+
+**Owner's priority:** background execution reliability first, then recorder throughput, then storage reliability, all before the formal filter validation (staged path step 3 of "Live hand filtering, off by default").
+
+**Priority is not readiness.** The order above is the order of investigation. Formal filter validation depends on its own precondition, suitable independent recordings (D6), not on finishing the background-execution investigation or on a runtime migration. See D below.
+
+**Separate concerns, separate investigations.** Each has its own owner module and evidence, and none is folded into a broad performance rewrite:
+
+| Investigation | What it affects | Boundary | Builds on |
+|---|---|---|---|
+| A. Background execution | reliable live operation while other applications are in use; upstream of output and recording | frame delivery: `capture/cameraFrameSource.ts` (`requestVideoFrameCallback` on a page video element), then synchronous inference on the main thread | the known debt "Tracking stops when the browser page is hidden" and "No live stall detection"; the desktop runtime direction under "Deferred on purpose" |
+| B. Recorder throughput | temporal coverage of saved recordings, which mathematical analysis needs | the encoding stage: `recording/frameEncoder.ts` (`OffscreenCanvas.convertToBlob` on the main thread), behind the injectable `FrameEncoder` seam | "Recorder: ownership of a recording" |
+| C. Storage reliability | partial recordings | `close-image` on the File System Access API | the recorder's failure recording |
+| D. Formal filter validation | parameter evidence | the existing runner and the D6 protocol | suitable independent recordings, as the owner judges; see D below |
+
+### Freshness: responsibilities and boundaries
+
+A stall is a loss of freshness. Three separate responsibilities apply to it:
+- **Detection:** knowing that fresh data has stopped arriving. Not implemented ("No live stall detection").
+- **Prevention:** keeping frames arriving while MotionLab isn't the visible, active page. This is investigation A.
+- **Recovery:** what happens when fresh data arrives again. Current behavior is described below. No new recovery policy is proposed.
+
+Freshness is measured at three levels, and a stall at one level doesn't say which level caused it:
+
+| Level | Fresh means | Where it is observed today |
+|---|---|---|
+| Frame delivery | a frame reached MotionLab's processing callback | `FrameInfo` (`timestampMs`, `timing`, `missedSincePrevious`, the last counted retroactively when the next frame arrives) |
+| Perception | the provider produced a result for a delivered frame | `PerceptionFrame`, `inferenceMs` |
+| Motion output | a pose message was submitted to the bridge | `PerceptionApp`'s motion-output subscriber; the bridge's relay counts |
+
+The work divides by where it belongs:
+- **Portable freshness semantics:** the definitions above, and the rules that decide freshness from timestamps. These can be pure logic, so they can be tested and replayed like the hold policy.
+- **Runtime-specific measurement:** how the host notices that time is passing without frames, for example a timer in the page, a worker, or a desktop main process. It depends on the runtime, because each runtime schedules timers differently.
+- **Independent monitoring:** observation from outside the measured runtime, such as the bridge process or the receiver.
+
+Two limits follow:
+- **A page-local detector can be throttled itself.** A timer in a hidden page may be slowed or suspended by the same browser behavior that stops frame delivery, so it can't be trusted to notice that stall.
+- **External monitoring sees effects, not causes.** The bridge can see that submissions stopped. It can't tell whether delivery, inference or the page stopped.
+
+Visibility and window occlusion are contextual evidence for a stall, not freshness guarantees. A visible page is not proof of delivery, and a covered one is not proof of a stall.
+
+### Current recovery behavior (descriptive)
+
+What happens today when frames resume after a delivery gap. Established code behavior is kept apart from predictions that haven't been tested for long gaps.
+
+**Established in code and tests:**
+- **Timeline.** A gap is not a reset. The source session continues: frame indices continue, `source-capture` timestamps keep the camera's timeline, and the first frame after the gap reports the missed frames in `missedSincePrevious`. The recorder records them as `sourceMissedBefore`. When camera capture time returns after a gap, timestamps can bunch together (known debt "Timeline bunching"). The very short intervals that follow are the filter case measured once under "Live hand filtering, off by default" ("Time").
+- **Hold.** The hold policy runs only when a frame is processed (`HandHoldPolicy.update`). On the first frame after a gap:
+  - a freshly solved hand replaces the held pose at once at the hold policy's boundary. The hold policy doesn't smooth. What is sent with filtering on is decided by the filter, as described next;
+  - a hand that isn't solved is released at once, because its age then exceeds `holdMs` (400 ms by default).
+- **Filter (with filtering on).** The filter reads the hold policy's decision and changes neither the decision nor the solver's pose:
+  - Missed frames lengthen the elapsed time Δt and don't reset the filter (`hand-pose-filter.logic.ts`, tested for a few missed frames). So a hand that was freshly solved on the last frame before a gap and again on the first frame after it is filtered from its old state across the whole gap.
+  - A hand that wasn't freshly solved resets its filter state, and its first fresh pose passes through unfiltered.
+- **Source end.** When the source ends, `PerceptionApp` clears hand state, and the status line says nothing is being sent.
+
+**Predicted from the formula, not tested for long gaps:**
+- **The filter effectively passes through after a long gap.** With α = r / (1 + r) and r = 2π·f_c·Δt, a 15 s gap at the lowest shortlisted cutoff (0.5 Hz) gives r ≈ 47 and α ≈ 0.98. The first filtered pose after the gap would land within about 2 % of the raw pose's rotation from the last output: an effective jump.
+- **This fits the hardware observation.** The owner saw the fingers jump to a new pose when the page became visible again. That test was made with filtering off.
+
+### Runtime dependency inventory
+
+Derived from the code at `main` `6bb55fb`, per module and responsibility. It lets runtime alternatives be compared against the existing boundaries, without choosing one. Interfaces and extraction seams stay as they are.
+
+**Portable domain capabilities** (no host API beyond plain data and a clock):
+
+| Responsibility | Modules |
+|---|---|
+| Observation contracts | `perception/observations/` |
+| Hand reconstruction, hold and filtering | `motion/hand/` (solvers, `tracking/handHoldPolicy.ts`, `filters/`), `motion/math/`, `motion/retargeting/` |
+| Hand output stage and selection | `application/handMotionStage.ts`, `application/effective-hand-output.logic.ts` |
+| Recording contracts and validation | `recording/clipFormat.ts`, `recording/validateClipManifest.ts` |
+| Offline analysis | `application/offline-*.logic.ts`, the `diagnostics/*.logic.ts` and `*.results.ts` modules |
+| VMC message encoding | `integrations/vmc/` (`vmcMessages.ts`, `osc.ts`, `handPoseMessage.ts`, `bridgeProtocol.ts`) |
+
+**Runtime-adaptable responsibilities.** Each is reached through an existing extraction seam: an interface or injection point that separates it from its current implementation. A seam is not necessarily a host-neutral contract. Several name browser types today, as the last column shows: `CapturedFrame.image`, and `FileSystemDirectoryHandle` in `PerceptionApp`'s dependencies and the recorder. No interface change is proposed here:
+
+| Responsibility | Interface or seam | Current dependency |
+|---|---|---|
+| Camera access | `CameraMedia` | `getUserMedia` |
+| Frame delivery | `FrameSource`, `CapturedFrame` | `CapturedFrame.image` is typed `HTMLVideoElement \| ImageBitmap`, so the frame contract itself names browser image types |
+| Inference | `PerceptionProvider` | MediaPipe Holistic in the page (WASM, GPU delegate) |
+| Coordination | `PerceptionApp` (one set of operations), `PerceptionPipeline` | `performance.now()`; `PerceptionApp`'s dependencies name `FileSystemDirectoryHandle` for picking, replaying and recording clips |
+| Frame encoding | `FrameEncoder` (copy during delivery, encode later) | `OffscreenCanvas` |
+| Clip storage | `ClipRecorder` over directory handles | File System Access API |
+| Replay | `ClipReplaySource` (a `FrameSource`) | File System Access API, `ImageBitmap`, `setTimeout` pacing |
+| Bridge connection | `VmcBridgeClient` over a `BridgeSocket` subset | browser `WebSocket` |
+| Session deadline | `SessionDeadline` with an injectable timer | `setTimeout` |
+
+**Host-specific implementations** (browser page, unless noted):
+- `browserCameraMedia` and `CameraFrameSource`: a page `<video>` element and `requestVideoFrameCallback`. This is the presentation dependency.
+- `jpegFrameEncoder`: `OffscreenCanvas.convertToBlob` on the main thread.
+- `recording/clipStorage.ts`: `showDirectoryPicker`.
+- The Holistic provider's asset loading.
+- `ui/`: React, `requestAnimationFrame`, and the polling interval in `ui/appContext.ts`.
+- `bridge/`: a separate Node process (UDP), already independent of the page.
+
+### A. Background execution (proposed questions, no direction chosen)
+
+**Already established, not measured again.** An inactive tab, a minimized browser and a fullscreen application covering the page stop tracking. This is confirmed on hardware, and the desktop runtime is the planned remedy. A visibility condition is recorded again only when it serves as a controlled comparison between runtime alternatives.
+
+The investigation is about removing the dependency on page presentation:
+1. **Where the presentation dependency sits.** Frames reach the pipeline only as presented video frames. In the inventory, that is `CameraFrameSource`, inference on the main thread, and any page-local timer. The question is which of these must leave the page's presentation path.
+2. **Capture paths that don't depend on presentation.** One example is reading frames from the camera track directly. It is to be checked, not assumed, whether such a path keeps running without presentation, in which runtimes, and at what cost. It would sit behind `FrameSource`. Note that `CapturedFrame.image` currently names browser image types.
+3. **Runtime alternatives against the inventory.** The deferred note already says Electron alone isn't enough: the tracking loop must not depend on page visibility. Either background throttling is disabled, or tracking moves out of the renderer. The comparison asks which runtime-adaptable responsibilities each alternative would reimplement, and which portable capabilities move unchanged.
+4. **Freshness.** Freshness work follows "Freshness: responsibilities and boundaries" above. Whether to report stalls (diagnostics only) is a separate, small decision. Any change to what is submitted to the receiver during a stall is out of scope.
+
+### B. Recorder throughput (proposed questions)
+
+1. **Reduced-workload baseline, collected as E8.** With Warudo and OBS closed and MotionLab visible, the encoding stage returned to December's level (median 5.9 ms), and the recorder kept up at 15 frames per second. The computer had also been restarted, fewer tabs were open, and both the camera rate and the inference time were lower. So E8 doesn't isolate the cause, and it is no reason to replace the encoder.
+2. **Next, pending, not collected:** add the applications back one at a time, without restarting, with MotionLab visible so that recorder throughput isn't mixed with the known visibility limitation:
+   - MotionLab with Warudo;
+   - MotionLab with OBS;
+   - MotionLab with Warudo and OBS.
+
+   Each recording is kept as a baseline record (see "Performance baseline records" below). Uptime is not simulated: if performance degrades over days of ordinary use without a workload change, a recording made then is compared with E8.
+3. **If encoding is slow again under a known condition,** measure where the encoding stage waits.
+
+Changes to encoding fall into two architectural categories:
+
+| Category | What changes | Status |
+|---|---|---|
+| Alternative per-frame JPEG implementations behind `FrameEncoder` | how each frame's copy is encoded: off the main thread, a different encoder implementation, or a desktop-native encoder. The output is the same one-JPEG-per-frame recording, so the clip format, replay and offline analysis are unaffected. | candidate directions for a later proposal, none chosen |
+| Continuous video encoding with chunked storage | the recording representation (a stream, not frame files); frame ownership (the encoder keeps frames across calls, where `FrameEncoder` copies during the delivery call); backpressure (the encoder's queue next to the persistence slots); storage; and the replay and offline-analysis contracts (decoding, frame-exact access). It would be a clip-format version change under controlled evolution. | documented, deferred |
+
+Changing the stored data (resolution, quality, format) is not a candidate without a separate decision.
+
+**The live path stays independent.** E1–E7 show perception keeping its rate while the recorder fell behind. Any change keeps that separation.
+
+### Performance baseline records (proposed structure)
+
+Performance problems can be intermittent and can depend on the environment. So healthy and degraded conditions are both kept as baseline records, and a later occurrence can be compared with them instead of being reconstructed from conversations. A record describes conditions and results. It is not an acceptance threshold.
+
+**Provenance of each value.** Every value in a record is marked with one of these:
+
+| Mark | Meaning |
+|---|---|
+| *recorded* | written by MotionLab: the clip manifest, `raw-observations.jsonl`, or a benchmark report |
+| *derived* | computed from recorded values (rates, medians) |
+| *reported* | stated by the operator, not recorded by any system |
+| *estimate* | reported, but approximate by the operator's own account |
+| *unknown* | not available. Stated as unknown, never reconstructed from assumptions |
+
+**Four categories.** Measurements come from the existing manifest and benchmark report. This structure adds no new measurement mechanism.
+
+| Category | Fields | Where a value comes from today |
+|---|---|---|
+| 1. System environment | hardware, operating system, browser and version, uptime, CPU, GPU and memory load | reported, or unknown. Nothing is recorded automatically |
+| 2. Application workload | browser tab count, other applications running (Warudo, OBS, and whether OBS is recording or streaming), MotionLab's visibility, whether the VMC bridge runs | reported |
+| 3. MotionLab configuration and provenance | MotionLab revision; provider, model, model hash and verification, runtime version, delegate, face blendshapes; source kind and resolution; timestamp basis; JPEG quality, clip version, persistence slots, outstanding frames | recorded in the manifest, except the MotionLab revision, which the clip doesn't record. The negotiated camera settings are recorded by the perception benchmark report, not by the clip |
+| 4. Performance results | camera, perceived and saved rates; source misses, recorder skips, peak pending frames; inference time; recorder stage timings (`encodeMs` and the others, with the meanings in "Recorder: ownership of a recording"); delivery stops; recording status and errors | recorded per frame, and derived |
+
+**Current records:**
+
+| Field | E1–E7 (degraded; E6 shown where clips differ) | E8 (healthy, reduced workload) |
+|---|---|---|
+| Date (manifest, UTC) | 14 December 2026 *(recorded)* | 15 December 2026 *(recorded)* |
+| Hardware, operating system, browser version | the owner's Windows streaming setup *(reported)*; details *unknown* | the same *(reported)*; details *unknown* |
+| Uptime | about three days; about 71–72 h at shutdown *(estimate)* | recently restarted *(reported)*; duration *unknown* |
+| CPU, GPU and memory load | *unknown* | *unknown* |
+| Browser tabs | 16–18 *(estimate)* | 13 *(reported)* |
+| Warudo, OBS | running *(reported)*; OBS recording state *unknown* | closed *(reported)* |
+| MotionLab visibility | E6 visible throughout; E7 varied *(reported)* | visible throughout was requested, not confirmed; no delivery stops *(derived)* |
+| VMC bridge | *unknown* (the session was a Warudo test) | *unknown*: not starting it was requested, not confirmed |
+| MotionLab revision | *unknown*: the session tested #57's filter sets, so #57 or later | *unknown*: pulling `main` was requested, not confirmed; the clip doesn't record it |
+| Configuration | December configuration *(recorded)* | the same *(recorded)* |
+| Camera rate | 24–30 per s (E6 24.7) *(derived)* | 15.1 per s *(derived)* |
+| Saved rate | 2.6–6.6 per s (E6 3.8) *(derived)* | 15.0 per s *(derived)* |
+| Recorder skips; source misses | E6 264; 196 *(recorded)* | 0; 1 *(recorded)* |
+| Peak pending frames | 20 of 20 *(recorded)* | 3 of 20 *(recorded)* |
+| Inference median | 52–59 ms (E6 58 ms) *(derived)* | 33 ms *(derived)* |
+| Encoding stage median | bimodal: 79–90 ms in three clips, 1,158–1,208 ms in four (E6 1,184 ms) *(derived)* | 5.9 ms *(derived)* |
+| Delivery stops | two in E7 (14.9 s, 9.6 s) *(derived)* | none; largest interval between saved frames 144 ms *(derived)* |
+| Status | complete, except E3 and E4: partial (`InvalidStateError` on `close-image`) *(recorded)* | complete *(recorded)* |
+
+**Where the records live (recommendation, not done here).** As records accumulate, they would make `docs/ARCHITECTURE.md` unnecessarily large. A dedicated performance evidence document would hold:
+- the records;
+- the field observations they summarize.
+
+`docs/ARCHITECTURE.md` would keep:
+- the ownership boundaries;
+- the measurement semantics;
+- the adopted decisions.
+
+The split belongs to the open decision D4 in `docs/conventions/motionlab-files.inventory.md`, which already lists `field-observations.note.md` as a candidate. The file's name and role are reviewed there. Until then, the records stay in this section.
+
+This proposal adds no automated environment collection, no new schema, no registry and no change to the clip manifest. Recording the MotionLab revision in the clip would be a clip-format addition, which needs its own decision.
+
+### C. Storage reliability
+
+`InvalidStateError` on `close-image` is tracked by its own occurrences. Recovery behaves as designed: the committed frames stay replayable. No investigation is proposed until A and B are done, unless it starts costing material.
+
+### D. Formal filter validation
+
+Formal filter validation needs suitable independent recordings under the D6 protocol. Each recording needs enough temporal coverage for the analysis: recorder throughput comparable to the December baseline, with the page visible while recording, as the owner judges.
+
+E8 shows that coverage like that is obtainable under reduced workload. Whether a condition is suitable for validation recordings is the owner's judgment, not a threshold. Validation doesn't wait for investigation A to finish or for a runtime migration. If B makes recordings suitable under conditions that avoid the known visibility limitation, validation can proceed while A continues. D6 stands as adopted, and there are still no production acceptance thresholds.
+
+### What this proposal does not do
+
+This proposal does not authorize:
+- implementation;
+- runtime or host selection;
+- repository restructuring;
+- clip-format changes;
+- changes to the hold policy, the filter, or what is submitted to the receiver;
+- discontinuity abstractions or new recovery policies;
+- performance or acceptance thresholds;
+- production filter defaults;
+- filter parameter work.
+
+The exploratory clips E1–E8 stay exploratory. None is a D6 validation recording.
+
 ## Deferred on purpose
 
 - Generalized skeletal reconstruction, smoothing, avatar calibration and fusion: each with its first concrete consumer. Shared math lives in `motion/math/` only where it already has a consumer.
@@ -1163,8 +1442,8 @@ Details settled during implementation:
 - **Timeline bunching:** when camera capture time returns after a gap, timestamps can bunch together (`capture/cameraFrameSource.ts`).
 - **Stale error after cancelling a recording:** a cancelled recording start can leave an earlier error message showing.
 - **Replay cancellation settle:** the `replayClip` failure path calls `settleCancelledStart` even when cancellation happened while selecting, so in a narrow race it can settle a newer source that is stopping. The fix is to settle only if this operation reached "starting".
-- **No live stall detection:** if inference or the camera stalls while the source still counts as running, no hold expires (the policy is evaluated per frame) and the receiver keeps the last pose.
-- **Tracking stops when the browser page is hidden (confirmed on hardware).** Minimizing the browser, covering it with a fullscreen application, or switching tabs stopped finger output; the bridge relay count stopped rising with no errors, and the fingers jumped to a new pose when the page became visible again. Likely mechanism: the browser stops presenting video frames to a hidden or covered page, so `requestVideoFrameCallback` (`capture/cameraFrameSource.ts`) stops firing. With no frames, the hold never expires (see stall detection above), so the receiver keeps the last pose. Acceptable for development with the window visible; not for streaming. Addressed by the desktop runtime direction.
+- **No live stall detection:** if inference or the camera stalls while the source still counts as running, no hold expires (the policy is evaluated per frame) and MotionLab submits no new pose messages. In the hidden-page test below, the receiver kept the last pose; that is the receiver's behavior, not guaranteed by MotionLab. Measured stall lengths: see the exploratory recordings of December 2026 (E7).
+- **Tracking stops when the browser page is hidden (confirmed on hardware).** Minimizing the browser, covering it with a fullscreen application, or switching tabs stopped finger output; the bridge relay count stopped rising with no errors, and the fingers jumped to a new pose when the page became visible again. Likely mechanism: the browser stops presenting video frames to a hidden or covered page, so `requestVideoFrameCallback` (`capture/cameraFrameSource.ts`) stops firing. With no frames, the hold never expires (see stall detection above) and MotionLab submits no new pose messages; in this test, the receiver kept the last pose. Acceptable for development with the window visible; not for streaming. Addressed by the desktop runtime direction.
 - **Knuckle spread hidden at full curl:** with a zero-twist knuckle, sideways spread at the knuckle is invisible in the first finger bone at high flexion and shows up as hinge residual at the next joints. A synthetic check built with an anatomical spread-then-curl knuckle gave about 8° of residual at 10° spread and 80° curl, and 20° at 20° spread and 90° curl. That shows the solver causes some residual. It is not an upper bound, so observed residuals can't yet be split between the solver and the landmarks. Not yet a committed test.
 - **No anatomical plausibility check:** valid geometry can still be an implausible hand (extreme hyperextension or sideways bend). `hingeResidual` measures fit; joint limits and reliability scoring wait for real recordings.
 - **Hand chirality** is derived from MediaPipe's documented axes. Preliminary real-world check: closed fists showed predominantly positive flexion on both hands, on screen and in Warudo. Still to confirm on recordings across palm orientations: a fist must show positive flexion; negative (hyperextension) would mean the palmar sign is inverted.
