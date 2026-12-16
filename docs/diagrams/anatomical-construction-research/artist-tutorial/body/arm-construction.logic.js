@@ -1,6 +1,7 @@
 /* Construction-derived arm contour, an experiment for #35. Planar, in the coordinates of BodyGeometry.armStudy.
  * The arm owns its meaning: the shoulder, elbow and wrist joints, the shoulder and forearm masses, their dimensions and
- * the study's research inputs. The geometry (anchoring, containment, tangents, intersections, the exterior and the
+ * the study's research inputs. The shoulder joint and mass are the shared definition in shoulder-construction.logic.js.
+ * The geometry (anchoring, containment, tangents, intersections, the exterior and the
  * crease candidates) is the shared two-segment limb construction in limb-construction.logic.js.
  * Construction principle: a mass built over a joint is anchored by its proximal tip to the joint's proximal boundary,
  * on the segment axis, and extends distally along that axis. Width and length never move the tip. Containment of the
@@ -13,7 +14,7 @@
  *   3. select    – which candidates are drawn, for a manually chosen planar overlap order at the elbow.
  * No artistic adjustment is applied. */
 const ArmConstruction=(()=>{
- const L=LimbConstruction;
+ const L=LimbConstruction,S=ShoulderConstruction;
  const overlapOrders=['upper','forearm','neutral'];
  // Research inputs for the study only; they are not character parameters and are not saved.
  const studyDefaults={shoulderJoint:1,elbowJoint:1,upperLength:1,foreLength:1};
@@ -24,10 +25,11 @@ const ArmConstruction=(()=>{
  function construct(l,p,{detailScale=1,scaleUnit=1,detailUnit=scaleUnit,study={}}={}){
   const s={...studyDefaults,...study};
   for(const [k,v] of Object.entries(s))if(!(Number.isFinite(v)&&v>0))throw Error(`Study input ${k} must be a positive number.`);
-  const r={shoulder:.32*detailUnit*s.shoulderJoint,elbow:.20*detailUnit*s.elbowJoint,wrist:.11*detailUnit};
-  // Default lengths reach the distal ends of the original ovals (.38 and .55 of each segment from its joint centre).
-  const k=L.construct({segments:[l.upper,l.fore],joints:[{id:'shoulder',c:l.shoulder,r:r.shoulder},{id:'elbow',c:l.elbow,r:r.elbow},{id:'wrist',c:l.wrist,r:r.wrist}],
-   regions:[{name:'upper',massId:'shoulder mass',length:(.38*l.upper.length+r.shoulder)*s.upperLength,halfWidth:.42*p.arm*scaleUnit},{name:'forearm',massId:'forearm mass',length:(.55*l.fore.length+r.elbow)*s.foreLength,halfWidth:.32*p.forearm*scaleUnit}]});
+  // The shoulder joint and mass are the shared shoulder definition (shoulder-construction.logic.js), applied to this pose.
+  const shoulder=S.joint(l,{detailUnit,shoulderJoint:s.shoulderJoint}),r={elbow:.20*detailUnit*s.elbowJoint,wrist:.11*detailUnit};
+  // The forearm's default length reaches the distal end of the original oval (.55 of the segment from the elbow centre).
+  const k=L.construct({segments:[l.upper,l.fore],joints:[shoulder,{id:'elbow',c:l.elbow,r:r.elbow},{id:'wrist',c:l.wrist,r:r.wrist}],
+   regions:[S.region(l,p,shoulder,{scaleUnit,upperLength:s.upperLength}),{name:'forearm',massId:'forearm mass',length:(.55*l.fore.length+r.elbow)*s.foreLength,halfWidth:.32*p.forearm*scaleUnit}]});
   return {study:s,...k};
  }
  const relate=k=>L.relate(k,chain);

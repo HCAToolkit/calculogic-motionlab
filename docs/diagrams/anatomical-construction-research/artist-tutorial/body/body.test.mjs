@@ -1,5 +1,5 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import {readFileSync} from 'node:fs';
-const ctx=vm.createContext({});vm.runInContext(['../head/features.logic.js','../head/features.results.js','../head/face-contour.logic.js','../head/head.logic.js','../head/head.results.js','../head/parameters.knowledge.js','../head/profile.logic.js','proportions.logic.js','body.logic.js','limb-construction.logic.js','arm-construction.logic.js','leg-construction.logic.js','body.results.js','catalog.knowledge.js','profile.logic.js'].map(n=>readFileSync(new URL(n,import.meta.url),'utf8')).join('\n;\n'),ctx);const G=vm.runInContext('BodyGeometry',ctx),F=vm.runInContext('BodyFigures',ctx),cat=vm.runInContext('BodyCatalog',ctx),controls=vm.runInContext('BodyControls',ctx);const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-9,`${a} != ${b}`);
+const ctx=vm.createContext({});vm.runInContext(['../head/features.logic.js','../head/features.results.js','../head/face-contour.logic.js','../head/head.logic.js','../head/head.results.js','../head/parameters.knowledge.js','../head/profile.logic.js','proportions.logic.js','body.logic.js','limb-construction.logic.js','shoulder-construction.logic.js','arm-construction.logic.js','leg-construction.logic.js','neck-shoulder-construction.logic.js','body.results.js','catalog.knowledge.js','profile.logic.js'].map(n=>readFileSync(new URL(n,import.meta.url),'utf8')).join('\n;\n'),ctx);const G=vm.runInContext('BodyGeometry',ctx),F=vm.runInContext('BodyFigures',ctx),cat=vm.runInContext('BodyCatalog',ctx),controls=vm.runInContext('BodyControls',ctx);const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-9,`${a} != ${b}`);
 test('exact head proportions and normalized standing height',()=>{const m=G.build();close(m.H,1+Math.SQRT2);close(m.footY+1,m.H*m.p.height);close(2*m.a,Math.SQRT2);});
 test('thoracic and waist reference circles are tangent',()=>{const m=G.build({basis:'original',height:6.4});close(m.chestY+m.p.thorax,m.waistY-m.p.thorax/2);close(m.waistY+m.p.thorax/2,m.pelvisY-m.p.thorax/2);});
 test('thighs contain both skeletal joint centers and calf overlaps knee',()=>{for(const l of G.build().sides){const m=G.masses(l,G.defaults);assert.ok(m.thigh.start<0&&m.thigh.end>1);assert.ok(m.calf.start<0&&m.calf.end<1);const rad=m.thigh.angle*Math.PI/180;close(-Math.sin(rad),l.femur.u.x);close(Math.cos(rad),l.femur.u.y);}});
@@ -200,3 +200,126 @@ test('a head change the locked body cannot resolve is refused, while one it can 
  const head=HPr.normalize(HG.defaults),locked=withHead({...G.defaults,bodyScale:9e6,headRef:G.build({headProfile:head}).H},head);close(G.build(locked).bodyUnit/G.H,9e6);
  assert.equal(resolves(withHead(locked,HPr.normalize({...head,height:125}))),false);
  for(const h of [head,HPr.normalize({...head,height:90})])assert.equal(resolves(withHead(locked,h)),true);});
+
+// Construction-derived neck-to-shoulder study (#51, slice 2).
+const Neck=vm.runInContext('NeckShoulderConstruction',ctx),Shoulder=vm.runInContext('ShoulderConstruction',ctx),neckStudyControls=vm.runInContext('NeckStudyControls',ctx),neckLayers=['derivedJoints','studyMasses','attachments','attachmentTangents','intersections','retained','exterior','candidates','unresolved'];
+const neckOf=(p=G.defaults,study={},side=1)=>{const m=G.build(p),l=m.sides[side];return {m,l,...Neck.resolve(m,l,{study})};};
+const plain=v=>JSON.parse(JSON.stringify(v));
+const smoothJoins=c=>c.corners.every(x=>Math.abs(x.turn)<1e-9);
+test('the neck study and the arm study share one shoulder definition, each on its own references, and the neck study does not use the arm solver',()=>{
+ const m=G.build(),o={detailUnit:m.detailUnit,scaleUnit:m.scaleUnit};
+ for(const l of m.sides){const {construction:k}=Neck.resolve(m,l,{});assert.deepEqual(plain(k.masses.shoulder),plain(Shoulder.construct(l,m.p,o).mass));assert.deepEqual(plain(k.joints.shoulder),plain(Shoulder.construct(l,m.p,o).joint));assert.deepEqual(plain(k.joints.shoulder.c),plain(l.shoulder));}
+ // The arm study's shoulder mass is the same definition applied to its bent pose, with its own study inputs.
+ const a=G.armStudy(m.p);for(const study of [{},{shoulderJoint:.6,upperLength:1.4}]){const k=Arm.construct(a,m.p,{...o,study}),sh=Shoulder.construct(a,m.p,{...o,shoulderJoint:study.shoulderJoint??1,upperLength:study.upperLength??1});assert.deepEqual(plain(k.masses.upper),plain(sh.mass));assert.deepEqual(plain(k.joints.shoulder),plain(sh.joint));}
+ const src=readFileSync(new URL('neck-shoulder-construction.logic.js',import.meta.url),'utf8');assert.doesNotMatch(src,/ArmConstruction|armStudy/);assert.match(readFileSync(new URL('arm-construction.logic.js',import.meta.url),'utf8'),/S\.joint\(l,|S\.region\(l,p,shoulder/);});
+test('the neck study reads its references from the standing figure and changes no character parameter',()=>{
+ const p={...G.defaults,neck:1.1,neckWidth:.9,shoulders:1.7},before=JSON.stringify(p),{m,l,construction:k}=neckOf(p);
+ assert.equal(JSON.stringify(p),before);assert.deepEqual(plain(k.references.shoulder),plain(l.shoulder));
+ close(k.masses.neck.a,m.neckHalfWidth);close(k.masses.neck.b,m.neckR);close(k.masses.neck.c.y,m.neckY);close(k.references.neckBase.y,m.neckY+m.neckR);
+ const root=m.head.neckRoot(m.neckHalfWidth*m.head.R);close(k.references.neckRoot.x,root.x/m.head.R);close(k.references.neckRoot.y,root.y/m.head.R);
+ for(const key of Object.keys(Neck.studyDefaults)){assert.ok(!(key in G.defaults),`${key} is a study input, not a character parameter`);assert.ok(neckStudyControls[key]);}
+ assert.deepEqual(Object.keys(neckStudyControls).sort(),Object.keys(Neck.studyDefaults).sort());});
+test('transition inputs never change a mass, and the trapezius mass width never changes the transition hypothesis',()=>{
+ const base=neckOf(),masses=plain(base.construction.masses),c=h=>plain(base.relations.candidates[h]);
+ // Attachments are the transition hypothesis's own; extent and curvature shape every transition; none of them changes a mass.
+ for(const study of [{neckAttachment:.8},{shoulderAttachment:.6}]){const r=neckOf(G.defaults,study);assert.deepEqual(plain(r.construction.masses),masses);for(const h of ['mass','combination'])assert.deepEqual(plain(r.relations.candidates[h]),c(h));assert.notDeepEqual(plain(r.relations.candidates.transition),c('transition'));}
+ // The transition's extent and curvature are its own; each combination junction has its own pair. None of them changes a mass.
+ for(const study of [{transitionExtent:.2},{transitionCurvature:0},{transitionCurvature:2.5}]){const r=neckOf(G.defaults,study);assert.deepEqual(plain(r.construction.masses),masses);for(const h of ['mass','combination'])assert.deepEqual(plain(r.relations.candidates[h]),c(h));assert.notDeepEqual(plain(r.relations.candidates.transition),c('transition'));}
+ for(const study of [{neckJunctionExtent:.2},{neckJunctionCurvature:2.5},{shoulderJunctionExtent:.2},{shoulderJunctionCurvature:0}]){const r=neckOf(G.defaults,study);assert.deepEqual(plain(r.construction.masses),masses);for(const h of ['transition','mass'])assert.deepEqual(plain(r.relations.candidates[h]),c(h));assert.notDeepEqual(plain(r.relations.candidates.combination),c('combination'));}
+ for(const trapeziusWidth of [.3,.8]){const r=neckOf(G.defaults,{trapeziusWidth});assert.deepEqual(plain(r.construction.masses.neck),masses.neck);assert.deepEqual(plain(r.construction.masses.shoulder),masses.shoulder);assert.deepEqual(plain(r.relations.candidates.transition),c('transition'));for(const h of ['mass','combination'])assert.notDeepEqual(plain(r.relations.candidates[h]),c(h));}});
+test('the transition leaves the neck side and joins the shoulder mass tangent to both, and a zero curvature over the full extent is the straight chord with a corner at each attachment',()=>{
+ const {construction:k,relations:r}=neckOf(),t=r.candidates.transition,bridge=t.pieces.find(q=>q.id==='transition');
+ assert.ok(t.resolved);assert.equal(bridge.kind,'conic');assert.ok(smoothJoins(t),'every join of the transition candidate is tangent');
+ for(const [s,d] of [[0,t.tangents.neck.dir],[1,t.tangents.shoulder.dir]]){const v=Neck.pieceDir(bridge,s);near(v.x*d.x+v.y*d.y,1,1e-6);}
+ near(Limb.level(k.masses.shoulder,t.attachments.shoulder),1,1e-9);assert.ok(t.transitionLength>t.chord);
+ // The head–neck tangent touches the neck mass; with the neck no wider than the jaw, at its widest point.
+ near(Limb.level(k.masses.neck,r.common.tangency),1,1e-9);near(r.common.tangency.x,k.masses.neck.a,1e-9);
+ const straight=neckOf(G.defaults,{transitionExtent:1,transitionCurvature:0}).relations.candidates.transition;assert.ok(straight.resolved);assert.equal(straight.pieces.find(q=>q.id==='transition').kind,'line');assert.equal(straight.corners.filter(x=>Math.abs(x.turn)>1).length,2);near(straight.transitionLength,straight.chord,1e-9);
+ // Curvature bends the transition toward the tangents' corner; it never moves the attachments.
+ const tight=neckOf(G.defaults,{transitionCurvature:3}).relations.candidates.transition;assert.deepEqual(plain(tight.attachments),plain(t.attachments));assert.ok(tight.transitionLength>t.transitionLength);});
+test('the mass hypothesis turns where the trapezius mass crosses the neck and shoulder masses and is smooth elsewhere',()=>{
+ const {construction:k,relations:r}=neckOf(),c=r.candidates.mass;assert.ok(c.resolved);
+ assert.deepEqual([...c.crossings.map(x=>x.id)],['neck×trapezius','trapezius×shoulder']);
+ for(const x of c.crossings)for(const form of x.of)near(Limb.level(k.masses[form],x.at),1,1e-6);
+ const sharp=c.corners.filter(x=>Math.abs(x.turn)>1);assert.equal(sharp.length,2);for(const [i,x] of sharp.entries())near(Math.hypot(x.at.x-c.crossings[i].at.x,x.at.y-c.crossings[i].at.y),0,1e-6);});
+test('both sides of the neck study mirror each other',()=>{
+ const m=G.build(),[L,R]=m.sides.map(l=>Neck.resolve(m,l,{}).relations);
+ for(const h of ['transition','mass','combination']){const a=L.candidates[h].pieces,b=R.candidates[h].pieces;assert.equal(a.length,b.length);for(let i=0;i<a.length;i++)for(const s of [0,.5,1]){const p=Neck.pieceAt(a[i],s),q=Neck.pieceAt(b[i],s);near(p.x,-q.x,1e-6);near(p.y,q.y,1e-6);}}});
+test('the neck study resolves in every basis and at the body-unit extremes, and follows the proportions rather than repeating one result',()=>{
+ const cases=[...Object.entries(bases).map(([basis,q])=>({basis,height:q.height})),{basis:'original',height:6.4},{basis:'classical',height:8,bodyScale:.4},{basis:'classical',height:8,bodyScale:1.8},{basis:'superChibi',height:2,bodyScale:1.8}];
+ const chords=new Set();for(const p of cases)for(const side of [0,1]){const {relations:r}=neckOf(p,{},side);assert.deepEqual(Object.keys(r.candidates),['transition','mass','combination']);for(const c of Object.values(r.candidates)){assert.ok(c.resolved,`${JSON.stringify(p)} ${c.hypothesis}: ${c.unresolved.join(' ')}`);for(const q of c.pieces)for(const s of [0,.5,1])assert.ok(Number.isFinite(Neck.pieceAt(q,s).x));}assert.ok(smoothJoins(r.candidates.transition));assert.ok(smoothJoins(r.candidates.combination));chords.add(r.candidates.transition.chord.toFixed(6));}
+ assert.ok(chords.size>=cases.length,'different proportions give different transitions');
+ const span=s=>neckOf({...G.defaults,shoulders:s}).relations.candidates.transition.chord;assert.ok(span(1.9)>span(1.25));});
+test('a neck-to-shoulder relationship that does not resolve is reported and nothing is corrected',()=>{
+ // At the shoulder mass's medial side its tangent runs parallel to the neck side, so no curve tangent to both exists.
+ const r=neckOf(G.defaults,{shoulderAttachment:1});const t=r.relations.candidates.transition;assert.equal(t.resolved,false);assert.match(t.unresolved.join(' '),/do not meet/);assert.match(t.unresolved.join(' '),/this construction \(a conic tangent to both\) cannot connect them/);assert.match(t.unresolved.join(' '),/Another kind of curve is not ruled out/);assert.equal(r.construction.study.shoulderAttachment,1);
+ const sel=Neck.select(r.relations,'transition');assert.equal(sel.contour.length,0);assert.equal(sel.comparison.length,0);assert.ok(sel.unresolved.length>0);assert.ok(sel.unresolved.every(q=>q.candidate==='transition'));
+ // Neutral keeps the distinction: the unresolved transition is unresolved, the resolved mass and combination are compared.
+ const n=Neck.select(r.relations,'neutral');assert.ok(n.unresolved.every(q=>q.candidate==='transition'));assert.deepEqual([...new Set(n.comparison.map(q=>q.candidate))],['mass','combination']);
+ // A trapezius mass thicker than the neck side can reach is reported; the neck and shoulder masses keep their dimensions.
+ const thick=neckOf(G.defaults,{trapeziusWidth:1.2});assert.equal(thick.relations.candidates.mass.resolved,false);assert.ok(thick.relations.candidates.mass.unresolved.length>0);assert.deepEqual(plain(thick.construction.masses.neck),plain(neckOf().construction.masses.neck));
+ for(const study of [{neckAttachment:1.5},{shoulderAttachment:-.1},{transitionCurvature:-1},{trapeziusWidth:0},{neckAttachment:NaN}])assert.throws(()=>Neck.construct(r.m,r.l,{study}));});
+test('the trapezius hypothesis selects the contour from the resolved construction without rebuilding it; neutral compares resolved candidates and never calls them unresolved',()=>{
+ const m=G.build(),l=m.sides[1],res=Neck.resolve(m,l,{}),rel=res.relations,before=plain(rel.candidates);
+ for(const h of ['transition','mass','combination']){const sel=Neck.select(rel,h);assert.equal(sel.contour,rel.candidates[h].pieces);assert.equal(sel.comparison.length+sel.unresolved.length,0);}
+ const n=Neck.select(rel,'neutral'),all=Object.values(rel.candidates);assert.equal(n.contour.length,0);assert.equal(n.unresolved.length,0);assert.equal(n.comparison.length,all.reduce((a,c)=>a+c.pieces.length,0));
+ assert.deepEqual(plain(rel.candidates),before,'selection never changes whether a construction resolved');for(const c of all)assert.ok(c.resolved);assert.throws(()=>Neck.select(rel,'combined'));
+ for(const hypothesis of Neck.hypotheses){F.render('central',9,{exterior:true,unresolved:true},m.p,{hypothesis});assert.equal(Neck.resolve(m,l,{}),res,'a visibility change reuses the resolved construction');}
+ assert.notEqual(Neck.resolve(m,l,{study:{trapeziusWidth:.7}}),res);});
+test('derived neck layers are opt-in and leave the central lesson and the legacy neck and shoulder curves unchanged',()=>{
+ const c=cat.central;for(const id of neckLayers)assert.ok(c.layers.includes(id));const base=Object.fromEntries(c.layers.map(n=>[n,!neckLayers.includes(n)]));
+ for(let s=1;s<=c.steps.length;s++){const svg=F.render('central',s,base,G.defaults);assert.doesNotMatch(svg,new RegExp(`data-layer="(?:${neckLayers.join('|')})"`));for(const hypothesis of Neck.hypotheses)assert.equal(F.render('central',s,base,G.defaults,{hypothesis,study:{trapeziusWidth:.9,neckAttachment:.7}}),svg);}
+ const all=Object.fromEntries(c.layers.map(n=>[n,true])),d=F.render('central',9,all,G.defaults,{hypothesis:'neutral'});for(const layer of neckLayers)assert.match(d,new RegExp(`data-layer="${layer}"`));
+ const n=G.build().sides.map(l=>Neck.resolve(G.build(),l,{}).relations).reduce((a,r)=>a+Object.values(r.candidates).reduce((b,c)=>b+c.pieces.length,0),0);assert.equal((d.match(/data-comparison="true"/g)||[]).length,n);assert.equal((d.match(/data-unresolved="true"/g)||[]).length,0,'resolved candidates are compared, not unresolved');
+ const u=F.render('central',9,all,G.defaults,{hypothesis:'neutral',study:{shoulderAttachment:1}});assert.ok((u.match(/data-candidate="transition"[^>]*data-unresolved="true"/g)||[]).length>0);assert.doesNotMatch(u,/data-candidate="(?:mass|combination)"[^>]*data-unresolved="true"/);
+ assert.equal((F.render('central',9,all,G.defaults,{hypothesis:'transition'}).match(/data-mass="trapezius"/g)||[]).length,0);assert.equal((d.match(/data-mass="trapezius"/g)||[]).length,2);assert.equal((d.match(/data-mass="neck"/g)||[]).length,1);
+ assert.doesNotMatch(F.render('central',7,all,G.defaults),new RegExp(`data-layer="(?:${neckLayers.join('|')})"`),'the study appears with the attachments step');
+ // The legacy trapezius and shoulder-cap controls shape only the existing curves.
+ const study={exterior:true,studyMasses:true,attachments:true};for(const hypothesis of ['transition','mass','combination'])assert.equal(F.render('central',9,study,{...G.defaults,trapezius:1.35,shoulderCurve:.65},{hypothesis}),F.render('central',9,study,G.defaults,{hypothesis}));
+ for(const p of [G.defaults,{basis:'superChibi',height:2},{basis:'original',height:6.4}])assert.doesNotMatch(F.render('central',9,all,p,{hypothesis:'mass'}),/\b(?:NaN|Infinity|undefined)\b/);
+ const resolve=Neck.resolve;let calls=0;Neck.resolve=(...a)=>{calls++;return resolve(...a);};try{for(let s=1;s<=c.steps.length;s++)F.render('central',s,base,G.defaults);F.render('combined',1,Object.fromEntries(cat.combined.layers.map(n=>[n,true])),G.defaults);assert.equal(calls,0,'nothing is derived while the study is not in use');F.render('central',9,{exterior:true},G.defaults,{hypothesis:'transition'});assert.equal(calls,2,'one resolution per side');}finally{Neck.resolve=resolve;}});
+test('the central lesson labels the legacy neck and shoulder controls and offers the trapezius hypotheses',()=>{
+ const text=vm.runInContext('DerivedStudyText.central',ctx);assert.deepEqual([...text.legacy],['trapezius','shoulderCurve']);for(const h of Neck.hypotheses)assert.ok(text.choices[h]);assert.equal(text.choiceLabel,'Trapezius hypothesis');
+ const src=readFileSync(new URL('body.build.js',import.meta.url),'utf8');assert.match(src,/central:\{logic:NeckShoulderConstruction,choices:NeckShoulderConstruction\.hypotheses,choiceKey:'hypothesis'/);});
+test('transition extent, attachment and curvature are independent: extent spreads the transition between its anchors without moving them, and curvature bends it within that extent',()=>{
+ const t=study=>neckOf(G.defaults,study).relations.candidates.transition,base=t({});
+ const byExtent=[0,.3,.6,1].map(transitionExtent=>{const c=t({transitionExtent});assert.ok(c.resolved);assert.deepEqual(plain(c.attachments),plain(base.attachments));assert.deepEqual(plain(c.tangents),plain(base.tangents));return c;});
+ // Extent 0 keeps the rails' corner; any extent above it is tangent at every join; extent 1 leaves the anchors directly.
+ assert.ok(!byExtent[0].pieces.some(q=>q.id==='transition'));const sharp=byExtent[0].corners.filter(x=>Math.abs(x.turn)>1);assert.equal(sharp.length,1);near(dist(sharp[0].at,base.tangents.corner),0,1e-9);
+ for(const c of byExtent.slice(1))assert.ok(smoothJoins(c));const full=byExtent[3].pieces.find(q=>q.id==='transition');near(dist(full.from,base.attachments.neck),0,1e-9);near(dist(full.to,base.attachments.shoulder),0,1e-9);
+ for(let i=1;i<byExtent.length;i++){assert.ok(byExtent[i].filletLength>byExtent[i-1].filletLength);assert.ok(byExtent[i].transitionLength<byExtent[i-1].transitionLength);}
+ // Curvature changes the curve between the same ends; it moves neither the anchors nor the ends of the curve.
+ const ends=c=>{const q=c.pieces.find(p=>p.id==='transition');return plain([q.from,q.to]);};for(const transitionCurvature of [0,.5,3]){const c=t({transitionCurvature});assert.deepEqual(ends(c),ends(base));assert.deepEqual(plain(c.attachments),plain(base.attachments));}
+ // Attachment moves the anchors and nothing on the other form.
+ const moved=t({neckAttachment:.6});assert.notDeepEqual(plain(moved.attachments.neck),plain(base.attachments.neck));assert.deepEqual(plain(moved.attachments.shoulder),plain(base.attachments.shoulder));});
+test('the combination joins the same trapezius mass to the neck and shoulder masses with transitions at their crossings; extent 0 is the mass hypothesis',()=>{
+ const {construction:k,relations:r}=neckOf(),c=r.candidates.combination,ms=r.candidates.mass;assert.ok(c.resolved);assert.ok(smoothJoins(c));
+ assert.deepEqual(plain(c.crossings),plain(ms.crossings));assert.deepEqual(plain(c.attachments),plain(ms.attachments));assert.deepEqual([...c.transitions.map(t=>t.id)],['neck-transition','shoulder-transition']);
+ for(const t of c.transitions)assert.ok(t.corner);near(Limb.level(k.masses.trapezius,c.transitions[0].to),1,1e-6);near(Limb.level(k.masses.trapezius,c.transitions[1].from),1,1e-6);near(Limb.level(k.masses.shoulder,c.transitions[1].to),1,1e-6);
+ const zero=neckOf(G.defaults,{neckJunctionExtent:0,shoulderJunctionExtent:0}).relations.candidates.combination,pts=cand=>cand.pieces.flatMap(q=>[0,.5,1].map(s=>Neck.pieceAt(q,s)));assert.equal(zero.pieces.length,ms.pieces.length);const a=pts(zero),b=pts(ms);a.forEach((p,i)=>near(dist(p,b[i]),0,1e-9));
+ // The shoulder's share stops at the mass's tip, so a full extent never wraps over the cap.
+ const wide=neckOf(G.defaults,{neckJunctionExtent:1,shoulderJunctionExtent:1}).relations.candidates.combination;assert.ok(wide.resolved);assert.ok(smoothJoins(wide));assert.equal(wide.spans.junctionsMeet,true);assert.ok(!wide.pieces.some(q=>q.id==='trapezius-arc'),'both junctions at 1 meet at the trapezius side\'s middle');near(dist(wide.transitions[1].to,k.masses.shoulder.tip),0,1e-6);});
+test('the neck study report ends each sentence once and names a zero extent as the rails\' corner',()=>{
+ const src=pageSource.match(/^ const neckReport=.*$/m)[0],report=vm.runInContext(`(()=>{const f2=v=>v.toFixed(2);${src};return neckReport;})()`,ctx),text={sides:['left','right']};
+ const words=(study,choice)=>{const m=G.build();return report(m.sides.map(l=>Neck.resolve(m,l,{study})),text,choice);};
+ const unresolved=words({shoulderAttachment:1},'neutral');assert.match(unresolved,/Another kind of curve is not ruled out\. Mass:/);assert.doesNotMatch(unresolved,/\.\./);
+ const corner=words({transitionExtent:0},'transition');assert.match(corner,/Transition: the contour; turns [\d.]+° at neck-rail → shoulder-rail; every other join is smooth; arc length 2\.53 anchor to anchor \(chord 1\.95\), with no curve: the rails meet at their corner\./);assert.doesNotMatch(corner,/curve is 0\.00/);
+ assert.match(words({},'transition'),/of which the curve is 1\.27\./);
+ // Each combination junction is reported with its own values, and the shared trapezius span is named when the junctions meet.
+ assert.match(words({neckJunctionExtent:1,shoulderJunctionExtent:.1,shoulderJunctionCurvature:2},'combination'),/Combination: the contour; every join is smooth; neck junction extent 1\.00, curvature 1\.00; shoulder junction extent 0\.10, curvature 2\.00\./);
+ assert.match(words({neckJunctionExtent:0},'combination'),/neck junction extent 0, the crossing's corner kept/);
+ assert.match(words({neckJunctionExtent:1,shoulderJunctionExtent:1},'combination'),/both junctions take their whole half of the trapezius side and meet at its middle\./);});
+test('each combination junction owns its extent and curvature: adjusting one leaves the other junction, the masses and the crossings unchanged',()=>{
+ const base=neckOf(),c=base.relations.candidates.combination,ends=k=>{const i=k.pieces.findIndex(q=>q.id==='trapezius-arc');return {before:plain(k.pieces.slice(0,i)),after:plain(k.pieces.slice(i+1))};},junction=(k,id)=>plain(k.transitions.find(t=>t.id===id));
+ assert.deepEqual(plain(c.transitions.map(t=>[t.extent,t.curvature])),[[.6,1],[.6,1]]);
+ for(const study of [{neckJunctionExtent:.15},{neckJunctionExtent:1},{neckJunctionCurvature:0},{neckJunctionCurvature:3}]){const {construction:k,relations:r}=neckOf(G.defaults,study),x=r.candidates.combination;
+  assert.deepEqual(plain(k.masses),plain(base.construction.masses));assert.deepEqual(plain(x.crossings),plain(c.crossings));assert.deepEqual(junction(x,'shoulder-transition'),junction(c,'shoulder-transition'));assert.deepEqual(ends(x).after,ends(c).after);assert.notDeepEqual(junction(x,'neck-transition'),junction(c,'neck-transition'));}
+ for(const study of [{shoulderJunctionExtent:.15},{shoulderJunctionExtent:1},{shoulderJunctionCurvature:0},{shoulderJunctionCurvature:3}]){const {construction:k,relations:r}=neckOf(G.defaults,study),x=r.candidates.combination;
+  assert.deepEqual(plain(k.masses),plain(base.construction.masses));assert.deepEqual(plain(x.crossings),plain(c.crossings));assert.deepEqual(junction(x,'neck-transition'),junction(c,'neck-transition'));assert.deepEqual(ends(x).before,ends(c).before);assert.notDeepEqual(junction(x,'shoulder-transition'),junction(c,'shoulder-transition'));}
+ // One junction at 0 keeps its crossing's corner, exactly the mass hypothesis's turn there; the other stays smooth.
+ const mass=base.relations.candidates.mass,turn=(k,a,b)=>k.corners.find(x=>x.between[0]===a&&x.between[1]===b).turn;
+ const n0=neckOf(G.defaults,{neckJunctionExtent:0}).relations.candidates.combination;assert.ok(n0.resolved);near(turn(n0,'neck-arc','trapezius-arc'),turn(mass,'neck-arc','trapezius-arc'),1e-9);assert.ok(n0.corners.filter(x=>Math.abs(x.turn)>1e-9).length===1);
+ const s0=neckOf(G.defaults,{shoulderJunctionExtent:0}).relations.candidates.combination;assert.ok(s0.resolved);near(turn(s0,'trapezius-arc','shoulder-arc'),turn(mass,'trapezius-arc','shoulder-arc'),1e-9);assert.ok(s0.corners.filter(x=>Math.abs(x.turn)>1e-9).length===1);
+ // A gradual neck junction with a tight shoulder junction, and the reverse, both resolve.
+ for(const study of [{neckJunctionExtent:1,shoulderJunctionExtent:.1},{neckJunctionExtent:.1,shoulderJunctionExtent:1}]){const x=neckOf(G.defaults,study).relations.candidates.combination;assert.ok(x.resolved);assert.ok(smoothJoins(x));assert.equal(x.spans.junctionsMeet,false);}
+ assert.throws(()=>neckOf(G.defaults,{neckJunctionExtent:1.2}),/neckJunctionExtent/);assert.throws(()=>neckOf(G.defaults,{shoulderJunctionCurvature:-1}),/shoulderJunctionCurvature/);});
