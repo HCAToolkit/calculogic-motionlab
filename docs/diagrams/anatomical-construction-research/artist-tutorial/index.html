@@ -604,6 +604,91 @@ const ConstructionPath=(()=>{
 if(typeof module!=='undefined')module.exports=ConstructionPath;
 
 ;
+/* Study parameter contract (#51): the one shape a construction study's research input is defined by, and what is derived from it.
+ * A parameter definition is {key, default, domain, control}:
+ *   key      the input's name in the study, unique within it;
+ *   default  its value when the study is opened;
+ *   domain   where the input is mathematically valid, one of the domain kinds below;
+ *   control  its presentation: {label, min, max, step}, the slider's range, which is a viewing choice and never validity.
+ * From an ordered list of definitions the contract derives the study's defaults, its validation and its panel controls, so an
+ * input is defined once. It depends on nothing and knows no study. Study inputs are view state, not character parameters. */
+const StudyParameterContract=(()=>{
+ // Domain kinds. A value outside its domain is refused with the kind's wording; a kind that is not about sign first requires a
+ // finite number.
+ const domainKinds={
+  positive:{accepts:v=>Number.isFinite(v)&&v>0,refusal:'must be a positive number.'},
+  unitInterval:{finiteFirst:true,accepts:v=>v>=0&&v<=1,refusal:'must be between 0 and 1.'},
+  nonNegative:{finiteFirst:true,accepts:v=>v>=0,refusal:'must not be negative.'}};
+ const kindOf=d=>{const k=domainKinds[d.domain?.kind];if(!k)throw Error(`Study input ${d.key} has no known domain.`);return k;};
+ // Why a value is outside a definition's domain, or null when it is inside.
+ function refusal(d,v){const k=kindOf(d);if(k.finiteFirst&&!Number.isFinite(v))return `Study input ${d.key} must be a finite number.`;return k.accepts(v)?null:`Study input ${d.key} ${k.refusal}`;}
+ const defaults=defs=>Object.fromEntries(defs.map(d=>[d.key,d.default]));
+ // The study's values: each defined input, supplied or its default, in definition order, checked in that order. An input the
+ // study does not define is not read, so it is left out rather than carried unvalidated.
+ function resolve(defs,supplied={}){const values=Object.fromEntries(defs.map(d=>[d.key,Object.hasOwn(supplied,d.key)?supplied[d.key]:d.default]));for(const d of defs){const why=refusal(d,values[d.key]);if(why)throw Error(why);}return values;}
+ // The panel's controls, keyed by input: [label, min, max, step].
+ const controls=defs=>Object.fromEntries(defs.map(d=>[d.key,[d.control.label,d.control.min,d.control.max,d.control.step]]));
+ // Structural problems in a list of definitions: duplicate keys, unknown domains, defaults outside their domain, missing controls.
+ function problems(defs){const out=[],seen=new Set();for(const d of defs){if(seen.has(d.key))out.push(`Study input ${d.key} is defined twice.`);seen.add(d.key);if(!domainKinds[d.domain?.kind]){out.push(`Study input ${d.key} has no known domain.`);continue;}const why=refusal(d,d.default);if(why)out.push(`Default: ${why}`);const c=d.control;if(!(c&&typeof c.label==='string'&&c.min<c.max&&c.step>0))out.push(`Study input ${d.key} has no complete control.`);}return out;}
+ return {domainKinds:Object.keys(domainKinds),defaults,refusal,resolve,controls,problems};
+})();
+if(typeof module!=='undefined')module.exports=StudyParameterContract;
+
+;
+/* The shoulder's own parameter definitions (#51), in the study parameter contract's shape (study-parameter.contracts.js). They
+ * belong to the shared shoulder form, not to one study: the arm study exposes them; the neck-to-shoulder study uses their
+ * defaults. Scales are relative to the shoulder's default dimensions. */
+const ShoulderParameters=[
+ {key:'shoulderJoint',default:1,domain:{kind:'positive'},control:{label:'Shoulder joint radius scale',min:.6,max:1.4,step:.05}},
+ {key:'upperLength',default:1,domain:{kind:'positive'},control:{label:'Shoulder mass length scale',min:.6,max:1.4,step:.05}}];
+
+;
+/* The arm study's research inputs (#35, #51), in the study parameter contract's shape (study-parameter.contracts.js). The shoulder's
+ * inputs are the shared shoulder definitions (shoulder-construction.knowledge.js); the elbow and forearm inputs are the arm's own.
+ * Their order is the panel's order. */
+const ArmStudyParameters=(()=>{
+ const shoulder=Object.fromEntries(ShoulderParameters.map(d=>[d.key,d]));
+ return [shoulder.shoulderJoint,
+  {key:'elbowJoint',default:1,domain:{kind:'positive'},control:{label:'Elbow joint radius scale',min:.6,max:1.4,step:.05}},
+  shoulder.upperLength,
+  {key:'foreLength',default:1,domain:{kind:'positive'},control:{label:'Forearm mass length scale',min:.6,max:1.4,step:.05}}];
+})();
+
+;
+/* The leg study's research inputs (#35, #51), in the study parameter contract's shape (study-parameter.contracts.js). Their order
+ * is the panel's order. */
+const LegStudyParameters=[
+ {key:'hipJoint',default:1,domain:{kind:'positive'},control:{label:'Hip joint radius scale',min:.6,max:1.4,step:.05}},
+ {key:'kneeJoint',default:1,domain:{kind:'positive'},control:{label:'Knee joint radius scale',min:.6,max:1.4,step:.05}},
+ {key:'thighLength',default:1,domain:{kind:'positive'},control:{label:'Thigh mass length scale',min:.6,max:1.4,step:.05}},
+ {key:'calfLength',default:1,domain:{kind:'positive'},control:{label:'Calf mass length scale',min:.6,max:1.4,step:.05}}];
+
+;
+/* The neck-to-shoulder study's research inputs (#51, slice 2), in the study parameter contract's shape
+ * (study-parameter.contracts.js). Their order is the panel's order.
+ *   neckAttachment: the transition hypothesis's anchor on the neck side, from the neck mass's widest point (0) up to the neck
+ *     root (1), measured along the side. Below the widest point the neck boundary already turns inward, and the conic used there
+ *     could not leave from there tangentially, so the domain stops at the widest point.
+ *   shoulderAttachment: its anchor on the shoulder mass, from the mass's proximal tip (0) to its medial side (1).
+ *   transitionExtent, transitionCurvature: how much of the neighbouring boundaries and the space between them the transition
+ *     hypothesis's transition takes over (0 to 1), and its conic weight.
+ *   neckJunctionExtent, neckJunctionCurvature and shoulderJunctionExtent, shoulderJunctionCurvature: the same two quantities for
+ *     the combination's neck–trapezius and trapezius–shoulder junctions. Each junction owns its own pair; the defaults equal the
+ *     transition's.
+ *   trapeziusWidth: the trapezius mass's half-width, in neck half-widths.
+ * Curvature is valid for any value ≥ 0 and the trapezius half-width for any positive value; the sliders show a narrower range. */
+const NeckShoulderStudyParameters=[
+ {key:'neckAttachment',default:.25,domain:{kind:'unitInterval'},control:{label:'Neck attachment (widest point → neck root)',min:0,max:1,step:.05}},
+ {key:'shoulderAttachment',default:0,domain:{kind:'unitInterval'},control:{label:'Shoulder attachment (mass tip → medial side)',min:0,max:1,step:.05}},
+ {key:'transitionExtent',default:.6,domain:{kind:'unitInterval'},control:{label:'Transition: extent (0 keeps the corner, 1 spans to the attachments)',min:0,max:1,step:.05}},
+ {key:'transitionCurvature',default:1,domain:{kind:'nonNegative'},control:{label:'Transition: curvature (conic weight; 0 is straight)',min:0,max:3,step:.05}},
+ {key:'neckJunctionExtent',default:.6,domain:{kind:'unitInterval'},control:{label:'Combination neck junction: extent (0 keeps the crossing\'s corner)',min:0,max:1,step:.05}},
+ {key:'neckJunctionCurvature',default:1,domain:{kind:'nonNegative'},control:{label:'Combination neck junction: curvature',min:0,max:3,step:.05}},
+ {key:'shoulderJunctionExtent',default:.6,domain:{kind:'unitInterval'},control:{label:'Combination shoulder junction: extent (0 keeps the crossing\'s corner)',min:0,max:1,step:.05}},
+ {key:'shoulderJunctionCurvature',default:1,domain:{kind:'nonNegative'},control:{label:'Combination shoulder junction: curvature',min:0,max:3,step:.05}},
+ {key:'trapeziusWidth',default:.5,domain:{kind:'positive'},control:{label:'Trapezius mass half-width (× neck half-width)',min:.2,max:1.2,step:.05}}];
+
+;
 /* Two-segment limb construction: the geometry shared by the arm and leg studies (#35). Planar.
  * A chain is three joints on two segments, with one mass anchored on each of the first two joints. The regional modules
  * (arm-construction.logic.js, leg-construction.logic.js) own what the chain means: joint and mass identities, dimensions,
@@ -748,16 +833,17 @@ if(typeof module!=='undefined')module.exports=LimbConstruction;
 ;
 /* The shoulder joint and the shoulder mass: one definition shared by the arm study and the neck-to-shoulder study (#35, #51). Planar.
  * This module owns the shoulder joint's radius and the shoulder mass's dimensions. The mass is anchored by its proximal tip on
- * the joint's proximal boundary, on the upper-arm segment (the shared construction principle in limb-construction.logic.js).
+ * the joint's proximal boundary, on the upper-arm segment (the shared anchoring rule in construction-shape.logic.js). Its
+ * study inputs, shoulderJoint and upperLength, are defined once in shoulder-construction.knowledge.js.
  * Each study supplies its own references: the arm study its bent reference pose, the neck-to-shoulder study the standing side of
  * BodyGeometry.build. Either computes the shoulder once, here, and neither depends on the other study's solver. */
 const ShoulderConstruction=(()=>{
- const Sh=ConstructionShape;
+ const Sh=ConstructionShape,D=StudyParameterContract.defaults(ShoulderParameters);
  // The joint: the shoulder centre and its radius. shoulderJoint is a study input of the arm study; other studies use the default.
- const joint=(l,{detailUnit=1,shoulderJoint=1}={})=>({id:'shoulder',c:l.shoulder,r:.32*detailUnit*shoulderJoint});
+ const joint=(l,{detailUnit=1,shoulderJoint=D.shoulderJoint}={})=>({id:'shoulder',c:l.shoulder,r:.32*detailUnit*shoulderJoint});
  // The mass, as a region of the shared construction. Its default length reaches the distal end of the original shoulder oval
  // (.38 of the upper segment from the joint centre); its half-width is the Shoulder mass scale in the scale unit.
- const region=(l,p,j,{scaleUnit=1,upperLength=1}={})=>({name:'upper',massId:'shoulder mass',length:(.38*l.upper.length+j.r)*upperLength,halfWidth:.42*p.arm*scaleUnit});
+ const region=(l,p,j,{scaleUnit=1,upperLength=D.upperLength}={})=>({name:'upper',massId:'shoulder mass',length:(.38*l.upper.length+j.r)*upperLength,halfWidth:.42*p.arm*scaleUnit});
  // Both shapes and how the mass sits on the joint, for a study that is not a two-segment chain.
  function construct(l,p,opts={}){const j=joint(l,opts),g=region(l,p,j,opts),shape=Sh.jointShape(j.c,j.r,l.upper),mass=Sh.anchored(l.upper,shape,g.length,g.halfWidth);return {joint:shape,mass,seating:{mass:'upper',joint:'shoulder',...Sh.seat(mass,shape)}};}
  return {joint,region,construct};
@@ -783,15 +869,14 @@ if(typeof module!=='undefined')module.exports=ShoulderConstruction;
 const ArmConstruction=(()=>{
  const L=LimbConstruction,S=ShoulderConstruction;
  const overlapOrders=['upper','forearm','neutral'];
- // Research inputs for the study only; they are not character parameters and are not saved.
- const studyDefaults={shoulderJoint:1,elbowJoint:1,upperLength:1,foreLength:1};
+ // Research inputs for the study only (arm-study.knowledge.js); they are not character parameters and are not saved.
+ const C=StudyParameterContract,studyDefaults=C.defaults(ArmStudyParameters);
  // The arm's parts, as the shared construction names them.
  const chain={joints:['shoulder','elbow','wrist'],regions:[{name:'upper',massId:'shoulder mass',title:'upper-arm'},{name:'forearm',massId:'forearm mass',title:'forearm'}]};
 
  // 1. Construction: the arm's dimensions.
  function construct(l,p,{detailScale=1,scaleUnit=1,detailUnit=scaleUnit,study={}}={}){
-  const s={...studyDefaults,...study};
-  for(const [k,v] of Object.entries(s))if(!(Number.isFinite(v)&&v>0))throw Error(`Study input ${k} must be a positive number.`);
+  const s=C.resolve(ArmStudyParameters,study);
   // The shoulder joint and mass are the shared shoulder definition (shoulder-construction.logic.js), applied to this pose.
   const shoulder=S.joint(l,{detailUnit,shoulderJoint:s.shoulderJoint}),r={elbow:.20*detailUnit*s.elbowJoint,wrist:.11*detailUnit};
   // The forearm's default length reaches the distal end of the original oval (.55 of the segment from the elbow centre).
@@ -804,7 +889,7 @@ const ArmConstruction=(()=>{
  const select=(r,order)=>L.select(r,order,overlapOrders);
  // The last resolved construction is kept, so a visibility change (overlap order, layers) reuses it instead of rebuilding.
  const cached=ResolutionCache.cache(1);
- function resolve(l,p,opts={}){const o={detailScale:opts.detailScale??1,scaleUnit:opts.scaleUnit??1,detailUnit:opts.detailUnit??opts.scaleUnit??1,study:{...studyDefaults,...opts.study}},key=JSON.stringify([l.shoulder,l.elbow,l.wrist,p.arm,p.forearm,o]);return cached(key,()=>{const construction=construct(l,p,o);return {construction,relations:relate(construction)};});}
+ function resolve(l,p,opts={}){const o={detailScale:opts.detailScale??1,scaleUnit:opts.scaleUnit??1,detailUnit:opts.detailUnit??opts.scaleUnit??1,study:C.resolve(ArmStudyParameters,opts.study)},key=JSON.stringify([l.shoulder,l.elbow,l.wrist,p.arm,p.forearm,o]);return cached(key,()=>{const construction=construct(l,p,o);return {construction,relations:relate(construction)};});}
  function derive(l,p,opts={}){const r=resolve(l,p,opts);return {...r,selection:r.relations.problems.length?null:select(r.relations,opts.overlap||'neutral')};}
  return {overlapOrders,studyDefaults,chain,construct,relate,select,resolve,derive};
 })();
@@ -824,8 +909,8 @@ if(typeof module!=='undefined')module.exports=ArmConstruction;
 const LegConstruction=(()=>{
  const L=LimbConstruction;
  const overlapOrders=['thigh','calf','neutral'];
- // Research inputs for the study only; they are not character parameters and are not saved.
- const studyDefaults={hipJoint:1,kneeJoint:1,thighLength:1,calfLength:1};
+ // Research inputs for the study only (leg-study.knowledge.js); they are not character parameters and are not saved.
+ const C=StudyParameterContract,studyDefaults=C.defaults(LegStudyParameters);
  // The leg's parts, as the shared construction names them.
  const chain={joints:['hip','knee','ankle'],regions:[{name:'thigh',massId:'thigh mass',title:'thigh'},{name:'calf',massId:'calf mass',title:'calf'}]};
 
@@ -833,8 +918,7 @@ const LegConstruction=(()=>{
  // build, whose joint radii and mass half-widths are the existing leg's. Default lengths reach the distal ends of the existing
  // thigh and calf ovals (1.10 of the femur and .57 of the shin from their joint centres), as the arm's do for its ovals.
  function construct(l,m,{study={}}={}){
-  const s={...studyDefaults,...study},p=m.p;
-  for(const [k,v] of Object.entries(s))if(!(Number.isFinite(v)&&v>0))throw Error(`Study input ${k} must be a positive number.`);
+  const s=C.resolve(LegStudyParameters,study),p=m.p;
   const r={hip:.23*m.detailUnit*s.hipJoint,knee:m.kneeRadius*s.kneeJoint,ankle:m.ankleRadius};
   const k=L.construct({segments:[l.femur,l.shin],joints:[{id:'hip',c:l.hip,r:r.hip},{id:'knee',c:l.knee,r:r.knee},{id:'ankle',c:l.ankle,r:r.ankle}],
    regions:[{name:'thigh',massId:'thigh mass',length:(1.10*l.femur.length+r.hip)*s.thighLength,halfWidth:m.thighRadius*p.thigh},{name:'calf',massId:'calf mass',length:(.57*l.shin.length+r.knee)*s.calfLength,halfWidth:m.calfRadius*p.calf}]});
@@ -845,7 +929,7 @@ const LegConstruction=(()=>{
  const select=(r,order)=>L.select(r,order,overlapOrders);
  // Both legs are drawn together, so the two most recent constructions are kept.
  const cached=ResolutionCache.cache(2);
- function resolve(l,m,opts={}){const o={study:{...studyDefaults,...opts.study}},key=JSON.stringify([l.hip,l.knee,l.ankle,m.detailScale,m.kneeRadius,m.ankleRadius,m.thighRadius,m.calfRadius,m.p.thigh,m.p.calf,o]);return cached(key,()=>{const construction=construct(l,m,o);return {construction,relations:relate(construction)};});}
+ function resolve(l,m,opts={}){const o={study:C.resolve(LegStudyParameters,opts.study)},key=JSON.stringify([l.hip,l.knee,l.ankle,m.detailScale,m.kneeRadius,m.ankleRadius,m.thighRadius,m.calfRadius,m.p.thigh,m.p.calf,o]);return cached(key,()=>{const construction=construct(l,m,o);return {construction,relations:relate(construction)};});}
  function derive(l,m,opts={}){const r=resolve(l,m,opts);return {...r,selection:r.relations.problems.length?null:select(r.relations,opts.overlap||'neutral')};}
  return {overlapOrders,studyDefaults,chain,construct,relate,select,resolve,derive};
 })();
@@ -879,28 +963,13 @@ const NeckShoulderConstruction=(()=>{
  const {line,arc,pieceAt,pieceDir,subPiece,pieceLength,pathLength,atLength,trimEnd,trimStart,real,openPathTurns,gaps}=ConstructionPath;
  const {P,sub,add,mul,dot,cross,norm,unit,TAU,wrap}=PlanarVector,HALF=Math.PI/2;
  const hypotheses=['transition','mass','combination','neutral'];
- // Research inputs for the study only; they are not character parameters and are not saved.
- //   neckAttachment: the transition hypothesis's anchor on the neck side, from the neck mass's widest point (0) up to the neck
-//     root (1), measured along the side. Below the widest point the neck boundary already turns inward, and the conic used here
-//     could not leave from there tangentially, so the range stops at the widest point.
- //   shoulderAttachment: its anchor on the shoulder mass, from the mass's proximal tip (0) to its medial side (1).
- //   transitionExtent: how much of the neighbouring boundaries and the space between them the transition hypothesis's transition
- //     takes over (0 to 1).
- //   transitionCurvature: the conic weight of that transition.
- //   neckJunctionExtent, neckJunctionCurvature: the same two quantities for the combination's neck–trapezius junction, and
- //   shoulderJunctionExtent, shoulderJunctionCurvature: for its trapezius–shoulder junction. Each junction owns its own pair; the
- //     defaults equal the transition's, so the default construction is unchanged.
- //   trapeziusWidth: the trapezius mass's half-width, in neck half-widths.
- const studyDefaults={neckAttachment:.25,shoulderAttachment:0,transitionExtent:.6,transitionCurvature:1,neckJunctionExtent:.6,neckJunctionCurvature:1,shoulderJunctionExtent:.6,shoulderJunctionCurvature:1,trapeziusWidth:.5};
+ // Research inputs for the study only (neck-shoulder-study.knowledge.js); they are not character parameters and are not saved.
+ const C=StudyParameterContract,studyDefaults=C.defaults(NeckShoulderStudyParameters);
  const sides={'-1':"Viewer's left",'1':"Viewer's right"};
 
  // 1. Construction: references and masses for one side (s = -1 or 1) of the standing figure.
  function construct(m,l,{study={}}={}){
-  const st={...studyDefaults,...study};
-  for(const [k,v] of Object.entries(st))if(!Number.isFinite(v))throw Error(`Study input ${k} must be a finite number.`);
-  if(!(st.trapeziusWidth>0))throw Error('Study input trapeziusWidth must be a positive number.');
-  for(const k of ['neckAttachment','shoulderAttachment','transitionExtent','neckJunctionExtent','shoulderJunctionExtent'])if(st[k]<0||st[k]>1)throw Error(`Study input ${k} must be between 0 and 1.`);
-  for(const k of ['transitionCurvature','neckJunctionCurvature','shoulderJunctionCurvature'])if(st[k]<0)throw Error(`Study input ${k} must not be negative.`);
+  const st=C.resolve(NeckShoulderStudyParameters,study);
   const s=l.s,R=m.head.R,root=m.head.neckRoot(m.neckHalfWidth*R);
   const references={neckRoot:P(s*root.x/R,root.y/R),neckCentre:P(0,m.neckY),neckBase:P(0,m.neckY+m.neckR),shoulder:l.shoulder};
   const neck={c:references.neckCentre,u:P(1,0),n:P(0,1),a:m.neckHalfWidth,b:m.neckR};
@@ -1022,7 +1091,7 @@ const NeckShoulderConstruction=(()=>{
  }
  // The two sides' resolved constructions are kept, so a change of hypothesis or layers reuses them instead of rebuilding.
  const cached=ResolutionCache.cache(2);
- function resolve(m,l,opts={}){const study={...studyDefaults,...opts.study},key=JSON.stringify([l.s,l.shoulder,l.upper.u,l.upper.length,m.neckY,m.neckR,m.neckHalfWidth,m.head.R,m.head.neckRoot(m.neckHalfWidth*m.head.R),m.p.arm,m.detailUnit,m.scaleUnit,study]);return cached(key,()=>{const construction=construct(m,l,{study});return {construction,relations:relate(construction)};});}
+ function resolve(m,l,opts={}){const study=C.resolve(NeckShoulderStudyParameters,opts.study),key=JSON.stringify([l.s,l.shoulder,l.upper.u,l.upper.length,m.neckY,m.neckR,m.neckHalfWidth,m.head.R,m.head.neckRoot(m.neckHalfWidth*m.head.R),m.p.arm,m.detailUnit,m.scaleUnit,study]);return cached(key,()=>{const construction=construct(m,l,{study});return {construction,relations:relate(construction)};});}
  function derive(m,l,opts={}){const r=resolve(m,l,opts);return {...r,selection:select(r.relations,opts.hypothesis||'neutral')};}
  return {hypotheses,studyDefaults,sides,construct,relate,select,resolve,derive};
 })();
@@ -1147,24 +1216,18 @@ const BodyPresets={classical:{label:"Classical artistic (8H)",values:{basis:'cla
 for(const [id,q] of Object.entries(BodyProportions.bases))if(q.category)BodyPresets[id]={label:`${q.label} (${q.height}H)`,category:q.category,values:{basis:id,height:q.height,...(q.detailScale<.75?{upperTaper:.8,foreTaper:.8,thighTaper:.8,calfTaper:.8,jointSoftness:1.4}: {})}};
 const BodyPresetGroups=[['Adult starting studies',['classical','naturalistic','masculine','feminine']],['Artistic styles',['compact','stylized',...Object.keys(BodyPresets).filter(k=>BodyPresets[k].category==='style')]],['Developmental studies',Object.keys(BodyPresets).filter(k=>BodyPresets[k].category==='development')]];
 const BodyControlGroups=[['Overall',['height','legShare','bodyScale']],['Head',['headWidth','headHeight','headJaw','headCurvature']],['Neck & shoulders',['neck','neckWidth','shoulders','shoulderCurve','trapezius']],['Thorax & waist',['thorax','thoraxWidth','thoraxHeight','waistWidth','waistHeight','navelOffset','ribTaper','waistCurve']],['Pelvis & hips',['pelvis','pelvisHeight','hipJoint','glute','hipCurve']],['Arms',['arm','forearm','armLength','upperArmLength','forearmLength']],['Legs',['thigh','calf','legBalance','kneeSpan','ankleSpan']],['Joint transitions',['jointSoftness']],['Upper-arm contour',['upperContour','upperFullness','upperTaper']],['Forearm contour',['foreContour','foreFullness','foreTaper']],['Thigh contour',['thighContour','thighFullness','thighTaper']],['Calf contour',['calfContour','calfFullness','calfTaper']]];
-// Research inputs for the construction-derived arm study. They are view state for inspection, not character parameters.
-const ArmStudyControls={shoulderJoint:['Shoulder joint radius scale',.6,1.4,.05],elbowJoint:['Elbow joint radius scale',.6,1.4,.05],upperLength:['Shoulder mass length scale',.6,1.4,.05],foreLength:['Forearm mass length scale',.6,1.4,.05]};
 // Arm-lesson controls that shape only the existing connecting contours; the derived study does not read them.
 const ArmStudyLegacyControls=['shoulderCurve','jointSoftness','upperFullness','upperContour','upperTaper','foreFullness','foreContour','foreTaper'];
-// Research inputs for the construction-derived leg study; view state for inspection, not character parameters.
-const LegStudyControls={hipJoint:['Hip joint radius scale',.6,1.4,.05],kneeJoint:['Knee joint radius scale',.6,1.4,.05],thighLength:['Thigh mass length scale',.6,1.4,.05],calfLength:['Calf mass length scale',.6,1.4,.05]};
 // Leg-lesson controls that shape only the existing connecting contours; the derived study does not read them.
 const LegStudyLegacyControls=['hipCurve','jointSoftness','thighFullness','thighContour','thighTaper','calfFullness','calfContour','calfTaper'];
-// Research inputs for the construction-derived neck-to-shoulder study; view state for inspection, not character parameters.
-const NeckStudyControls={neckAttachment:['Neck attachment (widest point → neck root)',0,1,.05],shoulderAttachment:['Shoulder attachment (mass tip → medial side)',0,1,.05],transitionExtent:['Transition: extent (0 keeps the corner, 1 spans to the attachments)',0,1,.05],transitionCurvature:['Transition: curvature (conic weight; 0 is straight)',0,3,.05],neckJunctionExtent:['Combination neck junction: extent (0 keeps the crossing\'s corner)',0,1,.05],neckJunctionCurvature:['Combination neck junction: curvature',0,3,.05],shoulderJunctionExtent:['Combination shoulder junction: extent (0 keeps the crossing\'s corner)',0,1,.05],shoulderJunctionCurvature:['Combination shoulder junction: curvature',0,3,.05],trapeziusWidth:['Trapezius mass half-width (× neck half-width)',.2,1.2,.05]};
 // Central-lesson controls that shape only the existing neck and shoulder curves; the derived study does not read them.
 const NeckStudyLegacyControls=['trapezius','shoulderCurve'];
 // What the derived-study panel says for each lesson that has one: its inputs, the label of its view choice (an overlap order or a
 // hypothesis) and of each option, and the names its status uses.
 const DerivedStudyText={
- arm:{controls:ArmStudyControls,legacy:ArmStudyLegacyControls,choiceLabel:'Elbow overlap order',choices:{neutral:'Neutral · unresolved study',upper:'Upper arm nearer the viewer',forearm:'Forearm nearer the viewer'},masses:{upper:'Shoulder mass',forearm:'Forearm mass'},limbs:['Arm'],widths:'Shoulder and Forearm mass scale set the widths, and the arm length controls move the joints.'},
- central:{controls:NeckStudyControls,legacy:NeckStudyLegacyControls,choiceLabel:'Trapezius hypothesis',choices:{neutral:'Neutral · compare candidates, none selected',transition:'Trapezius as a transition',mass:'Trapezius as a mass',combination:'Trapezius mass joined by transitions'},sides:["Viewer's left","Viewer's right"],widths:'Neck mass scale and neck width set the neck mass; the shoulder mass is the arm study\'s, from Shoulder mass scale (Arm forms lesson); the shoulder span moves the shoulder joints. The transition controls (attachments, extent and curvature) shape only the transition hypothesis. Each combination junction, neck and shoulder, owns its own extent and curvature: adjusting one never changes the other junction or a mass, and its attachment is a crossing of the masses, so it follows them. The trapezius half-width shapes the mass and combination hypotheses.'},
- legs:{controls:LegStudyControls,legacy:LegStudyLegacyControls,choiceLabel:'Knee overlap order',choices:{neutral:'Neutral · unresolved study',thigh:'Thigh nearer the viewer',calf:'Calf nearer the viewer'},masses:{thigh:'Thigh mass',calf:'Calf mass'},limbs:["Viewer's left leg","Viewer's right leg"],widths:'Thigh and Calf mass scale set the widths, and the leg proportions move the joints. The hip joint joins the thigh outline only where the boundaries put it; the pelvis, buttocks and crotch are not part of this study.'}};
+ arm:{controls:StudyParameterContract.controls(ArmStudyParameters),legacy:ArmStudyLegacyControls,choiceLabel:'Elbow overlap order',choices:{neutral:'Neutral · unresolved study',upper:'Upper arm nearer the viewer',forearm:'Forearm nearer the viewer'},masses:{upper:'Shoulder mass',forearm:'Forearm mass'},limbs:['Arm'],widths:'Shoulder and Forearm mass scale set the widths, and the arm length controls move the joints.'},
+ central:{controls:StudyParameterContract.controls(NeckShoulderStudyParameters),legacy:NeckStudyLegacyControls,choiceLabel:'Trapezius hypothesis',choices:{neutral:'Neutral · compare candidates, none selected',transition:'Trapezius as a transition',mass:'Trapezius as a mass',combination:'Trapezius mass joined by transitions'},sides:["Viewer's left","Viewer's right"],widths:'Neck mass scale and neck width set the neck mass; the shoulder mass is the arm study\'s, from Shoulder mass scale (Arm forms lesson); the shoulder span moves the shoulder joints. The transition controls (attachments, extent and curvature) shape only the transition hypothesis. Each combination junction, neck and shoulder, owns its own extent and curvature: adjusting one never changes the other junction or a mass, and its attachment is a crossing of the masses, so it follows them. The trapezius half-width shapes the mass and combination hypotheses.'},
+ legs:{controls:StudyParameterContract.controls(LegStudyParameters),legacy:LegStudyLegacyControls,choiceLabel:'Knee overlap order',choices:{neutral:'Neutral · unresolved study',thigh:'Thigh nearer the viewer',calf:'Calf nearer the viewer'},masses:{thigh:'Thigh mass',calf:'Calf mass'},limbs:["Viewer's left leg","Viewer's right leg"],widths:'Thigh and Calf mass scale set the widths, and the leg proportions move the joints. The hip joint joins the thigh outline only where the boundaries put it; the pelvis, buttocks and crotch are not part of this study.'}};
 
 ;
 /* Body-only parameter persistence and portable whole-character profiles.

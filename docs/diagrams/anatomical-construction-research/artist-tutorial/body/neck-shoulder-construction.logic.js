@@ -25,28 +25,13 @@ const NeckShoulderConstruction=(()=>{
  const {line,arc,pieceAt,pieceDir,subPiece,pieceLength,pathLength,atLength,trimEnd,trimStart,real,openPathTurns,gaps}=ConstructionPath;
  const {P,sub,add,mul,dot,cross,norm,unit,TAU,wrap}=PlanarVector,HALF=Math.PI/2;
  const hypotheses=['transition','mass','combination','neutral'];
- // Research inputs for the study only; they are not character parameters and are not saved.
- //   neckAttachment: the transition hypothesis's anchor on the neck side, from the neck mass's widest point (0) up to the neck
-//     root (1), measured along the side. Below the widest point the neck boundary already turns inward, and the conic used here
-//     could not leave from there tangentially, so the range stops at the widest point.
- //   shoulderAttachment: its anchor on the shoulder mass, from the mass's proximal tip (0) to its medial side (1).
- //   transitionExtent: how much of the neighbouring boundaries and the space between them the transition hypothesis's transition
- //     takes over (0 to 1).
- //   transitionCurvature: the conic weight of that transition.
- //   neckJunctionExtent, neckJunctionCurvature: the same two quantities for the combination's neck–trapezius junction, and
- //   shoulderJunctionExtent, shoulderJunctionCurvature: for its trapezius–shoulder junction. Each junction owns its own pair; the
- //     defaults equal the transition's, so the default construction is unchanged.
- //   trapeziusWidth: the trapezius mass's half-width, in neck half-widths.
- const studyDefaults={neckAttachment:.25,shoulderAttachment:0,transitionExtent:.6,transitionCurvature:1,neckJunctionExtent:.6,neckJunctionCurvature:1,shoulderJunctionExtent:.6,shoulderJunctionCurvature:1,trapeziusWidth:.5};
+ // Research inputs for the study only (neck-shoulder-study.knowledge.js); they are not character parameters and are not saved.
+ const C=StudyParameterContract,studyDefaults=C.defaults(NeckShoulderStudyParameters);
  const sides={'-1':"Viewer's left",'1':"Viewer's right"};
 
  // 1. Construction: references and masses for one side (s = -1 or 1) of the standing figure.
  function construct(m,l,{study={}}={}){
-  const st={...studyDefaults,...study};
-  for(const [k,v] of Object.entries(st))if(!Number.isFinite(v))throw Error(`Study input ${k} must be a finite number.`);
-  if(!(st.trapeziusWidth>0))throw Error('Study input trapeziusWidth must be a positive number.');
-  for(const k of ['neckAttachment','shoulderAttachment','transitionExtent','neckJunctionExtent','shoulderJunctionExtent'])if(st[k]<0||st[k]>1)throw Error(`Study input ${k} must be between 0 and 1.`);
-  for(const k of ['transitionCurvature','neckJunctionCurvature','shoulderJunctionCurvature'])if(st[k]<0)throw Error(`Study input ${k} must not be negative.`);
+  const st=C.resolve(NeckShoulderStudyParameters,study);
   const s=l.s,R=m.head.R,root=m.head.neckRoot(m.neckHalfWidth*R);
   const references={neckRoot:P(s*root.x/R,root.y/R),neckCentre:P(0,m.neckY),neckBase:P(0,m.neckY+m.neckR),shoulder:l.shoulder};
   const neck={c:references.neckCentre,u:P(1,0),n:P(0,1),a:m.neckHalfWidth,b:m.neckR};
@@ -168,7 +153,7 @@ const NeckShoulderConstruction=(()=>{
  }
  // The two sides' resolved constructions are kept, so a change of hypothesis or layers reuses them instead of rebuilding.
  const cached=ResolutionCache.cache(2);
- function resolve(m,l,opts={}){const study={...studyDefaults,...opts.study},key=JSON.stringify([l.s,l.shoulder,l.upper.u,l.upper.length,m.neckY,m.neckR,m.neckHalfWidth,m.head.R,m.head.neckRoot(m.neckHalfWidth*m.head.R),m.p.arm,m.detailUnit,m.scaleUnit,study]);return cached(key,()=>{const construction=construct(m,l,{study});return {construction,relations:relate(construction)};});}
+ function resolve(m,l,opts={}){const study=C.resolve(NeckShoulderStudyParameters,opts.study),key=JSON.stringify([l.s,l.shoulder,l.upper.u,l.upper.length,m.neckY,m.neckR,m.neckHalfWidth,m.head.R,m.head.neckRoot(m.neckHalfWidth*m.head.R),m.p.arm,m.detailUnit,m.scaleUnit,study]);return cached(key,()=>{const construction=construct(m,l,{study});return {construction,relations:relate(construction)};});}
  function derive(m,l,opts={}){const r=resolve(m,l,opts);return {...r,selection:select(r.relations,opts.hypothesis||'neutral')};}
  return {hypotheses,studyDefaults,sides,construct,relate,select,resolve,derive};
 })();

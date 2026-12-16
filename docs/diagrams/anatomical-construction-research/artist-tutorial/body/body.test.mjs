@@ -1,5 +1,5 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import {readFileSync} from 'node:fs';
-const ctx=vm.createContext({});vm.runInContext(['../head/features.logic.js','../head/features.results.js','../head/face-contour.logic.js','../head/head.logic.js','../head/head.results.js','../head/parameters.knowledge.js','../head/profile.logic.js','proportions.logic.js','body.logic.js','planar-vector.logic.js','construction-shape.logic.js','resolution-cache.logic.js','construction-path.logic.js','limb-construction.logic.js','shoulder-construction.logic.js','arm-construction.logic.js','leg-construction.logic.js','neck-shoulder-construction.logic.js','body.results.js','catalog.knowledge.js','profile.logic.js'].map(n=>readFileSync(new URL(n,import.meta.url),'utf8')).join('\n;\n'),ctx);const G=vm.runInContext('BodyGeometry',ctx),F=vm.runInContext('BodyFigures',ctx),cat=vm.runInContext('BodyCatalog',ctx),controls=vm.runInContext('BodyControls',ctx);const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-9,`${a} != ${b}`);
+const ctx=vm.createContext({});vm.runInContext(['../head/features.logic.js','../head/features.results.js','../head/face-contour.logic.js','../head/head.logic.js','../head/head.results.js','../head/parameters.knowledge.js','../head/profile.logic.js','proportions.logic.js','body.logic.js','planar-vector.logic.js','construction-shape.logic.js','resolution-cache.logic.js','construction-path.logic.js','study-parameter.contracts.js','shoulder-construction.knowledge.js','arm-study.knowledge.js','leg-study.knowledge.js','neck-shoulder-study.knowledge.js','limb-construction.logic.js','shoulder-construction.logic.js','arm-construction.logic.js','leg-construction.logic.js','neck-shoulder-construction.logic.js','body.results.js','catalog.knowledge.js','profile.logic.js'].map(n=>readFileSync(new URL(n,import.meta.url),'utf8')).join('\n;\n'),ctx);const G=vm.runInContext('BodyGeometry',ctx),F=vm.runInContext('BodyFigures',ctx),cat=vm.runInContext('BodyCatalog',ctx),controls=vm.runInContext('BodyControls',ctx);const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-9,`${a} != ${b}`);
 test('exact head proportions and normalized standing height',()=>{const m=G.build();close(m.H,1+Math.SQRT2);close(m.footY+1,m.H*m.p.height);close(2*m.a,Math.SQRT2);});
 test('thoracic and waist reference circles are tangent',()=>{const m=G.build({basis:'original',height:6.4});close(m.chestY+m.p.thorax,m.waistY-m.p.thorax/2);close(m.waistY+m.p.thorax/2,m.pelvisY-m.p.thorax/2);});
 test('thighs contain both skeletal joint centers and calf overlaps knee',()=>{for(const l of G.build().sides){const m=G.masses(l,G.defaults);assert.ok(m.thigh.start<0&&m.thigh.end>1);assert.ok(m.calf.start<0&&m.calf.end<1);const rad=m.thigh.angle*Math.PI/180;close(-Math.sin(rad),l.femur.u.x);close(Math.cos(rad),l.femur.u.y);}});
@@ -46,7 +46,7 @@ test('detailed head geometry is shared by body renderer and survives whole-chara
 test('body head controls mirror the shared HeadParameters ranges through their proxy scale',()=>{const HP=vm.runInContext('HeadParameters',ctx),proxies=vm.runInContext('BodyHeadProxies',ctx),BC=vm.runInContext('BodyControls',ctx);assert.deepEqual(Object.keys(proxies).sort(),['headCurvature','headHeight','headJaw','headWidth']);for(const [k,[name,scale]] of Object.entries(proxies)){const [,min,max]=BC[k];assert.equal(min,HP[name].min/scale,k);assert.equal(max,HP[name].max/scale,k);}});
 
 // Construction-derived arm study (#35): construction, relationships and visibility are separate stages.
-const Arm=vm.runInContext('ArmConstruction',ctx),Limb=vm.runInContext('LimbConstruction',ctx),Shape=vm.runInContext('ConstructionShape',ctx),Path=vm.runInContext('ConstructionPath',ctx),studyControls=vm.runInContext('ArmStudyControls',ctx),near=(a,b,tol=1e-6,msg)=>assert.ok(Math.abs(a-b)<tol,msg??`${a} != ${b}`),dist=(p,q)=>Math.hypot(p.x-q.x,p.y-q.y);
+const Arm=vm.runInContext('ArmConstruction',ctx),Limb=vm.runInContext('LimbConstruction',ctx),Shape=vm.runInContext('ConstructionShape',ctx),Path=vm.runInContext('ConstructionPath',ctx),studyControls=vm.runInContext('DerivedStudyText.arm.controls',ctx),near=(a,b,tol=1e-6,msg)=>assert.ok(Math.abs(a-b)<tol,msg??`${a} != ${b}`),dist=(p,q)=>Math.hypot(p.x-q.x,p.y-q.y);
 const derived=new Map(),armDerive=(p=G.defaults,overlap,study={})=>{const key=JSON.stringify([p,overlap,study]);if(!derived.has(key)){const m=G.build(p),l=G.armStudy(m.p);derived.set(key,{m,l,...Arm.derive(l,m.p,{detailScale:m.detailScale,scaleUnit:m.scaleUnit,overlap,study})});}return derived.get(key);};
 const armCases=[[G.defaults,{}],...['arm','forearm','armLength','upperArmLength','forearmLength'].flatMap(k=>controls[k].slice(1,3).map(v=>[{...G.defaults,[k]:v},{}])),...Object.entries(studyControls).flatMap(([k,c])=>c.slice(1,3).map(v=>[G.defaults,{[k]:v}])),...Object.values(presets).map(x=>[{...G.defaults,...x.values},{}]),
  // Combined extremes: a bounded, deterministic selection of corners where widths, lengths and joint sizes pull against each other.
@@ -69,7 +69,7 @@ test('derived joint references draw the joints the study uses, and the original 
 test('nothing is derived while the study is not in use',()=>{const resolve=Arm.resolve;let calls=0;Arm.resolve=(...a)=>{calls++;return resolve(...a);};try{const c=cat.arm,legacy=Object.fromEntries(c.layers.map(n=>[n,!['derivedJoints','seated','tangents','contacts','intersections','retained','exterior','interior'].includes(n)]));for(let s=1;s<=c.steps.length;s++)F.render('arm',s,legacy,G.defaults,{study:{elbowJoint:.6}});assert.equal(calls,0);F.render('arm',4,{exterior:true},G.defaults);assert.equal(calls,1);}finally{Arm.resolve=resolve;}});
 
 // Construction-derived leg study (#35): the leg owns its definitions; the two-segment geometry is shared with the arm.
-const Leg=vm.runInContext('LegConstruction',ctx),legStudyControls=vm.runInContext('LegStudyControls',ctx),derivedLayerIds=['derivedJoints','seated','tangents','contacts','intersections','retained','exterior','interior'];
+const Leg=vm.runInContext('LegConstruction',ctx),legStudyControls=vm.runInContext('DerivedStudyText.legs.controls',ctx),derivedLayerIds=['derivedJoints','seated','tangents','contacts','intersections','retained','exterior','interior'];
 // A synthetic leg-like chain: the knee 4 below the hip (shifted sideways by `tilt`), the shin turned from the femur's
 // direction by `deg` (positive turns toward +x); `mirror` reflects the whole chain across the vertical axis.
 const syntheticBuilt=(deg,{mirror=1,kneeR=.3,tilt=0}={})=>{const hip=G.P(0,0),knee=G.P(mirror*tilt,4),femur=G.segment(hip,knee),t=Math.atan2(femur.u.y,femur.u.x)-mirror*deg*Math.PI/180,ankle=G.P(knee.x+4*Math.cos(t),knee.y+4*Math.sin(t));return Limb.construct({segments:[femur,G.segment(knee,ankle)],joints:[{id:'hip',c:hip,r:.5},{id:'knee',c:knee,r:kneeR},{id:'ankle',c:ankle,r:.17}],regions:[{name:'thigh',massId:'thigh mass',length:4.9,halfWidth:.64},{name:'calf',massId:'calf mass',length:2.58,halfWidth:.37}]});};
@@ -202,7 +202,7 @@ test('a head change the locked body cannot resolve is refused, while one it can 
  for(const h of [head,HPr.normalize({...head,height:90})])assert.equal(resolves(withHead(locked,h)),true);});
 
 // Construction-derived neck-to-shoulder study (#51, slice 2).
-const Neck=vm.runInContext('NeckShoulderConstruction',ctx),Shoulder=vm.runInContext('ShoulderConstruction',ctx),neckStudyControls=vm.runInContext('NeckStudyControls',ctx),neckLayers=['derivedJoints','studyMasses','attachments','attachmentTangents','intersections','retained','exterior','candidates','unresolved'];
+const Neck=vm.runInContext('NeckShoulderConstruction',ctx),Shoulder=vm.runInContext('ShoulderConstruction',ctx),neckStudyControls=vm.runInContext('DerivedStudyText.central.controls',ctx),neckLayers=['derivedJoints','studyMasses','attachments','attachmentTangents','intersections','retained','exterior','candidates','unresolved'];
 const neckOf=(p=G.defaults,study={},side=1)=>{const m=G.build(p),l=m.sides[side];return {m,l,...Neck.resolve(m,l,{study})};};
 const plain=v=>JSON.parse(JSON.stringify(v));
 const smoothJoins=c=>c.corners.every(x=>Math.abs(x.turn)<1e-9);
@@ -342,3 +342,28 @@ test('open paths and closed contours keep their own turns',()=>{
  const q={kind:'conic',id:'c',from:G.P(0,0),control:G.P(1,0),to:G.P(1,1),w:2};close(Path.pieceDir(q,0).x,1);close(Path.pieceDir(q,1).y,1);close(Path.pieceAt(q,1).y,1);
  // Trimming measures along the curve and keeps the remaining length.
  const L0=Path.pathLength(edges),cut=Path.trimEnd(edges,1.5);near(Path.pathLength(cut),L0-1.5,1e-9);near(Path.pathLength(Path.trimStart(edges,2.25)),L0-2.25,1e-9);});
+// Study parameters (#51, PR #63): each input is defined once, and its default, validation and control derive from that definition.
+test('study inputs are defined once, with domains distinct from their presentation ranges',()=>{
+ const C=vm.runInContext('StudyParameterContract',ctx),T=vm.runInContext('DerivedStudyText',ctx),Arm=vm.runInContext('ArmConstruction',ctx),Leg=vm.runInContext('LegConstruction',ctx),Neck=vm.runInContext('NeckShoulderConstruction',ctx);
+ const studies={arm:[vm.runInContext('ArmStudyParameters',ctx),Arm],legs:[vm.runInContext('LegStudyParameters',ctx),Leg],central:[vm.runInContext('NeckShoulderStudyParameters',ctx),Neck]};
+ for(const [kind,[defs,logic]] of Object.entries(studies)){
+  assert.deepEqual(plain(C.problems(defs)),[],kind);
+  assert.deepEqual(plain(logic.studyDefaults),plain(C.defaults(defs)),kind);
+  assert.deepEqual(plain(T[kind].controls),plain(C.controls(defs)),kind);
+  // The leg study's hipJoint shares its name with the character's hip joint parameter; the pelvis-and-hip slice owns that relationship.
+  for(const d of defs)if(kind!=='legs')assert.ok(!(d.key in G.defaults),`${d.key} is a study input, not a character parameter`);}
+ // The shoulder's inputs are the shared shoulder definitions, used by the arm study and defaulted by the shoulder form itself.
+ const S=vm.runInContext('ShoulderParameters',ctx),armDefs=studies.arm[0];for(const d of S)assert.equal(armDefs.find(x=>x.key===d.key),d);
+ const sh=vm.runInContext('ShoulderConstruction',ctx),m=G.build(G.defaults);close(sh.joint(m.sides[0]).r,.32);
+ // Validation uses the domain, never the slider range: in-domain values beyond the sliders resolve; values outside the domain are refused.
+ const neck=s=>Neck.resolve(m,m.sides[0],{study:s}),arm=s=>Arm.resolve(G.armStudy(m.p),m.p,{detailScale:m.detailScale,scaleUnit:m.scaleUnit,detailUnit:m.detailUnit,study:s}),leg=s=>Leg.resolve(m.sides[0],m,{study:s});
+ for(const s of [{transitionCurvature:5},{neckJunctionCurvature:12},{trapeziusWidth:3},{trapeziusWidth:.05}])assert.ok(neck(s).relations.candidates);
+ for(const s of [{shoulderJoint:2.2,upperLength:2.5},{foreLength:.3}])assert.ok(arm(s).relations);for(const s of [{hipJoint:2,thighLength:.3}])assert.ok(leg(s).relations);
+ for(const [s,re] of [[{transitionExtent:1.5},/transitionExtent must be between 0 and 1/],[{shoulderJunctionCurvature:-1},/must not be negative/],[{trapeziusWidth:0},/trapeziusWidth must be a positive number/],[{neckAttachment:NaN},/neckAttachment must be a finite number/]])assert.throws(()=>neck(s),re);
+ assert.throws(()=>arm({upperLength:0}),/upperLength must be a positive number/);assert.throws(()=>leg({calfLength:Infinity}),/calfLength must be a positive number/);
+ // Inputs are checked in definition order; an input the study does not define is not read.
+ assert.throws(()=>neck({trapeziusWidth:0,transitionExtent:2}),/transitionExtent/);
+ assert.deepEqual(Object.keys(neck({foo:2}).construction.study),Object.keys(Neck.studyDefaults));
+ // A definition list with a duplicate key, an unknown domain, an out-of-domain default or no control is reported.
+ const bad=[{key:'a',default:-1,domain:{kind:'positive'},control:{label:'A',min:0,max:1,step:.1}},{key:'a',default:1,domain:{kind:'positive'}},{key:'b',default:1,domain:{kind:'any'},control:{label:'B',min:0,max:1,step:.1}}];
+ assert.equal(C.problems(bad).length,4);});

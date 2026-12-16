@@ -10,7 +10,7 @@ const read=n=>readFileSync(new URL(n,import.meta.url),'utf8');
 const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 
 // The same geometry and figure sources the course pages are generated from; no UI or build code.
-const courseSources=['diagram.build.js','head/features.logic.js','head/features.results.js','head/face-contour.logic.js','head/head.logic.js','head/head.results.js','head/parameters.knowledge.js','head/profile.logic.js','head/catalog.knowledge.js','body/proportions.logic.js','body/body.logic.js','body/body.results.js','body/catalog.knowledge.js'].map(n=>'artist-tutorial/'+n);
+const courseSources=['diagram.build.js','head/features.logic.js','head/features.results.js','head/face-contour.logic.js','head/head.logic.js','head/head.results.js','head/parameters.knowledge.js','head/profile.logic.js','head/catalog.knowledge.js','body/proportions.logic.js','body/body.logic.js','body/body.results.js','body/study-parameter.contracts.js','body/shoulder-construction.knowledge.js','body/arm-study.knowledge.js','body/leg-study.knowledge.js','body/neck-shoulder-study.knowledge.js','body/catalog.knowledge.js'].map(n=>'artist-tutorial/'+n);
 
 /** Course previews at their default construction, as the lessons first show them. */
 export function coursePreviews(){

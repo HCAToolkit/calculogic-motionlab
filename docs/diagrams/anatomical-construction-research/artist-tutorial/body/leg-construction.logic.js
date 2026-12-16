@@ -11,8 +11,8 @@
 const LegConstruction=(()=>{
  const L=LimbConstruction;
  const overlapOrders=['thigh','calf','neutral'];
- // Research inputs for the study only; they are not character parameters and are not saved.
- const studyDefaults={hipJoint:1,kneeJoint:1,thighLength:1,calfLength:1};
+ // Research inputs for the study only (leg-study.knowledge.js); they are not character parameters and are not saved.
+ const C=StudyParameterContract,studyDefaults=C.defaults(LegStudyParameters);
  // The leg's parts, as the shared construction names them.
  const chain={joints:['hip','knee','ankle'],regions:[{name:'thigh',massId:'thigh mass',title:'thigh'},{name:'calf',massId:'calf mass',title:'calf'}]};
 
@@ -20,8 +20,7 @@ const LegConstruction=(()=>{
  // build, whose joint radii and mass half-widths are the existing leg's. Default lengths reach the distal ends of the existing
  // thigh and calf ovals (1.10 of the femur and .57 of the shin from their joint centres), as the arm's do for its ovals.
  function construct(l,m,{study={}}={}){
-  const s={...studyDefaults,...study},p=m.p;
-  for(const [k,v] of Object.entries(s))if(!(Number.isFinite(v)&&v>0))throw Error(`Study input ${k} must be a positive number.`);
+  const s=C.resolve(LegStudyParameters,study),p=m.p;
   const r={hip:.23*m.detailUnit*s.hipJoint,knee:m.kneeRadius*s.kneeJoint,ankle:m.ankleRadius};
   const k=L.construct({segments:[l.femur,l.shin],joints:[{id:'hip',c:l.hip,r:r.hip},{id:'knee',c:l.knee,r:r.knee},{id:'ankle',c:l.ankle,r:r.ankle}],
    regions:[{name:'thigh',massId:'thigh mass',length:(1.10*l.femur.length+r.hip)*s.thighLength,halfWidth:m.thighRadius*p.thigh},{name:'calf',massId:'calf mass',length:(.57*l.shin.length+r.knee)*s.calfLength,halfWidth:m.calfRadius*p.calf}]});
@@ -32,7 +31,7 @@ const LegConstruction=(()=>{
  const select=(r,order)=>L.select(r,order,overlapOrders);
  // Both legs are drawn together, so the two most recent constructions are kept.
  const cached=ResolutionCache.cache(2);
- function resolve(l,m,opts={}){const o={study:{...studyDefaults,...opts.study}},key=JSON.stringify([l.hip,l.knee,l.ankle,m.detailScale,m.kneeRadius,m.ankleRadius,m.thighRadius,m.calfRadius,m.p.thigh,m.p.calf,o]);return cached(key,()=>{const construction=construct(l,m,o);return {construction,relations:relate(construction)};});}
+ function resolve(l,m,opts={}){const o={study:C.resolve(LegStudyParameters,opts.study)},key=JSON.stringify([l.hip,l.knee,l.ankle,m.detailScale,m.kneeRadius,m.ankleRadius,m.thighRadius,m.calfRadius,m.p.thigh,m.p.calf,o]);return cached(key,()=>{const construction=construct(l,m,o);return {construction,relations:relate(construction)};});}
  function derive(l,m,opts={}){const r=resolve(l,m,opts);return {...r,selection:r.relations.problems.length?null:select(r.relations,opts.overlap||'neutral')};}
  return {overlapOrders,studyDefaults,chain,construct,relate,select,resolve,derive};
 })();
