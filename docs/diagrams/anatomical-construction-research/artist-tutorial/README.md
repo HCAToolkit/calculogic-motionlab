@@ -420,8 +420,8 @@ Locking and unlocking change no geometry by themselves. Locking stores the curre
 | Resolution cache | `resolution-cache.logic.js` | The bounded memo of a study's last resolved constructions | Geometry |
 | Limb chain | `limb-construction.logic.js` (reduced) | The two-segment limb construction: belt hull, union trace, overlap selection | General shape or path mathematics |
 | Operation implementation | `transition-operation.logic.js` | The tangent corner and the tangent fillet: geometry plus a limitation code | Anatomical text, spans, attachments |
-| Operation contract | `transition-operation.contracts.js` | Each operation's inputs and outputs: input meaning and **mathematical domain** (extent [0, 1]; curvature ≥ 0), a default presentation range, the result and limitation shape; validation of instances against the catalog | Instance values or labels |
-| Operation catalog | `transition-operations.knowledge.js` | A small, static, ordered collection: each operation's stable identity (`tangentFillet`) with references to its contract and implementation | Implementations, contracts, instances |
+| Operation contract | `transition-operation.contracts.js` | Each operation's inputs and outputs: input meaning and **mathematical domain** (extent [0, 1]; curvature ≥ 0), a default presentation range, the result and limitation shape; validation of an instance against an operation definition the caller supplies | Instance values or labels; looking operations up |
+| Operation catalog | `transition-operations.knowledge.js` | A small, static, ordered collection: each operation's stable identity (`tangentFillet`) with references to its contract and implementation; resolving an identity to its entry | Implementations, contracts, instances |
 | Study parameters | `study-parameter.contracts.js` | The parameter-definition shape (key, default, domain, presentation control) and the derivation of defaults, validation and panel controls from definitions | Any particular study's parameters |
 | Candidate semantics | `construction-candidate.logic.js` | Candidate assembly (ends meet, pieces inside other forms, joins, validity) and the selection rule: a chosen resolved candidate is the contour, neutral offers resolved candidates for comparison, and selection never changes validity | Which candidates a region builds |
 | Candidate presentation | `construction-candidate.results.js` | Drawing pieces and candidate states (contour, retained, comparison, unresolved), crossings and control polygons; the shared state wording | Regional forms and markers |
@@ -432,26 +432,29 @@ Locking and unlocking change no geometry by themselves. Locking stores the curre
 | Lesson hosting | `catalog.knowledge.js` | Which studies a lesson hosts, and the lessons' own text | Study definitions |
 | Orchestration | `body.build.js` | Mounting the lesson, routing changes, persistence, the panel | Study-specific configuration or wording |
 
-The files stay in `body/`, with no new folder. Their semantic names group them by responsibility (`construction-*`, `transition-operation*`, `*-study.*`). A folder is deferred until the regions outgrow this, because the generators, test loaders and validator baseline all address the current flat layout.
+The files stay in `body/`, with no new folder, for now. Their semantic names group them by responsibility (`construction-*`, `transition-operation*`, `*-study.*`). The flat layout is an incremental decision, not a constraint: the generators, test loaders and validator baseline address files by path, and that is a reason to move them together in a commit of its own, not a reason to keep them flat. Once the modules are extracted, the natural groupings are reassessed (for example shared construction mathematics, operations, and regional studies), and a move is proposed where a grouping holds.
 
 **Operation, instance and relationship.** Each is a different responsibility:
 - **Operation:** defined once in the catalog, by a stable identity, a contract and one implementation.
 - **Instance:** a configured use of an operation with its own identity in its region, such as `neckJunction` in the neck study. It owns its default values, labels and parameter bindings. The binding derives each parameter key deterministically from the instance key and the input name: `neckJunction` + `extent` → `neckJunctionExtent`. That preserves every existing key (`transitionExtent`, `neckJunctionCurvature`, …).
 - **Relationship:** the region decides which forms an instance connects, where its attachments are and which boundary span it may use, then interprets its result. For example, the neck relates the two junctions through the trapezius midpoint rule. That rule stays regional; it is not a property of the fillet.
+- **Extent is interpreted by the region.** The contract defines extent as the share of the span the region makes available (0 keeps the corner, 1 the whole span); the fillet's mathematics reads only endpoints, directions and curvature. The neck uses two interpretations and both stay: the transition hypothesis's extent is a share of its tangent rails, from their corner back to the attachments; each combination junction's extent is a share of the neighbouring boundaries, up to the span the region allows it. Neither is imposed on the other or on a later region.
 
 **Instances are consumed, not described.** The region resolves each instance through the catalog. Its parameter definitions, defaults, validation and panel controls all come from the instance definition and the operation contract, and the region executes the operation through the catalog reference. No hand-wired copy of an instance's inputs may exist beside its definition.
 
 **Domain and presentation stay distinct.** An input's mathematical domain belongs to the operation contract; its slider range is presentation. Curvature is valid for any value ≥ 0, and its slider shows 0–3. Validation uses the domain, never the slider range. An instance may narrow its presentation range; it never changes the domain.
 
-**Behavior preserved.** The foundation changes no output:
+**Behavior preserved.** The foundation changes no output. The evidence goes beyond the legacy lessons:
 - The lessons' 800-render snapshot stays identical to `main`.
+- The active studies (arm, legs, central) render identically with every study layer on, for every basis and every overlap order or hypothesis.
+- Their resolved constructions, selections and panel reports are identical for default inputs, non-default instance values, in-domain inputs outside the slider ranges (such as curvature 5 or a scale of 2.5) and unresolved constructions (such as shoulder attachment 1 or a trapezius half-width of 1.2). Each single invalid input is refused with the same message. Inputs the panel cannot produce are the only exception: several invalid inputs at once report the first in definition order, a non-finite trapezius half-width reads "must be a positive number", and an input a study does not define is ignored instead of validated.
 - The neck study's candidates stay identical in resolution and pieces.
 - The limb studies' overlap-order behavior is unchanged, including the known discrepancy below.
 
 **Known discrepancy, recorded for later correction.** The limb studies' neutral overlap order labels both crease candidates "unresolved" whether or not they resolve. The neck study's selection-versus-validity correction (#62, R3) did not extend to the limbs. The foundation keeps this behavior unchanged, and its correction belongs to a later limb change.
 
 **Dependency direction.**
-- Contracts depend on nothing.
+- Contracts depend on nothing. A contract validates against definitions supplied to it; it never looks up the catalog that references it, so catalog resolution and contract validation point one way.
 - Logic depends on logic and contracts.
 - The catalog references contracts and implementations.
 - Results depend on logic.
