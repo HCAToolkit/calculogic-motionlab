@@ -676,28 +676,101 @@ const LegStudyParameters=[
  {key:'calfLength',default:1,domain:{kind:'positive'},control:{label:'Calf mass length scale',min:.6,max:1.4,step:.05}}];
 
 ;
+/* Transition operation contracts (#51): what each transition operation takes and gives, independent of where it is used.
+ * An operation's contract names its inputs, each with its meaning, its mathematical domain (in the domain kinds of the study
+ * parameter contract) and a default presentation range, and its result and limitations. Validity is the domain; the presentation
+ * range is only the slider a study shows unless an instance narrows it.
+ * An instance is a configured use of an operation in a region: {key, operation, defaults, labels, presentation?}. Its parameter
+ * keys derive from its key and each input's name (`neckJunction` + `extent` → `neckJunctionExtent`). This module validates an
+ * instance against an operation definition that the caller supplies; it does not look operations up and depends on nothing. */
+const TransitionOperationContract=(()=>{
+ const operations={
+  // A tangent fillet joins two points, leaving each along a given direction. The two tangent lines meet at the corner; the fillet
+  // is a conic (a rational quadratic) with its control point at that corner and the curvature as its weight (0 is the straight
+  // chord). The region decides the endpoints, and so what the extent is a share of: rails running back from the corner toward the
+  // anchors, or the neighbouring boundaries up to a span the region defines. The fillet's mathematics reads only the endpoints,
+  // their directions and the curvature.
+  tangentFillet:{
+   inputs:{
+    extent:{meaning:'How much of the span the region makes available the fillet takes over: 0 keeps the corner, 1 the whole span.',domain:{kind:'unitInterval'},presentation:{min:0,max:1,step:.05}},
+    curvature:{meaning:'The conic weight of the fillet: 0 is the straight chord, larger values bend it toward the corner.',domain:{kind:'nonNegative'},presentation:{min:0,max:3,step:.05}}},
+   result:'{piece, control, limitation}: piece is a conic, or a line for zero curvature or when the operation is limited; control is the tangents\' corner or null; limitation is null or a limitation code.',
+   limitations:{
+    tangentsDoNotMeet:{describe:where=>`The tangents ${where} do not meet ahead of the transition, so this construction (a conic tangent to both) cannot connect them there; the straight chord is shown, unresolved. Another kind of curve is not ruled out.`}}}};
+ const capital=k=>k[0].toUpperCase()+k.slice(1);
+ const parameterKey=(instanceKey,input)=>instanceKey+capital(input);
+ // The instance's study parameter definitions, in the operation's input order: the instance's default and label, the contract's
+ // domain, and the instance's presentation range where it narrows the contract's.
+ const parameters=(instance,definition)=>Object.entries(definition.contract.inputs).map(([input,c])=>({key:parameterKey(instance.key,input),default:instance.defaults[input],domain:c.domain,control:{label:instance.labels[input],...c.presentation,...instance.presentation?.[input]}}));
+ // The instance's input values, read from a study's resolved values through its parameter keys.
+ const values=(instance,definition,studyValues)=>Object.fromEntries(Object.keys(definition.contract.inputs).map(input=>[input,studyValues[parameterKey(instance.key,input)]]));
+ // Structural problems of an instance against the operation definition it names; domain checks of its defaults belong to the
+ // study parameter contract, applied to its parameters.
+ function problems(instance,definition){const out=[],inputs=Object.keys(definition.contract.inputs);
+  if(instance.operation!==definition.id)out.push(`Instance ${instance.key} names ${instance.operation}, not ${definition.id}.`);
+  for(const field of ['defaults','labels'])for(const input of new Set([...inputs,...Object.keys(instance[field]||{})])){if(!inputs.includes(input))out.push(`Instance ${instance.key} has ${field} for ${input}, which ${definition.id} does not take.`);else if(!Object.hasOwn(instance[field]||{},input))out.push(`Instance ${instance.key} has no ${field.slice(0,-1)} for ${input}.`);}
+  for(const input of Object.keys(instance.presentation||{})){if(!definition.contract.inputs[input])out.push(`Instance ${instance.key} presents ${input}, which ${definition.id} does not take.`);}
+  return out;}
+ return {operations,parameterKey,parameters,values,problems};
+})();
+if(typeof module!=='undefined')module.exports=TransitionOperationContract;
+
+;
+/* Transition operations (#51): the geometry of a transition between two forms, without anatomy. Planar.
+ * The tangent corner is where two tangent lines meet, ahead of the first point and behind the second. The tangent fillet joins two
+ * points along given directions with a conic whose control point is that corner; it returns its piece and, where the conic cannot
+ * connect them, a limitation code from its contract (transition-operation.contracts.js) with the straight chord. The caller
+ * supplies the endpoints and directions, so what the fillet's extent covers stays the caller's decision. */
+const TransitionOperation=(()=>{
+ const {add,mul,sub,cross}=PlanarVector,{line}=ConstructionPath;
+ // Where two tangent lines meet: P + α·dP = Q − β·dQ, ahead of P and behind Q. Null when they do not meet there.
+ function tangentCorner(Pp,dP,Q,dQ){const chord=sub(Q,Pp),det=cross(dP,dQ);if(Math.abs(det)<=1e-12)return null;const alpha=cross(chord,dQ)/det,beta=cross(dP,chord)/det;return alpha>1e-9&&beta>1e-9?{at:add(Pp,mul(dP,alpha)),alpha,beta}:null;}
+ // A conic of weight `curvature` from `from` to `to`, with its control point at the tangents' corner (0 is the straight chord).
+ // When the tangents do not meet ahead of it, this construction cannot connect them tangentially; that is a limitation of the
+ // conic, not a proof that no tangent curve exists. The chord is returned with the limitation code.
+ function tangentFillet({id,from,dFrom,to,dTo,curvature,relationship}){const k=tangentCorner(from,dFrom,to,dTo);if(!k)return {piece:line(id,from,to,relationship),control:null,limitation:'tangentsDoNotMeet'};return {piece:curvature>0?{kind:'conic',id,from,to,control:k.at,w:curvature,relationship}:line(id,from,to,relationship),control:k.at,limitation:null};}
+ return {tangentCorner,tangentFillet};
+})();
+if(typeof module!=='undefined')module.exports=TransitionOperation;
+
+;
+/* The transition operation catalog (#51): a small, static, ordered collection. Each entry is an operation's stable identity with
+ * references to its contract (transition-operation.contracts.js) and its implementation (transition-operation.logic.js). Regions
+ * name an operation by identity in their instances and resolve it here. There is no registration at run time. */
+const TransitionOperationCatalog=(()=>{
+ const operations=[
+  {id:'tangentFillet',contract:TransitionOperationContract.operations.tangentFillet,implementation:TransitionOperation.tangentFillet}];
+ const resolve=id=>{const op=operations.find(o=>o.id===id);if(!op)throw Error(`No transition operation ${id} in the catalog.`);return op;};
+ return {operations,resolve};
+})();
+
+;
 /* The neck-to-shoulder study's research inputs (#51, slice 2), in the study parameter contract's shape
  * (study-parameter.contracts.js). Their order is the panel's order.
  *   neckAttachment: the transition hypothesis's anchor on the neck side, from the neck mass's widest point (0) up to the neck
  *     root (1), measured along the side. Below the widest point the neck boundary already turns inward, and the conic used there
  *     could not leave from there tangentially, so the domain stops at the widest point.
  *   shoulderAttachment: its anchor on the shoulder mass, from the mass's proximal tip (0) to its medial side (1).
- *   transitionExtent, transitionCurvature: how much of the neighbouring boundaries and the space between them the transition
- *     hypothesis's transition takes over (0 to 1), and its conic weight.
- *   neckJunctionExtent, neckJunctionCurvature and shoulderJunctionExtent, shoulderJunctionCurvature: the same two quantities for
- *     the combination's neck–trapezius and trapezius–shoulder junctions. Each junction owns its own pair; the defaults equal the
- *     transition's.
+ *   transitionExtent, transitionCurvature; neckJunctionExtent, neckJunctionCurvature; shoulderJunctionExtent,
+ *     shoulderJunctionCurvature: the inputs of the study's three tangent-fillet instances (NeckShoulderTransitions below). Their
+ *     keys, domains and default ranges come from the operation's contract; each instance owns its defaults and labels.
  *   trapeziusWidth: the trapezius mass's half-width, in neck half-widths.
  * Curvature is valid for any value ≥ 0 and the trapezius half-width for any positive value; the sliders show a narrower range. */
+
+// The study's transition instances: each a configured use of the catalog's tangent fillet (transition-operations.knowledge.js).
+//   transition: the transition hypothesis's connection between the neck side and the shoulder mass. Its extent is a share of the
+//     tangent rails, from their corner back to the attachments.
+//   neckJunction, shoulderJunction: the combination hypothesis's junctions at the trapezius mass's crossings. Each extent is a
+//     share of the neighbouring boundaries up to the span the region allows each junction. Each junction owns its own inputs;
+//     their defaults equal the transition's.
+const NeckShoulderTransitions=[
+ {key:'transition',operation:'tangentFillet',defaults:{extent:.6,curvature:1},labels:{extent:'Transition: extent (0 keeps the corner, 1 spans to the attachments)',curvature:'Transition: curvature (conic weight; 0 is straight)'}},
+ {key:'neckJunction',operation:'tangentFillet',defaults:{extent:.6,curvature:1},labels:{extent:'Combination neck junction: extent (0 keeps the crossing\'s corner)',curvature:'Combination neck junction: curvature'}},
+ {key:'shoulderJunction',operation:'tangentFillet',defaults:{extent:.6,curvature:1},labels:{extent:'Combination shoulder junction: extent (0 keeps the crossing\'s corner)',curvature:'Combination shoulder junction: curvature'}}];
 const NeckShoulderStudyParameters=[
  {key:'neckAttachment',default:.25,domain:{kind:'unitInterval'},control:{label:'Neck attachment (widest point → neck root)',min:0,max:1,step:.05}},
  {key:'shoulderAttachment',default:0,domain:{kind:'unitInterval'},control:{label:'Shoulder attachment (mass tip → medial side)',min:0,max:1,step:.05}},
- {key:'transitionExtent',default:.6,domain:{kind:'unitInterval'},control:{label:'Transition: extent (0 keeps the corner, 1 spans to the attachments)',min:0,max:1,step:.05}},
- {key:'transitionCurvature',default:1,domain:{kind:'nonNegative'},control:{label:'Transition: curvature (conic weight; 0 is straight)',min:0,max:3,step:.05}},
- {key:'neckJunctionExtent',default:.6,domain:{kind:'unitInterval'},control:{label:'Combination neck junction: extent (0 keeps the crossing\'s corner)',min:0,max:1,step:.05}},
- {key:'neckJunctionCurvature',default:1,domain:{kind:'nonNegative'},control:{label:'Combination neck junction: curvature',min:0,max:3,step:.05}},
- {key:'shoulderJunctionExtent',default:.6,domain:{kind:'unitInterval'},control:{label:'Combination shoulder junction: extent (0 keeps the crossing\'s corner)',min:0,max:1,step:.05}},
- {key:'shoulderJunctionCurvature',default:1,domain:{kind:'nonNegative'},control:{label:'Combination shoulder junction: curvature',min:0,max:3,step:.05}},
+ ...NeckShoulderTransitions.flatMap(i=>TransitionOperationContract.parameters(i,TransitionOperationCatalog.resolve(i.operation))),
  {key:'trapeziusWidth',default:.5,domain:{kind:'positive'},control:{label:'Trapezius mass half-width (× neck half-width)',min:.2,max:1.2,step:.05}}];
 
 ;
@@ -998,18 +1071,19 @@ const NeckShoulderConstruction=(()=>{
  // Points where any candidate piece passes inside one of the forms it is not drawn on.
  function passesInside(pieces,forms){const out=[];for(const q of pieces)for(const [name,shape] of Object.entries(forms)){if(q.on===name)continue;let worst=1;for(let k=1;k<48;k++)worst=Math.min(worst,Sh.level(shape,pieceAt(q,k/48)));if(worst<1-1e-6)out.push({piece:q.id,form:name,depth:1-worst});}return out;}
 
- // Where two tangent lines meet: P + α·dP = Q − β·dQ, ahead of P and behind Q. Null when they do not meet there.
- function corner(Pp,dP,Q,dQ){const chord=sub(Q,Pp),det=cross(dP,dQ);if(Math.abs(det)<=1e-12)return null;const alpha=cross(chord,dQ)/det,beta=cross(dP,chord)/det;return alpha>1e-9&&beta>1e-9?{at:add(Pp,mul(dP,alpha)),alpha,beta}:null;}
- // A transition between two points with given directions: a conic of weight w with its control point at the tangents' corner
- // (w = 0 is the straight chord). When the tangents do not meet ahead of it, this construction cannot connect them tangentially;
- // that is a limitation of the conic, not a proof that no tangent curve exists. The chord is returned, unresolved.
- function bridge(id,from,dFrom,to,dTo,w,relationship){const k=corner(from,dFrom,to,dTo);if(!k)return {piece:line(id,from,to,relationship),control:null,limitation:true};return {piece:w>0?{kind:'conic',id,from,to,control:k.at,w,relationship}:line(id,from,to,relationship),control:k.at,limitation:false};}
- const limitationText=where=>`The tangents ${where} do not meet ahead of the transition, so this construction (a conic tangent to both) cannot connect them there; the straight chord is shown, unresolved. Another kind of curve is not ruled out.`;
+ // The study's transition instances (neck-shoulder-study.knowledge.js), each resolved through the operation catalog. An instance
+ // reads its own inputs through its parameter keys and runs the operation it names; the region supplies the endpoints and
+ // directions, and so decides what each extent covers.
+ const transitions=Object.fromEntries(NeckShoulderTransitions.map(i=>[i.key,{instance:i,operation:TransitionOperationCatalog.resolve(i.operation)}]));
+ const inputsOf=(key,st)=>TransitionOperationContract.values(transitions[key].instance,transitions[key].operation,st);
+ const runTransition=(key,args)=>transitions[key].operation.implementation(args);
+ const limitationText=(key,code,where)=>transitions[key].operation.contract.limitations[code].describe(where);
+ const corner=TransitionOperation.tangentCorner;
  const finish=(hypothesis,pieces,forms,unresolved,extra)=>{const problems=gaps(pieces);const inside=passesInside(pieces,forms);for(const x of inside)unresolved.push(`The ${x.piece} passes inside the ${x.form} mass.`);return {hypothesis,pieces,inside,corners:openPathTurns(pieces),unresolved,problems,resolved:!unresolved.length&&!problems.length,...extra};};
 
  // 2. Relationships: each hypothesis's candidate contour, from the neck root to the shoulder mass's lateral side.
  function relate(k){
-  const {s,study:st,references:ref,masses:{neck,shoulder,trapezius}}=k,dirNeck=s,dirOut=-s,e=st.transitionExtent,w=st.transitionCurvature;
+  const {s,study:st,references:ref,masses:{neck,shoulder,trapezius}}=k,dirNeck=s,dirOut=-s,{extent:e,curvature:w}=inputsOf('transition',st);
   const widest=Sh.point(neck,neckT(s,0)),endT=Math.PI-s*HALF,end=Sh.point(shoulder,endT),headProblems=[];
   // The head–neck tangent: from the neck root to the outer side of the neck mass. In the neck's own frame the mass is a unit
   // circle; of the two tangency points the outer one is taken.
@@ -1036,9 +1110,9 @@ const NeckShoulderConstruction=(()=>{
    const neckSide=sideTo(st.neckAttachment),last=neckSide[neckSide.length-1],A=neckSide.length?last.to:ref.neckRoot,shoulderArc=arc('shoulder-arc','shoulder',shoulder,tB,endT,dirOut);
    const dA=neckSide.length?pieceDir(last,1):pieceDir(head,0),dB=pieceDir({...shoulderArc,sweep:shoulderArc.sweep||dirOut*1e-9},0),K=corner(A,dA,B,dB);
    let connection,fillet=null;
-   if(!K){unresolved.push(limitationText('of the neck side and the shoulder mass at the attachments'));connection=[line('transition',A,B,'neck–shoulder transition')];}
+   if(!K){unresolved.push(limitationText('transition','tangentsDoNotMeet','of the neck side and the shoulder mass at the attachments'));connection=[line('transition',A,B,'neck–shoulder transition')];}
    else{const F1=add(A,mul(dA,K.alpha*(1-e))),F2=sub(B,mul(dB,K.beta*(1-e)));
-    fillet=e>1e-12?bridge('transition',F1,dA,F2,dB,w,'neck–shoulder transition').piece:null;
+    fillet=e>1e-12?runTransition('transition',{id:'transition',from:F1,dFrom:dA,to:F2,dTo:dB,curvature:w,relationship:'neck–shoulder transition'}).piece:null;
     connection=real([line('neck-rail',A,F1,'neck tangent rail'),...(fillet?[fillet]:[]),line('shoulder-rail',F2,B,'shoulder tangent rail')]);}
    const pieces=real([...neckSide,...connection,shoulderArc]);
    return finish('transition',pieces,{neck,shoulder},unresolved,{attachments:{neck:A,shoulder:B},tangents:{neck:{at:A,dir:dA},shoulder:{at:B,dir:dB},corner:K?K.at:null},transitionLength:pathLength(connection),filletLength:fillet?pieceLength(fillet):0,chord:norm(sub(B,A)),crossings:[]});
@@ -1072,18 +1146,18 @@ const NeckShoulderConstruction=(()=>{
   // its crossing's corner; both at 0 are the mass hypothesis.
   const combination=(()=>{
    if(!neckPath)return unbuilt('combination');
-   const e1=st.neckJunctionExtent,w1=st.neckJunctionCurvature,e2=st.shoulderJunctionExtent,w2=st.shoulderJunctionCurvature;
+   const {extent:e1,curvature:w1}=inputsOf('neckJunction',st),{extent:e2,curvature:w2}=inputsOf('shoulderJunction',st);
    const unresolved=[...massProblems],trapLength=pieceLength(trapArc),half=trapLength/2,neckShare=pathLength(neckPath);
    const toTip=arc('','shoulder',shoulder,shoulderArc.t0,Math.PI,dirOut),shoulderShare=Math.abs(toTip.sweep)<Math.abs(shoulderArc.sweep)?pieceLength(toTip):0;
    const neckKept=trimEnd(neckPath,e1*neckShare),middle=atLength(trapArc,half),cut0=e1>=1?middle:atLength(trapArc,e1*half),cut1=e2>=1?middle:atLength(trapArc,trapLength-e2*half),trapKept=subPiece(trapArc,cut0,cut1),shoulderKept=trimStart([shoulderArc],e2*shoulderShare);
    // The trapezius side's directions at the cuts come from the whole arc, so they hold even where the two junctions meet.
    const pieces=[...neckKept],transitions=[],dT0=pieceDir(trapArc,cut0),dT1=pieceDir(trapArc,cut1);
    if(e1>1e-12){const F1=neckKept.length?neckKept[neckKept.length-1].to:ref.neckRoot,dF1=neckKept.length?pieceDir(neckKept[neckKept.length-1],1):pieceDir(head,0);
-    const j=bridge('neck-transition',F1,dF1,trapKept.from,dT0,w1,'neck–trapezius transition');pieces.push(j.piece);transitions.push({id:'neck-transition',from:F1,to:trapKept.from,corner:j.control,extent:e1,curvature:w1});
-    if(j.limitation)unresolved.push(limitationText('of the neck side and the trapezius mass at the transition'));}
+    const j=runTransition('neckJunction',{id:'neck-transition',from:F1,dFrom:dF1,to:trapKept.from,dTo:dT0,curvature:w1,relationship:'neck–trapezius transition'});pieces.push(j.piece);transitions.push({id:'neck-transition',from:F1,to:trapKept.from,corner:j.control,extent:e1,curvature:w1});
+    if(j.limitation)unresolved.push(limitationText('neckJunction',j.limitation,'of the neck side and the trapezius mass at the transition'));}
    pieces.push(trapKept);
-   if(e2>1e-12){const j=bridge('shoulder-transition',trapKept.to,dT1,shoulderKept[0].from,pieceDir(shoulderKept[0],0),w2,'trapezius–shoulder transition');pieces.push(j.piece);transitions.push({id:'shoulder-transition',from:trapKept.to,to:shoulderKept[0].from,corner:j.control,extent:e2,curvature:w2});
-    if(j.limitation)unresolved.push(limitationText('of the trapezius and shoulder masses at the transition'));}
+   if(e2>1e-12){const j=runTransition('shoulderJunction',{id:'shoulder-transition',from:trapKept.to,dFrom:dT1,to:shoulderKept[0].from,dTo:pieceDir(shoulderKept[0],0),curvature:w2,relationship:'trapezius–shoulder transition'});pieces.push(j.piece);transitions.push({id:'shoulder-transition',from:trapKept.to,to:shoulderKept[0].from,corner:j.control,extent:e2,curvature:w2});
+    if(j.limitation)unresolved.push(limitationText('shoulderJunction',j.limitation,'of the trapezius and shoulder masses at the transition'));}
    pieces.push(...shoulderKept);
    // What each junction may take over, reported so that a span that limits a junction is visible rather than silently applied.
    const spans={neck:neckShare,trapeziusHalf:half,shoulder:shoulderShare,junctionsMeet:e1>=1-1e-12&&e2>=1-1e-12};
