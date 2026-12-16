@@ -51,7 +51,7 @@ const BodyFigures=(()=>{
  // not selected) and unresolved candidates are drawn differently, since selection never decides whether a construction resolved.
  const neckLayers=['derivedJoints','studyMasses','attachments','attachmentTangents','intersections','retained','exterior','candidates','unresolved'];
  const candidateColour={transition:C.teal,mass:C.blue,combination:C.magenta};
- const neckPath=q=>q.kind==='conic'?'M'+Array.from({length:49},(_,k)=>pt(NeckShoulderConstruction.pieceAt(q,k/48))).join(' L'):segmentPath(q);
+ const neckPath=q=>q.kind==='conic'?'M'+Array.from({length:49},(_,k)=>pt(ConstructionPath.pieceAt(q,k/48))).join(' L'):segmentPath(q);
  const neckMark=(q,c,w,extra='')=>`<path data-segment="${q.id}" data-relationship="${q.relationship}"${q.candidate?` data-candidate="${q.candidate}"`:''} d="${neckPath(q)}" fill="none" stroke="${c}" stroke-width="${w}" ${extra}/>`;
  const marker=(attr,p,c=C.gold,r=.035)=>`<circle ${attr} cx="${fmt(p.x)}" cy="${fmt(p.y)}" r="${r}" fill="${c}"/>`;
  const controlPolygon=(id,a,k,b)=>`<path data-tangent="${id}" d="M${pt(a)} L${pt(k)} L${pt(b)}" fill="none" stroke="${C.magenta}" stroke-width=".014"/>`;

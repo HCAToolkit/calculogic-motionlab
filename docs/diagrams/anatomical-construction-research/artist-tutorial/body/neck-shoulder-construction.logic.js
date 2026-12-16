@@ -21,7 +21,8 @@
  * is corrected and no other form is reshaped to make it resolve. The transition inputs never change a mass, and the trapezius
  * half-width never changes the transition hypothesis. */
 const NeckShoulderConstruction=(()=>{
- const L=LimbConstruction,Sh=ConstructionShape,S=ShoulderConstruction;
+ const Sh=ConstructionShape,S=ShoulderConstruction;
+ const {line,arc,pieceAt,pieceDir,subPiece,pieceLength,pathLength,atLength,trimEnd,trimStart,real,openPathTurns,gaps}=ConstructionPath;
  const {P,sub,add,mul,dot,cross,norm,unit,TAU,wrap}=PlanarVector,HALF=Math.PI/2;
  const hypotheses=['transition','mass','combination','neutral'];
  // Research inputs for the study only; they are not character parameters and are not saved.
@@ -38,16 +39,6 @@ const NeckShoulderConstruction=(()=>{
  //   trapeziusWidth: the trapezius mass's half-width, in neck half-widths.
  const studyDefaults={neckAttachment:.25,shoulderAttachment:0,transitionExtent:.6,transitionCurvature:1,neckJunctionExtent:.6,neckJunctionCurvature:1,shoulderJunctionExtent:.6,shoulderJunctionCurvature:1,trapeziusWidth:.5};
  const sides={'-1':"Viewer's left",'1':"Viewer's right"};
-
- // Pieces: lines, arcs on a shape (t0 and signed sweep, as in the limb construction) and conics. Each is evaluated by pieceAt.
- const arc=(id,on,shape,t0,t1,dir)=>{const sweep=dir>0?wrap(t1-t0):-wrap(t0-t1);return {kind:'arc',id,on,shape,t0,sweep,from:Sh.point(shape,t0),to:Sh.point(shape,t0+sweep),relationship:`${on} boundary arc`};};
- const line=(id,from,to,relationship)=>({kind:'line',id,from,to,relationship});
- const conicAt=(q,s)=>{const a=(1-s)*(1-s),b=2*q.w*s*(1-s),c=s*s,d=a+b+c;return P((a*q.from.x+b*q.control.x+c*q.to.x)/d,(a*q.from.y+b*q.control.y+c*q.to.y)/d);};
- const pieceAt=(q,s)=>q.kind==='conic'?conicAt(q,s):L.pieceAt(q,s);
- // The conic's exact direction: the derivative of N/D, (N′D − N D′)/D², whose sign and direction are those of N′D − N D′.
- const pieceDir=(q,s)=>{if(q.kind!=='conic')return L.pieceDir(q,s);const a=(1-s)*(1-s),b=2*q.w*s*(1-s),c=s*s,d=a+b+c,da=-2*(1-s),db=2*q.w*(1-2*s),dc=2*s,dd=da+db+dc,n=k=>a*q.from[k]+b*q.control[k]+c*q.to[k],dn=k=>da*q.from[k]+db*q.control[k]+dc*q.to[k];return unit(P(dn('x')*d-n('x')*dd,dn('y')*d-n('y')*dd));};
- const subPiece=(q,a,b)=>q.kind==='line'?{...q,from:pieceAt(q,a),to:pieceAt(q,b)}:{...q,t0:q.t0+a*q.sweep,sweep:(b-a)*q.sweep,from:pieceAt(q,a),to:pieceAt(q,b)};
- const pieceLength=q=>{let n=0;for(let k=0;k<64;k++)n+=norm(sub(pieceAt(q,(k+1)/64),pieceAt(q,k/64)));return n;};
 
  // 1. Construction: references and masses for one side (s = -1 or 1) of the standing figure.
  function construct(m,l,{study={}}={}){
@@ -71,17 +62,7 @@ const NeckShoulderConstruction=(()=>{
 
  // Points where any candidate piece passes inside one of the forms it is not drawn on.
  function passesInside(pieces,forms){const out=[];for(const q of pieces)for(const [name,shape] of Object.entries(forms)){if(q.on===name)continue;let worst=1;for(let k=1;k<48;k++)worst=Math.min(worst,Sh.level(shape,pieceAt(q,k/48)));if(worst<1-1e-6)out.push({piece:q.id,form:name,depth:1-worst});}return out;}
- const corners=pieces=>pieces.slice(0,-1).map((q,i)=>{const a=pieceDir(q,1),b=pieceDir(pieces[i+1],0);return {at:q.to,between:[q.id,pieces[i+1].id],turn:Math.atan2(cross(a,b),dot(a,b))*180/Math.PI};});
- const ends=(pieces,problems)=>{for(let i=1;i<pieces.length;i++)if(norm(sub(pieces[i-1].to,pieces[i].from))>1e-6)problems.push(`${pieces[i-1].id} and ${pieces[i].id} do not meet.`);};
 
- // Lengths along pieces. A position at a given length is found by bisection on the measured length, so arcs on ellipses are
- // measured along the curve, not by their parameter.
- const pathLength=ps=>ps.reduce((n,q)=>n+pieceLength(q),0);
- const atLength=(q,d)=>{const total=pieceLength(q);if(d<=0)return 0;if(d>=total)return 1;let lo=0,hi=1;for(let it=0;it<40;it++){const mid=(lo+hi)/2;if(pieceLength(subPiece(q,0,mid))<d)lo=mid;else hi=mid;}return (lo+hi)/2;};
- // A path without its last (or first) d of length.
- const trimEnd=(ps,d)=>{const out=[...ps];while(out.length&&d>1e-12){const q=out.pop(),n=pieceLength(q);if(d<n-1e-12){out.push(subPiece(q,0,atLength(q,n-d)));d=0;}else d-=n;}return out;};
- const trimStart=(ps,d)=>{const out=[...ps];while(out.length&&d>1e-12){const q=out.shift(),n=pieceLength(q);if(d<n-1e-12){out.unshift(subPiece(q,atLength(q,d),1));d=0;}else d-=n;}return out;};
- const real=ps=>ps.filter(q=>q.kind==='arc'?Math.abs(q.sweep)>1e-12:norm(sub(q.to,q.from))>1e-12);
  // Where two tangent lines meet: P + α·dP = Q − β·dQ, ahead of P and behind Q. Null when they do not meet there.
  function corner(Pp,dP,Q,dQ){const chord=sub(Q,Pp),det=cross(dP,dQ);if(Math.abs(det)<=1e-12)return null;const alpha=cross(chord,dQ)/det,beta=cross(dP,chord)/det;return alpha>1e-9&&beta>1e-9?{at:add(Pp,mul(dP,alpha)),alpha,beta}:null;}
  // A transition between two points with given directions: a conic of weight w with its control point at the tangents' corner
@@ -89,7 +70,7 @@ const NeckShoulderConstruction=(()=>{
  // that is a limitation of the conic, not a proof that no tangent curve exists. The chord is returned, unresolved.
  function bridge(id,from,dFrom,to,dTo,w,relationship){const k=corner(from,dFrom,to,dTo);if(!k)return {piece:line(id,from,to,relationship),control:null,limitation:true};return {piece:w>0?{kind:'conic',id,from,to,control:k.at,w,relationship}:line(id,from,to,relationship),control:k.at,limitation:false};}
  const limitationText=where=>`The tangents ${where} do not meet ahead of the transition, so this construction (a conic tangent to both) cannot connect them there; the straight chord is shown, unresolved. Another kind of curve is not ruled out.`;
- const finish=(hypothesis,pieces,forms,unresolved,extra)=>{const problems=[];ends(pieces,problems);const inside=passesInside(pieces,forms);for(const x of inside)unresolved.push(`The ${x.piece} passes inside the ${x.form} mass.`);return {hypothesis,pieces,inside,corners:corners(pieces),unresolved,problems,resolved:!unresolved.length&&!problems.length,...extra};};
+ const finish=(hypothesis,pieces,forms,unresolved,extra)=>{const problems=gaps(pieces);const inside=passesInside(pieces,forms);for(const x of inside)unresolved.push(`The ${x.piece} passes inside the ${x.form} mass.`);return {hypothesis,pieces,inside,corners:openPathTurns(pieces),unresolved,problems,resolved:!unresolved.length&&!problems.length,...extra};};
 
  // 2. Relationships: each hypothesis's candidate contour, from the neck root to the shoulder mass's lateral side.
  function relate(k){
@@ -189,6 +170,6 @@ const NeckShoulderConstruction=(()=>{
  const cached=ResolutionCache.cache(2);
  function resolve(m,l,opts={}){const study={...studyDefaults,...opts.study},key=JSON.stringify([l.s,l.shoulder,l.upper.u,l.upper.length,m.neckY,m.neckR,m.neckHalfWidth,m.head.R,m.head.neckRoot(m.neckHalfWidth*m.head.R),m.p.arm,m.detailUnit,m.scaleUnit,study]);return cached(key,()=>{const construction=construct(m,l,{study});return {construction,relations:relate(construction)};});}
  function derive(m,l,opts={}){const r=resolve(m,l,opts);return {...r,selection:select(r.relations,opts.hypothesis||'neutral')};}
- return {hypotheses,studyDefaults,sides,pieceAt,pieceDir,construct,relate,select,resolve,derive};
+ return {hypotheses,studyDefaults,sides,construct,relate,select,resolve,derive};
 })();
 if(typeof module!=='undefined')module.exports=NeckShoulderConstruction;

@@ -12,7 +12,8 @@
  * that form's whole boundary as its outline. */
 const LimbConstruction=(()=>{
  const {P,sub,add,mul,dot,cross,norm,unit,TAU,wrap,dir}=PlanarVector;
- const {point,velocity,param,support,jointShape,anchored,seat}=ConstructionShape;
+ const {support,jointShape,anchored,seat}=ConstructionShape;
+ const {pieceAt,pieceDir,subPiece,reversed,arcBetween,closedContourTurns}=ConstructionPath;
 
  // 1. Construction.
  // spec: {segments:[proximal, distal], joints:[{id,c,r}×3], regions:[{name,massId,length,halfWidth}×2]}. Joint 0 lies on the
@@ -29,13 +30,6 @@ const LimbConstruction=(()=>{
   const c=cross(s0.u,s1.u),turn=Math.abs(c)<1e-12?0:Math.sign(c),bend=turn?Math.atan2(c,dot(s0.u,s1.u))*180/Math.PI:dot(s0.u,s1.u)<0?180:0,toward=u=>mul(P(-u.y,u.x),turn);
   return {joints,masses,seating,bend,inner:turn?{[spec.regions[0].name]:toward(s0.u),[spec.regions[1].name]:toward(s1.u)}:null};
  }
-
- // Pieces are lines or arcs on a shape (t0 and signed sweep). Each can be evaluated, split and reversed.
- const pieceAt=(q,s)=>q.kind==='line'?add(q.from,mul(sub(q.to,q.from),s)):point(q.shape,q.t0+s*q.sweep);
- const pieceDir=(q,s)=>q.kind==='line'?unit(sub(q.to,q.from)):unit(mul(velocity(q.shape,q.t0+s*q.sweep),Math.sign(q.sweep)));
- const subPiece=(q,s0,s1)=>q.kind==='line'?{...q,from:pieceAt(q,s0),to:pieceAt(q,s1)}:{...q,t0:q.t0+s0*q.sweep,sweep:(s1-s0)*q.sweep,from:pieceAt(q,s0),to:pieceAt(q,s1)};
- const reversed=q=>q.kind==='line'?{...q,from:q.to,to:q.from}:{...q,t0:q.t0+q.sweep,sweep:-q.sweep,from:q.to,to:q.from};
- const arcBetween=(shape,from,to)=>{const t0=param(shape,from),t1=param(shape,to),ccw=cross(shape.u,shape.n)>0;let d=ccw?wrap(t1-t0):-wrap(t0-t1);if(Math.abs(d)>TAU-1e-9)d=0;return {t0,sweep:d};};
 
  // The belt outline of a region: the boundary of the convex hull of its shapes, as retained boundary arcs joined by
  // common tangents ("a belt around pulleys"), traversed counter-clockwise in the plane's own orientation.
@@ -112,7 +106,7 @@ const LimbConstruction=(()=>{
   const crossings=trace.switches.filter(w=>w.kind==='crossing');
   const ids={},exterior=trace.exterior.map(q=>{ids[q.id]=(ids[q.id]||0)+1;return {...q,id:ids[q.id]>1?`${q.id}#${ids[q.id]}`:q.id,source:q.id,role:'exterior',shared:!!q.shared};});
   // Corners: the turn between consecutive exterior pieces. Belt joins and shared arcs are smooth; a crossing turns sharply.
-  const corners=exterior.map((q,i)=>{const next=exterior[(i+1)%exterior.length],a=pieceDir(q,1),b=pieceDir(next,0);return {at:q.to,between:[q.id,next.id],turn:Math.atan2(cross(a,b),dot(a,b))*180/Math.PI};});
+  const corners=closedContourTurns(exterior);
   const outlines=[`${g0.title} outline`,`${g1.title} outline`];
   // A resolved exterior without a crease is a valid construction, not a failure: the outlines may not cross at all (for
   // example, both retain the middle joint's arc on each side), or the chain may be straight, with no inner side to crease.
@@ -141,6 +135,6 @@ const LimbConstruction=(()=>{
   const exterior=r.segments.filter(s=>s.role==='exterior'),crease=r.segments.filter(s=>s.role!=='exterior');
   return order==='neutral'?{order,exterior,interior:[],unresolved:crease}:{order,exterior,interior:crease.filter(s=>s.role===order),unresolved:[]};
  }
- return {beltHull,signedDistance,pieceAt,pieceDir,construct,relate,select};
+ return {beltHull,signedDistance,construct,relate,select};
 })();
 if(typeof module!=='undefined')module.exports=LimbConstruction;
