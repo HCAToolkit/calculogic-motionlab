@@ -83,8 +83,10 @@ Every mass constructed over a joint is anchored by its proximal tip to the joint
 
 ### Ownership and stages
 
-The geometry is split between a shared limb construction and the regional definition that uses it:
-- `body/limb-construction.logic.js` (`LimbConstruction`) owns the two-segment limb geometry: anchoring, containment, belt outlines, the traced exterior, crossings, crease candidates, corners and selection. A chain is three joints on two segments, with one mass anchored on each of the first two joints. It knows no joint or mass by name and holds no anatomical assumption.
+The geometry is split between shared construction modules and the regional definition that uses them:
+- `body/planar-vector.logic.js` (`PlanarVector`) owns planar vector arithmetic, and `body/resolution-cache.logic.js` (`ResolutionCache`) owns reuse of a resolved construction; the caller owns the cache key.
+- `body/construction-shape.logic.js` (`ConstructionShape`) owns single-form primitives: evaluating a shape, its boundary level, support, containment and boundary crossings, and the anchoring and seating rule (a mass anchored by its proximal tip on its joint's proximal boundary, containment reported, not enforced). It knows no chain, body part or study.
+- `body/limb-construction.logic.js` (`LimbConstruction`) owns the two-segment limb geometry: the chain's construction from those primitives, belt outlines, the traced exterior, crossings, crease candidates, corners and selection. A chain is three joints on two segments, with one mass anchored on each of the first two joints. It knows no joint or mass by name and holds no anatomical assumption.
 - `body/shoulder-construction.logic.js` (`ShoulderConstruction`) owns the shoulder joint's radius and the shoulder mass's dimensions. The arm study and the neck-to-shoulder study both take the shoulder from it, each on its own references, so the shoulder is defined once and neither study depends on the other's solver.
 - `body/arm-construction.logic.js` (`ArmConstruction`) owns the arm: its joints (shoulder, elbow, wrist), masses (shoulder, forearm), their dimensions, the study's research inputs and the overlap orders. It describes the arm as a chain and calls the shared construction.
 - `body/leg-construction.logic.js` (`LegConstruction`) owns the leg in the same way: hip, knee and ankle; thigh and calf masses; their dimensions, inputs and overlap orders. Nothing in it is derived from the arm's dimensions or anatomy.
@@ -168,7 +170,7 @@ An opt-in study in the Central body forms lesson that builds the outline from th
 - **Limitation of a construction.** Where the two tangents do not meet ahead of the transition, this construction (a conic tangent to both) cannot connect the boundaries there. The status says so and adds that another kind of curve is not ruled out. It is a limitation of this construction, not a proof that no tangent curve exists.
 - **Overlap and containment.** The shoulder mass's containment of its joint is reported as in the arm study. Every candidate piece is checked against the forms it is not drawn on: a piece that passes inside another form makes its candidate unresolved.
 
-**Stages.** `body/neck-shoulder-construction.logic.js` (`NeckShoulderConstruction`) keeps the limb studies' stages without the two-segment chain. It uses the shared primitives (`LimbConstruction`'s shape evaluation, anchoring, seating and boundary crossings) and the shared shoulder:
+**Stages.** `body/neck-shoulder-construction.logic.js` (`NeckShoulderConstruction`) keeps the limb studies' stages without the two-segment chain. It uses the shared primitives (`ConstructionShape`'s shape evaluation, anchoring, seating and boundary crossings) and the shared shoulder:
 1. **Construction** (`construct`): references and masses for one side.
 2. **Relationships** (`relate`): for each hypothesis, its candidate pieces, attachments, tangents and corners, crossings, the turn at every join, the measured lengths, and every relationship that does not resolve. Whether a candidate resolves is decided here.
 3. **Selection** (`select`): selection never changes whether a candidate resolved.

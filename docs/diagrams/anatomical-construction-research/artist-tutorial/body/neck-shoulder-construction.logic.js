@@ -21,9 +21,8 @@
  * is corrected and no other form is reshaped to make it resolve. The transition inputs never change a mass, and the trapezius
  * half-width never changes the transition hypothesis. */
 const NeckShoulderConstruction=(()=>{
- const L=LimbConstruction,S=ShoulderConstruction;
- const P=(x,y)=>({x,y}),sub=(p,q)=>P(p.x-q.x,p.y-q.y),add=(p,q)=>P(p.x+q.x,p.y+q.y),mul=(p,s)=>P(p.x*s,p.y*s),dot=(p,q)=>p.x*q.x+p.y*q.y,cross=(p,q)=>p.x*q.y-p.y*q.x,norm=p=>Math.hypot(p.x,p.y),unit=p=>mul(p,1/norm(p));
- const TAU=2*Math.PI,wrap=t=>((t%TAU)+TAU)%TAU,HALF=Math.PI/2;
+ const L=LimbConstruction,Sh=ConstructionShape,S=ShoulderConstruction;
+ const {P,sub,add,mul,dot,cross,norm,unit,TAU,wrap}=PlanarVector,HALF=Math.PI/2;
  const hypotheses=['transition','mass','combination','neutral'];
  // Research inputs for the study only; they are not character parameters and are not saved.
  //   neckAttachment: the transition hypothesis's anchor on the neck side, from the neck mass's widest point (0) up to the neck
@@ -41,7 +40,7 @@ const NeckShoulderConstruction=(()=>{
  const sides={'-1':"Viewer's left",'1':"Viewer's right"};
 
  // Pieces: lines, arcs on a shape (t0 and signed sweep, as in the limb construction) and conics. Each is evaluated by pieceAt.
- const arc=(id,on,shape,t0,t1,dir)=>{const sweep=dir>0?wrap(t1-t0):-wrap(t0-t1);return {kind:'arc',id,on,shape,t0,sweep,from:L.point(shape,t0),to:L.point(shape,t0+sweep),relationship:`${on} boundary arc`};};
+ const arc=(id,on,shape,t0,t1,dir)=>{const sweep=dir>0?wrap(t1-t0):-wrap(t0-t1);return {kind:'arc',id,on,shape,t0,sweep,from:Sh.point(shape,t0),to:Sh.point(shape,t0+sweep),relationship:`${on} boundary arc`};};
  const line=(id,from,to,relationship)=>({kind:'line',id,from,to,relationship});
  const conicAt=(q,s)=>{const a=(1-s)*(1-s),b=2*q.w*s*(1-s),c=s*s,d=a+b+c;return P((a*q.from.x+b*q.control.x+c*q.to.x)/d,(a*q.from.y+b*q.control.y+c*q.to.y)/d);};
  const pieceAt=(q,s)=>q.kind==='conic'?conicAt(q,s):L.pieceAt(q,s);
@@ -71,7 +70,7 @@ const NeckShoulderConstruction=(()=>{
  const shoulderT=(s,f)=>Math.PI+s*f*HALF;
 
  // Points where any candidate piece passes inside one of the forms it is not drawn on.
- function passesInside(pieces,forms){const out=[];for(const q of pieces)for(const [name,shape] of Object.entries(forms)){if(q.on===name)continue;let worst=1;for(let k=1;k<48;k++)worst=Math.min(worst,L.level(shape,pieceAt(q,k/48)));if(worst<1-1e-6)out.push({piece:q.id,form:name,depth:1-worst});}return out;}
+ function passesInside(pieces,forms){const out=[];for(const q of pieces)for(const [name,shape] of Object.entries(forms)){if(q.on===name)continue;let worst=1;for(let k=1;k<48;k++)worst=Math.min(worst,Sh.level(shape,pieceAt(q,k/48)));if(worst<1-1e-6)out.push({piece:q.id,form:name,depth:1-worst});}return out;}
  const corners=pieces=>pieces.slice(0,-1).map((q,i)=>{const a=pieceDir(q,1),b=pieceDir(pieces[i+1],0);return {at:q.to,between:[q.id,pieces[i+1].id],turn:Math.atan2(cross(a,b),dot(a,b))*180/Math.PI};});
  const ends=(pieces,problems)=>{for(let i=1;i<pieces.length;i++)if(norm(sub(pieces[i-1].to,pieces[i].from))>1e-6)problems.push(`${pieces[i-1].id} and ${pieces[i].id} do not meet.`);};
 
@@ -95,14 +94,14 @@ const NeckShoulderConstruction=(()=>{
  // 2. Relationships: each hypothesis's candidate contour, from the neck root to the shoulder mass's lateral side.
  function relate(k){
   const {s,study:st,references:ref,masses:{neck,shoulder,trapezius}}=k,dirNeck=s,dirOut=-s,e=st.transitionExtent,w=st.transitionCurvature;
-  const widest=L.point(neck,neckT(s,0)),endT=Math.PI-s*HALF,end=L.point(shoulder,endT),headProblems=[];
+  const widest=Sh.point(neck,neckT(s,0)),endT=Math.PI-s*HALF,end=Sh.point(shoulder,endT),headProblems=[];
   // The head–neck tangent: from the neck root to the outer side of the neck mass. In the neck's own frame the mass is a unit
   // circle; of the two tangency points the outer one is taken.
   const q=P((ref.neckRoot.x-neck.c.x)/neck.a,(ref.neckRoot.y-neck.c.y)/neck.b),qn=norm(q);
   let tT=neckT(s,0);
   if(qn<=1+1e-9)headProblems.push('The neck root on the jaw lies within the neck mass, so no head–neck tangent exists.');
   else{const base=Math.atan2(q.y,q.x),spread=Math.acos(1/qn);tT=wrap([base+spread,base-spread].sort((x,y)=>s*Math.cos(y)-s*Math.cos(x))[0]);}
-  const tangency=L.point(neck,tT);
+  const tangency=Sh.point(neck,tT);
   if(!(ref.neckRoot.y<tangency.y))headProblems.push('The neck root on the jaw is not above its tangency on the neck mass.');
   // The neck side, from the root down: the tangent, then the neck boundary from the tangency to the widest point (empty where they coincide).
   const head=line('head–neck',ref.neckRoot,tangency,'head–neck tangent'),upperArc=arc('neck-side','neck',neck,tT,neckT(s,0),dirNeck);
@@ -117,7 +116,7 @@ const NeckShoulderConstruction=(()=>{
   // reaches the anchors (the curve then leaves the forms directly). The curvature is the curve's conic weight within that
   // extent. The connection's arc length, anchor to anchor, is measured and reported.
   const transition=(()=>{
-   const unresolved=[...headProblems],tB=shoulderT(s,st.shoulderAttachment),B=L.point(shoulder,tB);
+   const unresolved=[...headProblems],tB=shoulderT(s,st.shoulderAttachment),B=Sh.point(shoulder,tB);
    const neckSide=sideTo(st.neckAttachment),last=neckSide[neckSide.length-1],A=neckSide.length?last.to:ref.neckRoot,shoulderArc=arc('shoulder-arc','shoulder',shoulder,tB,endT,dirOut);
    const dA=neckSide.length?pieceDir(last,1):pieceDir(head,0),dB=pieceDir({...shoulderArc,sweep:shoulderArc.sweep||dirOut*1e-9},0),K=corner(A,dA,B,dB);
    let connection,fillet=null;
@@ -131,17 +130,17 @@ const NeckShoulderConstruction=(()=>{
 
   // The trapezius mass's crossings with the neck and shoulder masses, on its upper side: the mass and combination hypotheses' junctions.
   const upper=p=>s*dot(sub(p,trapezius.c),trapezius.n)>0,along=p=>dot(sub(p,trapezius.c),trapezius.u);
-  const X1=L.boundaryCrossings(trapezius,neck).filter(p=>upper(p)&&s*p.x>0).sort((p,q)=>along(q)-along(p))[0];
-  const X2=L.boundaryCrossings(trapezius,shoulder).filter(p=>upper(p)&&(!X1||along(p)>along(X1))).sort((p,q)=>along(p)-along(q))[0];
+  const X1=Sh.boundaryCrossings(trapezius,neck).filter(p=>upper(p)&&s*p.x>0).sort((p,q)=>along(q)-along(p))[0];
+  const X2=Sh.boundaryCrossings(trapezius,shoulder).filter(p=>upper(p)&&(!X1||along(p)>along(X1))).sort((p,q)=>along(p)-along(q))[0];
   const crossings=[X1&&{id:'neck×trapezius',at:X1,of:['neck','trapezius']},X2&&{id:'trapezius×shoulder',at:X2,of:['trapezius','shoulder']}].filter(Boolean);
   const massProblems=[...headProblems];
   if(!X1)massProblems.push("The trapezius mass's upper side does not cross the neck mass on this side.");
   if(!X2)massProblems.push("The trapezius mass's upper side does not cross the shoulder mass beyond the neck.");
   let neckPath=null,trapArc=null,shoulderArc=null;
-  if(X1&&X2){const tX1=L.param(neck,X1),progress=t=>dirNeck>0?wrap(t-tT):wrap(tT-t);
+  if(X1&&X2){const tX1=Sh.param(neck,X1),progress=t=>dirNeck>0?wrap(t-tT):wrap(tT-t);
    // The neck boundary is followed down from the head–neck tangency to the base; a crossing outside that arc is not on the side.
    if(!(progress(tX1)>1e-9&&progress(tX1)<=progress(HALF)+1e-9))massProblems.push('The trapezius mass meets the neck outside its side below the head–neck tangency, so the neck side does not reach it.');
-   neckPath=real([head,arc('neck-arc','neck',neck,tT,tX1,dirNeck)]);trapArc=arc('trapezius-arc','trapezius',trapezius,L.param(trapezius,X1),L.param(trapezius,X2),-s);shoulderArc=arc('shoulder-arc','shoulder',shoulder,L.param(shoulder,X2),endT,dirOut);}
+   neckPath=real([head,arc('neck-arc','neck',neck,tT,tX1,dirNeck)]);trapArc=arc('trapezius-arc','trapezius',trapezius,Sh.param(trapezius,X1),Sh.param(trapezius,X2),-s);shoulderArc=arc('shoulder-arc','shoulder',shoulder,Sh.param(shoulder,X2),endT,dirOut);}
   const forms={neck,shoulder,trapezius},unbuilt=h=>({hypothesis:h,pieces:[head],attachments:{},crossings,inside:[],corners:[],unresolved:[...massProblems],problems:[],resolved:false});
 
   // Mass hypothesis: the boundaries themselves, turning where they cross.
@@ -187,7 +186,7 @@ const NeckShoulderConstruction=(()=>{
   const c=r.candidates[hypothesis];return c.resolved?{hypothesis,contour:c.pieces,comparison:[],unresolved:[]}:{hypothesis,contour:[],comparison:[],unresolved:tag(c)};
  }
  // The two sides' resolved constructions are kept, so a change of hypothesis or layers reuses them instead of rebuilding.
- const cached=L.cache(2);
+ const cached=ResolutionCache.cache(2);
  function resolve(m,l,opts={}){const study={...studyDefaults,...opts.study},key=JSON.stringify([l.s,l.shoulder,l.upper.u,l.upper.length,m.neckY,m.neckR,m.neckHalfWidth,m.head.R,m.head.neckRoot(m.neckHalfWidth*m.head.R),m.p.arm,m.detailUnit,m.scaleUnit,study]);return cached(key,()=>{const construction=construct(m,l,{study});return {construction,relations:relate(construction)};});}
  function derive(m,l,opts={}){const r=resolve(m,l,opts);return {...r,selection:select(r.relations,opts.hypothesis||'neutral')};}
  return {hypotheses,studyDefaults,sides,pieceAt,pieceDir,construct,relate,select,resolve,derive};

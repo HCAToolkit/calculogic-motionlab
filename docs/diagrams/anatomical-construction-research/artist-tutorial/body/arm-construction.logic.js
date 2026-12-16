@@ -36,10 +36,9 @@ const ArmConstruction=(()=>{
  // 3. Visibility, for the arm's overlap orders.
  const select=(r,order)=>L.select(r,order,overlapOrders);
  // The last resolved construction is kept, so a visibility change (overlap order, layers) reuses it instead of rebuilding.
- const cached=L.cache(1);
+ const cached=ResolutionCache.cache(1);
  function resolve(l,p,opts={}){const o={detailScale:opts.detailScale??1,scaleUnit:opts.scaleUnit??1,detailUnit:opts.detailUnit??opts.scaleUnit??1,study:{...studyDefaults,...opts.study}},key=JSON.stringify([l.shoulder,l.elbow,l.wrist,p.arm,p.forearm,o]);return cached(key,()=>{const construction=construct(l,p,o);return {construction,relations:relate(construction)};});}
  function derive(l,p,opts={}){const r=resolve(l,p,opts);return {...r,selection:r.relations.problems.length?null:select(r.relations,opts.overlap||'neutral')};}
- const {point,param,level,support,contains,containmentHalfWidth,beltHull,signedDistance,pieceAt,pieceDir}=L;
- return {overlapOrders,studyDefaults,chain,point,param,level,support,contains,containmentHalfWidth,beltHull,signedDistance,pieceAt,pieceDir,construct,relate,select,resolve,derive};
+ return {overlapOrders,studyDefaults,chain,construct,relate,select,resolve,derive};
 })();
 if(typeof module!=='undefined')module.exports=ArmConstruction;
