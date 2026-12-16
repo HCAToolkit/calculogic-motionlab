@@ -616,6 +616,33 @@ const ConstructionPath=(()=>{
 if(typeof module!=='undefined')module.exports=ConstructionPath;
 
 ;
+/* Construction candidates (#51): the shared semantics of a candidate contour, whichever region builds it. Planar.
+ * A candidate is one hypothesis's open path of pieces between the forms it relates. Assembling it checks what makes it valid: its
+ * consecutive pieces meet, and no piece passes inside a form it is not drawn on; it reports its turns at each join. A candidate is
+ * resolved when nothing is unresolved and nothing failed.
+ * Selection is a viewing decision that never changes whether a candidate resolved: the chosen candidate is the contour when it
+ * resolves and unresolved when it does not; the neutral choice selects none, offers the resolved candidates for comparison, and
+ * marks only the candidates that do not resolve as unresolved. Which candidates exist, and what they mean, is the region's. */
+const ConstructionCandidate=(()=>{
+ const {level}=ConstructionShape,{pieceAt,openPathTurns,gaps}=ConstructionPath;
+ // Points where any piece passes inside one of the forms it is not drawn on, with how deep.
+ function passesInside(pieces,forms){const out=[];for(const q of pieces)for(const [name,shape] of Object.entries(forms)){if(q.on===name)continue;let worst=1;for(let k=1;k<48;k++)worst=Math.min(worst,level(shape,pieceAt(q,k/48)));if(worst<1-1e-6)out.push({piece:q.id,form:name,depth:1-worst});}return out;}
+ // A candidate from its pieces: failures (pieces that do not meet), unresolved relationships (the region's, plus pieces passing
+ // inside a form), turns, and whether it resolved. `extra` is the region's own report of it.
+ function assemble(hypothesis,pieces,forms,unresolved,extra){const problems=gaps(pieces),inside=passesInside(pieces,forms);for(const x of inside)unresolved.push(`The ${x.piece} passes inside the ${x.form} mass.`);return {hypothesis,pieces,inside,corners:openPathTurns(pieces),unresolved,problems,resolved:!unresolved.length&&!problems.length,...extra};}
+ // The selection for a choice among a region's candidates (keyed by hypothesis). `choices` are the region's names, including
+ // 'neutral'; `label` names the choice in the refusal.
+ function select(candidates,choice,choices,label){
+  if(!choices.includes(choice))throw Error(`${label} must be one of: ${choices.join(', ')}.`);
+  const all=Object.values(candidates),tag=c=>c.pieces.map(q=>({...q,candidate:c.hypothesis}));
+  if(choice==='neutral')return {hypothesis:choice,contour:[],comparison:all.filter(c=>c.resolved).flatMap(tag),unresolved:all.filter(c=>!c.resolved).flatMap(tag)};
+  const c=candidates[choice];return c.resolved?{hypothesis:choice,contour:c.pieces,comparison:[],unresolved:[]}:{hypothesis:choice,contour:[],comparison:[],unresolved:tag(c)};
+ }
+ return {passesInside,assemble,select};
+})();
+if(typeof module!=='undefined')module.exports=ConstructionCandidate;
+
+;
 /* Study parameter contract (#51): the one shape a construction study's research input is defined by, and what is derived from it.
  * A parameter definition is {key, default, domain, control}:
  *   key      the input's name in the study, unique within it;
@@ -1044,8 +1071,10 @@ if(typeof module!=='undefined')module.exports=LegConstruction;
  * is corrected and no other form is reshaped to make it resolve. The transition inputs never change a mass, and the trapezius
  * half-width never changes the transition hypothesis. */
 const NeckShoulderConstruction=(()=>{
- const Sh=ConstructionShape,S=ShoulderConstruction;
- const {line,arc,pieceAt,pieceDir,subPiece,pieceLength,pathLength,atLength,trimEnd,trimStart,real,openPathTurns,gaps}=ConstructionPath;
+ const Sh=ConstructionShape,S=ShoulderConstruction,Cand=ConstructionCandidate;
+ const {line,arc,pieceDir,subPiece,pieceLength,pathLength,atLength,trimEnd,trimStart,real}=ConstructionPath;
+ // A candidate from its pieces (construction-candidate.logic.js): joins, pieces inside other forms, turns and validity.
+ const finish=Cand.assemble;
  const {P,sub,add,mul,dot,cross,norm,unit,TAU,wrap}=PlanarVector,HALF=Math.PI/2;
  const hypotheses=['transition','mass','combination','neutral'];
  // Research inputs for the study only (neck-shoulder-study.knowledge.js); they are not character parameters and are not saved.
@@ -1068,8 +1097,6 @@ const NeckShoulderConstruction=(()=>{
  const neckT=(s,f)=>s>0?f*HALF:Math.PI-f*HALF;
  const shoulderT=(s,f)=>Math.PI+s*f*HALF;
 
- // Points where any candidate piece passes inside one of the forms it is not drawn on.
- function passesInside(pieces,forms){const out=[];for(const q of pieces)for(const [name,shape] of Object.entries(forms)){if(q.on===name)continue;let worst=1;for(let k=1;k<48;k++)worst=Math.min(worst,Sh.level(shape,pieceAt(q,k/48)));if(worst<1-1e-6)out.push({piece:q.id,form:name,depth:1-worst});}return out;}
 
  // The study's transition instances (neck-shoulder-study.knowledge.js), each resolved through the operation catalog. An instance
  // reads its own inputs through its parameter keys and runs the operation it names; the region supplies the endpoints and
@@ -1079,7 +1106,6 @@ const NeckShoulderConstruction=(()=>{
  const runTransition=(key,args)=>transitions[key].operation.implementation(args);
  const limitationText=(key,code,where)=>transitions[key].operation.contract.limitations[code].describe(where);
  const corner=TransitionOperation.tangentCorner;
- const finish=(hypothesis,pieces,forms,unresolved,extra)=>{const problems=gaps(pieces);const inside=passesInside(pieces,forms);for(const x of inside)unresolved.push(`The ${x.piece} passes inside the ${x.form} mass.`);return {hypothesis,pieces,inside,corners:openPathTurns(pieces),unresolved,problems,resolved:!unresolved.length&&!problems.length,...extra};};
 
  // 2. Relationships: each hypothesis's candidate contour, from the neck root to the shoulder mass's lateral side.
  function relate(k){
@@ -1169,12 +1195,8 @@ const NeckShoulderConstruction=(()=>{
  // 3. Selection, a viewing decision that never changes whether a construction resolved. The chosen hypothesis's candidate is the
  // contour when it resolves; when it does not, it is unresolved. Neutral selects none: the candidates that resolve are offered for
  // comparison, and only those that do not resolve are unresolved.
- function select(r,hypothesis){
-  if(!hypotheses.includes(hypothesis))throw Error(`Trapezius hypothesis must be one of: ${hypotheses.join(', ')}.`);
-  const all=Object.values(r.candidates),tag=c=>c.pieces.map(q=>({...q,candidate:c.hypothesis}));
-  if(hypothesis==='neutral')return {hypothesis,contour:[],comparison:all.filter(c=>c.resolved).flatMap(tag),unresolved:all.filter(c=>!c.resolved).flatMap(tag)};
-  const c=r.candidates[hypothesis];return c.resolved?{hypothesis,contour:c.pieces,comparison:[],unresolved:[]}:{hypothesis,contour:[],comparison:[],unresolved:tag(c)};
- }
+ // The rule is the shared candidate selection (construction-candidate.logic.js); the choices are this study's hypotheses.
+ const select=(r,hypothesis)=>Cand.select(r.candidates,hypothesis,hypotheses,'Trapezius hypothesis');
  // The two sides' resolved constructions are kept, so a change of hypothesis or layers reuses them instead of rebuilding.
  const cached=ResolutionCache.cache(2);
  function resolve(m,l,opts={}){const study=C.resolve(NeckShoulderStudyParameters,opts.study),key=JSON.stringify([l.s,l.shoulder,l.upper.u,l.upper.length,m.neckY,m.neckR,m.neckHalfWidth,m.head.R,m.head.neckRoot(m.neckHalfWidth*m.head.R),m.p.arm,m.detailUnit,m.scaleUnit,study]);return cached(key,()=>{const construction=construct(m,l,{study});return {construction,relations:relate(construction)};});}
@@ -1182,6 +1204,33 @@ const NeckShoulderConstruction=(()=>{
  return {hypotheses,studyDefaults,sides,construct,relate,select,resolve,derive};
 })();
 if(typeof module!=='undefined')module.exports=NeckShoulderConstruction;
+
+;
+/* Candidate presentation (#51): how construction pieces and candidate states are drawn and named, for any region with candidates.
+ * Pieces are exact SVG lines and elliptical arcs; a conic is a fine polyline through points the path module evaluates. A
+ * selection's states are drawn apart, because selection never decides whether a candidate resolved: the contour, its retained
+ * boundary arcs, candidates offered for comparison and unresolved candidates. Colours come from the caller; regional forms and
+ * markers stay with the region's renderer. */
+const CandidatePresentation=(()=>{
+ const fmt=v=>Number(v.toFixed(5)),pt=p=>`${fmt(p.x)} ${fmt(p.y)}`,deg=u=>Math.atan2(u.y,u.x)*180/Math.PI;
+ // Arc parameters run from u toward n; SVG's sweep flag follows screen orientation.
+ const arcPath=s=>{const e=s.shape,positive=(s.sweep>0)===(e.u.x*e.n.y-e.u.y*e.n.x>0);return `M${pt(s.from)} A${fmt(e.a)} ${fmt(e.b)} ${fmt(deg(e.u))} ${Math.abs(s.sweep)>Math.PI?1:0} ${positive?1:0} ${pt(s.to)}`;};
+ const piecePath=q=>q.kind==='conic'?'M'+Array.from({length:49},(_,k)=>pt(ConstructionPath.pieceAt(q,k/48))).join(' L'):q.kind==='line'?`M${pt(q.from)} L${pt(q.to)}`:arcPath(q);
+ const pieceMark=(q,colour,width,extra='')=>`<path data-segment="${q.id}" data-relationship="${q.relationship}"${q.candidate?` data-candidate="${q.candidate}"`:''} d="${piecePath(q)}" fill="none" stroke="${colour}" stroke-width="${width}" ${extra}/>`;
+ const marker=(attr,p,colour,r=.035)=>`<circle ${attr} cx="${fmt(p.x)}" cy="${fmt(p.y)}" r="${r}" fill="${colour}"/>`;
+ const controlPolygon=(id,a,k,b,colour)=>`<path data-tangent="${id}" d="M${pt(a)} L${pt(k)} L${pt(b)}" fill="none" stroke="${colour}" stroke-width=".014"/>`;
+ // Each state of a selection drawn as marks: {retained, contour, comparison, unresolved}. `colours.comparison` maps a candidate's
+ // hypothesis to its colour.
+ const states=(sel,colours)=>({
+  retained:sel.contour.filter(q=>q.kind==='arc').map(q=>pieceMark(q,colours.retained,.075,'stroke-opacity=".4"')).join(''),
+  contour:sel.contour.map(q=>pieceMark(q,colours.contour,.036)).join(''),
+  comparison:sel.comparison.map(q=>pieceMark(q,colours.comparison[q.candidate],.024,'stroke-dasharray=".12 .05" data-comparison="true"')).join(''),
+  unresolved:sel.unresolved.map(q=>pieceMark(q,colours.unresolved,.028,'stroke-dasharray=".07 .05" data-unresolved="true"')).join('')});
+ // A candidate's state in words, for a choice: the contour, offered for comparison, resolved but not selected, or unresolved with
+ // its reasons.
+ const stateText=(c,choice)=>c.resolved?(choice===c.hypothesis?'the contour':choice==='neutral'?'resolved, offered for comparison':'resolved, not selected'):'unresolved: '+[...c.unresolved,...c.problems].join(' ').replace(/\.$/,'');
+ return {piecePath,pieceMark,marker,controlPolygon,states,stateText};
+})();
 
 ;
 /* SVG presentation only. Masses and contours use the same skeletal coordinates. */
@@ -1207,9 +1256,8 @@ const BodyFigures=(()=>{
  // Construction-derived limb studies (#35): draw what ArmConstruction and LegConstruction derive; no geometry is decided here.
  const deg=u=>Math.atan2(u.y,u.x)*180/Math.PI;
  const shape=(e,c=C.teal,extra='')=>`<ellipse cx="${fmt(e.c.x)}" cy="${fmt(e.c.y)}" rx="${fmt(e.a)}" ry="${fmt(e.b)}" transform="rotate(${fmt(deg(e.u))} ${fmt(e.c.x)} ${fmt(e.c.y)})" fill="none" stroke="${c}" stroke-width=".027" ${extra}/>`;
- // A candidate segment as an exact SVG line or elliptical arc. Arc parameters run from u toward n; SVG's sweep flag follows screen orientation.
- const segmentPath=s=>{if(s.kind==='line')return `M${pt(s.from)} L${pt(s.to)}`;const e=s.shape,positive=(s.sweep>0)===(e.u.x*e.n.y-e.u.y*e.n.x>0);return `M${pt(s.from)} A${fmt(e.a)} ${fmt(e.b)} ${fmt(deg(e.u))} ${Math.abs(s.sweep)>Math.PI?1:0} ${positive?1:0} ${pt(s.to)}`;};
- const segmentMark=(s,c,w,extra='')=>`<path data-segment="${s.id}" data-relationship="${s.relationship}" d="${segmentPath(s)}" fill="none" stroke="${c}" stroke-width="${w}" ${extra}/>`;
+ // Candidate segments are drawn by the shared candidate presentation (construction-candidate.results.js).
+ const CP=CandidatePresentation,segmentMark=CP.pieceMark;
  const derivedLayers=['derivedJoints','seated','tangents','contacts','intersections','retained','exterior','interior'];
  // One limb's derived layers. `limb` is the region's construction module, `resolve` resolves this limb with it, and `note`
  // is where a genuine solver failure is written. A valid exterior without an inner crease is drawn like any other.
@@ -1237,10 +1285,6 @@ const BodyFigures=(()=>{
  // not selected) and unresolved candidates are drawn differently, since selection never decides whether a construction resolved.
  const neckLayers=['derivedJoints','studyMasses','attachments','attachmentTangents','intersections','retained','exterior','candidates','unresolved'];
  const candidateColour={transition:C.teal,mass:C.blue,combination:C.magenta};
- const neckPath=q=>q.kind==='conic'?'M'+Array.from({length:49},(_,k)=>pt(ConstructionPath.pieceAt(q,k/48))).join(' L'):segmentPath(q);
- const neckMark=(q,c,w,extra='')=>`<path data-segment="${q.id}" data-relationship="${q.relationship}"${q.candidate?` data-candidate="${q.candidate}"`:''} d="${neckPath(q)}" fill="none" stroke="${c}" stroke-width="${w}" ${extra}/>`;
- const marker=(attr,p,c=C.gold,r=.035)=>`<circle ${attr} cx="${fmt(p.x)}" cy="${fmt(p.y)}" r="${r}" fill="${c}"/>`;
- const controlPolygon=(id,a,k,b)=>`<path data-tangent="${id}" d="M${pt(a)} L${pt(k)} L${pt(b)}" fill="none" stroke="${C.magenta}" stroke-width=".014"/>`;
  function derivedNeckShoulder(m,step,L,view){
   // Opt-in like the limb studies: with none of its layers visible, nothing is resolved. Its forms appear with the attachments (step 8).
   if(step<8||!neckLayers.some(n=>L[n]))return '';
@@ -1251,14 +1295,13 @@ const BodyFigures=(()=>{
   if(L.studyMasses)g.push(grp('studyMasses',`<g data-mass="neck">${shape(sides[0].construction.masses.neck)}</g>`+each(({construction:k})=>`<g data-mass="shoulder">${shape(k.masses.shoulder)}</g>`+(hypothesis==='transition'?'':`<g data-mass="trapezius">${shape(k.masses.trapezius,C.teal,'stroke-dasharray=".09 .05"')}</g>`))));
   if(step<9)return g.join('');
   const used=({relations:r})=>hypothesis==='neutral'?Object.values(r.candidates):[r.candidates[hypothesis]];
-  if(L.attachments)g.push(grp('attachments',each(x=>{const c=x.relations.common;return marker('data-reference="neck root"',c.neckRoot,C.blue)+marker('data-reference="head–neck tangency"',c.tangency,C.blue)+marker('data-reference="shoulder end"',c.end,C.blue)+used(x).filter(k=>k.hypothesis!=='mass'&&k.attachments.neck).map(k=>marker(`data-attachment="neck" data-candidate="${k.hypothesis}"`,k.attachments.neck,C.gold,.05)+marker(`data-attachment="shoulder" data-candidate="${k.hypothesis}"`,k.attachments.shoulder,C.gold,.05)+(k.transitions||[]).map(t=>marker(`data-transition-end="${t.id}"`,t.from,C.magenta)+marker(`data-transition-end="${t.id}"`,t.to,C.magenta)).join('')).join('');})));
+  if(L.attachments)g.push(grp('attachments',each(x=>{const c=x.relations.common;const marker=CP.marker;return marker('data-reference="neck root"',c.neckRoot,C.blue)+marker('data-reference="head–neck tangency"',c.tangency,C.blue)+marker('data-reference="shoulder end"',c.end,C.blue)+used(x).filter(k=>k.hypothesis!=='mass'&&k.attachments.neck).map(k=>marker(`data-attachment="neck" data-candidate="${k.hypothesis}"`,k.attachments.neck,C.gold,.05)+marker(`data-attachment="shoulder" data-candidate="${k.hypothesis}"`,k.attachments.shoulder,C.gold,.05)+(k.transitions||[]).map(t=>marker(`data-transition-end="${t.id}"`,t.from,C.magenta)+marker(`data-transition-end="${t.id}"`,t.to,C.magenta)).join('')).join('');})));
   // Tangents: the transition hypothesis's rails from each anchor to their corner, and each transition's control polygon.
-  if(L.attachmentTangents)g.push(grp('attachmentTangents',each(x=>used(x).map(k=>{if(k.hypothesis==='transition'&&k.tangents.corner)return controlPolygon('transition rails',k.tangents.neck.at,k.tangents.corner,k.tangents.shoulder.at);return (k.transitions||[]).filter(t=>t.corner).map(t=>controlPolygon(t.id,t.from,t.corner,t.to)).join('');}).join(''))));
+  if(L.attachmentTangents)g.push(grp('attachmentTangents',each(x=>used(x).map(k=>{if(k.hypothesis==='transition'&&k.tangents.corner)return CP.controlPolygon('transition rails',k.tangents.neck.at,k.tangents.corner,k.tangents.shoulder.at,C.magenta);return (k.transitions||[]).filter(t=>t.corner).map(t=>CP.controlPolygon(t.id,t.from,t.corner,t.to,C.magenta)).join('');}).join(''))));
   if(L.intersections)g.push(grp('intersections',each(x=>used(x).flatMap(k=>k.crossings).filter((c,i,a)=>a.findIndex(o=>o.id===c.id)===i).map(c=>`<circle data-intersection="${c.id}" cx="${fmt(c.at.x)}" cy="${fmt(c.at.y)}" r=".06" fill="none" stroke="${C.magenta}" stroke-width=".02"/>`).join(''))));
-  if(L.retained)g.push(grp('retained',each(({selection:sel})=>sel.contour.filter(q=>q.kind==='arc').map(q=>neckMark(q,C.teal,.075,'stroke-opacity=".4"')).join(''))));
-  if(L.exterior)g.push(grp('exterior',each(({selection:sel})=>sel.contour.map(q=>neckMark(q,C.ink,.036)).join(''))));
-  if(L.candidates)g.push(grp('candidates',each(({selection:sel})=>sel.comparison.map(q=>neckMark(q,candidateColour[q.candidate],.024,'stroke-dasharray=".12 .05" data-comparison="true"')).join(''))));
-  if(L.unresolved)g.push(grp('unresolved',each(({selection:sel})=>sel.unresolved.map(q=>neckMark(q,C.gold,.028,'stroke-dasharray=".07 .05" data-unresolved="true"')).join(''))));
+  // The selection's states, drawn by the shared candidate presentation; the layer names are the lesson's.
+  const states=sides.map(({selection:sel})=>CP.states(sel,{retained:C.teal,contour:C.ink,comparison:candidateColour,unresolved:C.gold})),layer=(id,state)=>{if(L[id])g.push(grp(id,states.map(x=>x[state]).join('')));};
+  layer('retained','retained');layer('exterior','contour');layer('candidates','comparison');layer('unresolved','unresolved');
   return g.join('');
  }
  const derivedLeg=(m,l,step,L,view)=>derivedLimb(LegConstruction,()=>LegConstruction.resolve(l,m,{study:view.study}),G.P(l.hip.x-.6*l.s-.4,m.pelvisY-1.2),step,L,view);
@@ -1370,7 +1413,7 @@ function mountBodyLesson(root=document,shared=HeadProfile.createStore()){
  const limbReport=(resolved,text)=>resolved.map(({construction:c,relations:r},i)=>{const seats=c.seating.map(x=>`${text.masses[x.mass]}: half-width ${f2(x.halfWidth)}; containing the ${x.joint} joint needs ${x.containmentHalfWidth===null?'a longer mass':f2(x.containmentHalfWidth)} → ${x.relationship}.`),turns=r.corners.filter(c=>Math.abs(c.turn)>.5).map(c=>`${f2(Math.abs(c.turn))}° at ${c.between.join(' → ')}`);return [...(resolved.length>1?[`${text.limbs[i]} (bend ${f2(Math.abs(c.bend))}°):`]:[]),...seats,r.problems.length?r.problems.join(' '):`Exterior turns: ${turns.length?turns.join('; '):'none'}; every other join is smooth.${r.crease.derived?'':` No inner crease: ${r.crease.reason} The exterior is still a resolved contour.`}`].join(' ');}).join(' ');
  // The neck-to-shoulder report, per side: the shoulder mass against containment, then each hypothesis's candidate: its joins, the
  // transition's length, each combination junction's own extent and curvature, and every relationship that does not resolve. Which candidate is the contour follows the chosen hypothesis.
- const neckReport=(resolved,text,choice)=>resolved.map(({construction:c,relations:r},i)=>{const turns=k=>{const t=k.corners.filter(x=>Math.abs(x.turn)>.5).map(x=>`${f2(Math.abs(x.turn))}° at ${x.between.join(' → ')}`);return t.length?`turns ${t.join('; ')}; every other join is smooth`:'every join is smooth';},state=k=>k.resolved?(choice===k.hypothesis?'the contour':choice==='neutral'?'resolved, offered for comparison':'resolved, not selected'):'unresolved: '+[...k.unresolved,...k.problems].join(' ').replace(/\.$/,''),line=(name,k,extra='')=>`${name}: ${state(k)}${k.resolved?`; ${turns(k)}${extra}`:''}.`,T=r.candidates.transition,C=r.candidates.combination,junction=(id,name)=>{const t=C.transitions.find(x=>x.id===id);return t?`${name} junction extent ${f2(t.extent)}, curvature ${f2(t.curvature)}`:`${name} junction extent 0, the crossing's corner kept`;};return [`${text.sides[i]}: shoulder mass half-width ${f2(c.seating.halfWidth)}; containing the shoulder joint needs ${c.seating.containmentHalfWidth===null?'a longer mass':f2(c.seating.containmentHalfWidth)} → ${c.seating.relationship}.`,line('Transition',T,T.resolved?`; arc length ${f2(T.transitionLength)} anchor to anchor (chord ${f2(T.chord)}), ${T.filletLength>0?`of which the curve is ${f2(T.filletLength)}`:'with no curve: the rails meet at their corner'}`:''),line('Mass',r.candidates.mass),line('Combination',C,C.resolved?`; ${junction('neck-transition','neck')}; ${junction('shoulder-transition','shoulder')}${C.spans.shoulder===0?'; the shoulder crossing lies beyond the mass\'s tip, so the shoulder junction takes none of the shoulder boundary':''}${C.spans.junctionsMeet?'; both junctions take their whole half of the trapezius side and meet at its middle':''}`:'')].join(' ');}).join(' ')+(choice==='neutral'?' Neutral selects none: resolved candidates are compared, not unresolved.':'');
+ const neckReport=(resolved,text,choice)=>resolved.map(({construction:c,relations:r},i)=>{const turns=k=>{const t=k.corners.filter(x=>Math.abs(x.turn)>.5).map(x=>`${f2(Math.abs(x.turn))}° at ${x.between.join(' → ')}`);return t.length?`turns ${t.join('; ')}; every other join is smooth`:'every join is smooth';},state=k=>CandidatePresentation.stateText(k,choice),line=(name,k,extra='')=>`${name}: ${state(k)}${k.resolved?`; ${turns(k)}${extra}`:''}.`,T=r.candidates.transition,C=r.candidates.combination,junction=(id,name)=>{const t=C.transitions.find(x=>x.id===id);return t?`${name} junction extent ${f2(t.extent)}, curvature ${f2(t.curvature)}`:`${name} junction extent 0, the crossing's corner kept`;};return [`${text.sides[i]}: shoulder mass half-width ${f2(c.seating.halfWidth)}; containing the shoulder joint needs ${c.seating.containmentHalfWidth===null?'a longer mass':f2(c.seating.containmentHalfWidth)} → ${c.seating.relationship}.`,line('Transition',T,T.resolved?`; arc length ${f2(T.transitionLength)} anchor to anchor (chord ${f2(T.chord)}), ${T.filletLength>0?`of which the curve is ${f2(T.filletLength)}`:'with no curve: the rails meet at their corner'}`:''),line('Mass',r.candidates.mass),line('Combination',C,C.resolved?`; ${junction('neck-transition','neck')}; ${junction('shoulder-transition','shoulder')}${C.spans.shoulder===0?'; the shoulder crossing lies beyond the mass\'s tip, so the shoulder junction takes none of the shoulder boundary':''}${C.spans.junctionsMeet?'; both junctions take their whole half of the trapezius side and meet at its middle':''}`:'')].join(' ');}).join(' ')+(choice==='neutral'?' Neutral selects none: resolved candidates are compared, not unresolved.':'');
  const derivedStudies={
   arm:{logic:ArmConstruction,choices:ArmConstruction.overlapOrders,choiceKey:'overlap',report:limbReport,resolve:(m,s)=>[ArmConstruction.resolve(G.armStudy(m.p),m.p,{detailScale:m.detailScale,scaleUnit:m.scaleUnit,detailUnit:m.detailUnit,study:s})]},
   legs:{logic:LegConstruction,choices:LegConstruction.overlapOrders,choiceKey:'overlap',report:limbReport,resolve:(m,s)=>m.sides.map(l=>LegConstruction.resolve(l,m,{study:s}))},

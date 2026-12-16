@@ -21,9 +21,8 @@ const BodyFigures=(()=>{
  // Construction-derived limb studies (#35): draw what ArmConstruction and LegConstruction derive; no geometry is decided here.
  const deg=u=>Math.atan2(u.y,u.x)*180/Math.PI;
  const shape=(e,c=C.teal,extra='')=>`<ellipse cx="${fmt(e.c.x)}" cy="${fmt(e.c.y)}" rx="${fmt(e.a)}" ry="${fmt(e.b)}" transform="rotate(${fmt(deg(e.u))} ${fmt(e.c.x)} ${fmt(e.c.y)})" fill="none" stroke="${c}" stroke-width=".027" ${extra}/>`;
- // A candidate segment as an exact SVG line or elliptical arc. Arc parameters run from u toward n; SVG's sweep flag follows screen orientation.
- const segmentPath=s=>{if(s.kind==='line')return `M${pt(s.from)} L${pt(s.to)}`;const e=s.shape,positive=(s.sweep>0)===(e.u.x*e.n.y-e.u.y*e.n.x>0);return `M${pt(s.from)} A${fmt(e.a)} ${fmt(e.b)} ${fmt(deg(e.u))} ${Math.abs(s.sweep)>Math.PI?1:0} ${positive?1:0} ${pt(s.to)}`;};
- const segmentMark=(s,c,w,extra='')=>`<path data-segment="${s.id}" data-relationship="${s.relationship}" d="${segmentPath(s)}" fill="none" stroke="${c}" stroke-width="${w}" ${extra}/>`;
+ // Candidate segments are drawn by the shared candidate presentation (construction-candidate.results.js).
+ const CP=CandidatePresentation,segmentMark=CP.pieceMark;
  const derivedLayers=['derivedJoints','seated','tangents','contacts','intersections','retained','exterior','interior'];
  // One limb's derived layers. `limb` is the region's construction module, `resolve` resolves this limb with it, and `note`
  // is where a genuine solver failure is written. A valid exterior without an inner crease is drawn like any other.
@@ -51,10 +50,6 @@ const BodyFigures=(()=>{
  // not selected) and unresolved candidates are drawn differently, since selection never decides whether a construction resolved.
  const neckLayers=['derivedJoints','studyMasses','attachments','attachmentTangents','intersections','retained','exterior','candidates','unresolved'];
  const candidateColour={transition:C.teal,mass:C.blue,combination:C.magenta};
- const neckPath=q=>q.kind==='conic'?'M'+Array.from({length:49},(_,k)=>pt(ConstructionPath.pieceAt(q,k/48))).join(' L'):segmentPath(q);
- const neckMark=(q,c,w,extra='')=>`<path data-segment="${q.id}" data-relationship="${q.relationship}"${q.candidate?` data-candidate="${q.candidate}"`:''} d="${neckPath(q)}" fill="none" stroke="${c}" stroke-width="${w}" ${extra}/>`;
- const marker=(attr,p,c=C.gold,r=.035)=>`<circle ${attr} cx="${fmt(p.x)}" cy="${fmt(p.y)}" r="${r}" fill="${c}"/>`;
- const controlPolygon=(id,a,k,b)=>`<path data-tangent="${id}" d="M${pt(a)} L${pt(k)} L${pt(b)}" fill="none" stroke="${C.magenta}" stroke-width=".014"/>`;
  function derivedNeckShoulder(m,step,L,view){
   // Opt-in like the limb studies: with none of its layers visible, nothing is resolved. Its forms appear with the attachments (step 8).
   if(step<8||!neckLayers.some(n=>L[n]))return '';
@@ -65,14 +60,13 @@ const BodyFigures=(()=>{
   if(L.studyMasses)g.push(grp('studyMasses',`<g data-mass="neck">${shape(sides[0].construction.masses.neck)}</g>`+each(({construction:k})=>`<g data-mass="shoulder">${shape(k.masses.shoulder)}</g>`+(hypothesis==='transition'?'':`<g data-mass="trapezius">${shape(k.masses.trapezius,C.teal,'stroke-dasharray=".09 .05"')}</g>`))));
   if(step<9)return g.join('');
   const used=({relations:r})=>hypothesis==='neutral'?Object.values(r.candidates):[r.candidates[hypothesis]];
-  if(L.attachments)g.push(grp('attachments',each(x=>{const c=x.relations.common;return marker('data-reference="neck root"',c.neckRoot,C.blue)+marker('data-reference="head–neck tangency"',c.tangency,C.blue)+marker('data-reference="shoulder end"',c.end,C.blue)+used(x).filter(k=>k.hypothesis!=='mass'&&k.attachments.neck).map(k=>marker(`data-attachment="neck" data-candidate="${k.hypothesis}"`,k.attachments.neck,C.gold,.05)+marker(`data-attachment="shoulder" data-candidate="${k.hypothesis}"`,k.attachments.shoulder,C.gold,.05)+(k.transitions||[]).map(t=>marker(`data-transition-end="${t.id}"`,t.from,C.magenta)+marker(`data-transition-end="${t.id}"`,t.to,C.magenta)).join('')).join('');})));
+  if(L.attachments)g.push(grp('attachments',each(x=>{const c=x.relations.common;const marker=CP.marker;return marker('data-reference="neck root"',c.neckRoot,C.blue)+marker('data-reference="head–neck tangency"',c.tangency,C.blue)+marker('data-reference="shoulder end"',c.end,C.blue)+used(x).filter(k=>k.hypothesis!=='mass'&&k.attachments.neck).map(k=>marker(`data-attachment="neck" data-candidate="${k.hypothesis}"`,k.attachments.neck,C.gold,.05)+marker(`data-attachment="shoulder" data-candidate="${k.hypothesis}"`,k.attachments.shoulder,C.gold,.05)+(k.transitions||[]).map(t=>marker(`data-transition-end="${t.id}"`,t.from,C.magenta)+marker(`data-transition-end="${t.id}"`,t.to,C.magenta)).join('')).join('');})));
   // Tangents: the transition hypothesis's rails from each anchor to their corner, and each transition's control polygon.
-  if(L.attachmentTangents)g.push(grp('attachmentTangents',each(x=>used(x).map(k=>{if(k.hypothesis==='transition'&&k.tangents.corner)return controlPolygon('transition rails',k.tangents.neck.at,k.tangents.corner,k.tangents.shoulder.at);return (k.transitions||[]).filter(t=>t.corner).map(t=>controlPolygon(t.id,t.from,t.corner,t.to)).join('');}).join(''))));
+  if(L.attachmentTangents)g.push(grp('attachmentTangents',each(x=>used(x).map(k=>{if(k.hypothesis==='transition'&&k.tangents.corner)return CP.controlPolygon('transition rails',k.tangents.neck.at,k.tangents.corner,k.tangents.shoulder.at,C.magenta);return (k.transitions||[]).filter(t=>t.corner).map(t=>CP.controlPolygon(t.id,t.from,t.corner,t.to,C.magenta)).join('');}).join(''))));
   if(L.intersections)g.push(grp('intersections',each(x=>used(x).flatMap(k=>k.crossings).filter((c,i,a)=>a.findIndex(o=>o.id===c.id)===i).map(c=>`<circle data-intersection="${c.id}" cx="${fmt(c.at.x)}" cy="${fmt(c.at.y)}" r=".06" fill="none" stroke="${C.magenta}" stroke-width=".02"/>`).join(''))));
-  if(L.retained)g.push(grp('retained',each(({selection:sel})=>sel.contour.filter(q=>q.kind==='arc').map(q=>neckMark(q,C.teal,.075,'stroke-opacity=".4"')).join(''))));
-  if(L.exterior)g.push(grp('exterior',each(({selection:sel})=>sel.contour.map(q=>neckMark(q,C.ink,.036)).join(''))));
-  if(L.candidates)g.push(grp('candidates',each(({selection:sel})=>sel.comparison.map(q=>neckMark(q,candidateColour[q.candidate],.024,'stroke-dasharray=".12 .05" data-comparison="true"')).join(''))));
-  if(L.unresolved)g.push(grp('unresolved',each(({selection:sel})=>sel.unresolved.map(q=>neckMark(q,C.gold,.028,'stroke-dasharray=".07 .05" data-unresolved="true"')).join(''))));
+  // The selection's states, drawn by the shared candidate presentation; the layer names are the lesson's.
+  const states=sides.map(({selection:sel})=>CP.states(sel,{retained:C.teal,contour:C.ink,comparison:candidateColour,unresolved:C.gold})),layer=(id,state)=>{if(L[id])g.push(grp(id,states.map(x=>x[state]).join('')));};
+  layer('retained','retained');layer('exterior','contour');layer('candidates','comparison');layer('unresolved','unresolved');
   return g.join('');
  }
  const derivedLeg=(m,l,step,L,view)=>derivedLimb(LegConstruction,()=>LegConstruction.resolve(l,m,{study:view.study}),G.P(l.hip.x-.6*l.s-.4,m.pelvisY-1.2),step,L,view);

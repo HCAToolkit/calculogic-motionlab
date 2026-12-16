@@ -21,8 +21,10 @@
  * is corrected and no other form is reshaped to make it resolve. The transition inputs never change a mass, and the trapezius
  * half-width never changes the transition hypothesis. */
 const NeckShoulderConstruction=(()=>{
- const Sh=ConstructionShape,S=ShoulderConstruction;
- const {line,arc,pieceAt,pieceDir,subPiece,pieceLength,pathLength,atLength,trimEnd,trimStart,real,openPathTurns,gaps}=ConstructionPath;
+ const Sh=ConstructionShape,S=ShoulderConstruction,Cand=ConstructionCandidate;
+ const {line,arc,pieceDir,subPiece,pieceLength,pathLength,atLength,trimEnd,trimStart,real}=ConstructionPath;
+ // A candidate from its pieces (construction-candidate.logic.js): joins, pieces inside other forms, turns and validity.
+ const finish=Cand.assemble;
  const {P,sub,add,mul,dot,cross,norm,unit,TAU,wrap}=PlanarVector,HALF=Math.PI/2;
  const hypotheses=['transition','mass','combination','neutral'];
  // Research inputs for the study only (neck-shoulder-study.knowledge.js); they are not character parameters and are not saved.
@@ -45,8 +47,6 @@ const NeckShoulderConstruction=(()=>{
  const neckT=(s,f)=>s>0?f*HALF:Math.PI-f*HALF;
  const shoulderT=(s,f)=>Math.PI+s*f*HALF;
 
- // Points where any candidate piece passes inside one of the forms it is not drawn on.
- function passesInside(pieces,forms){const out=[];for(const q of pieces)for(const [name,shape] of Object.entries(forms)){if(q.on===name)continue;let worst=1;for(let k=1;k<48;k++)worst=Math.min(worst,Sh.level(shape,pieceAt(q,k/48)));if(worst<1-1e-6)out.push({piece:q.id,form:name,depth:1-worst});}return out;}
 
  // The study's transition instances (neck-shoulder-study.knowledge.js), each resolved through the operation catalog. An instance
  // reads its own inputs through its parameter keys and runs the operation it names; the region supplies the endpoints and
@@ -56,7 +56,6 @@ const NeckShoulderConstruction=(()=>{
  const runTransition=(key,args)=>transitions[key].operation.implementation(args);
  const limitationText=(key,code,where)=>transitions[key].operation.contract.limitations[code].describe(where);
  const corner=TransitionOperation.tangentCorner;
- const finish=(hypothesis,pieces,forms,unresolved,extra)=>{const problems=gaps(pieces);const inside=passesInside(pieces,forms);for(const x of inside)unresolved.push(`The ${x.piece} passes inside the ${x.form} mass.`);return {hypothesis,pieces,inside,corners:openPathTurns(pieces),unresolved,problems,resolved:!unresolved.length&&!problems.length,...extra};};
 
  // 2. Relationships: each hypothesis's candidate contour, from the neck root to the shoulder mass's lateral side.
  function relate(k){
@@ -146,12 +145,8 @@ const NeckShoulderConstruction=(()=>{
  // 3. Selection, a viewing decision that never changes whether a construction resolved. The chosen hypothesis's candidate is the
  // contour when it resolves; when it does not, it is unresolved. Neutral selects none: the candidates that resolve are offered for
  // comparison, and only those that do not resolve are unresolved.
- function select(r,hypothesis){
-  if(!hypotheses.includes(hypothesis))throw Error(`Trapezius hypothesis must be one of: ${hypotheses.join(', ')}.`);
-  const all=Object.values(r.candidates),tag=c=>c.pieces.map(q=>({...q,candidate:c.hypothesis}));
-  if(hypothesis==='neutral')return {hypothesis,contour:[],comparison:all.filter(c=>c.resolved).flatMap(tag),unresolved:all.filter(c=>!c.resolved).flatMap(tag)};
-  const c=r.candidates[hypothesis];return c.resolved?{hypothesis,contour:c.pieces,comparison:[],unresolved:[]}:{hypothesis,contour:[],comparison:[],unresolved:tag(c)};
- }
+ // The rule is the shared candidate selection (construction-candidate.logic.js); the choices are this study's hypotheses.
+ const select=(r,hypothesis)=>Cand.select(r.candidates,hypothesis,hypotheses,'Trapezius hypothesis');
  // The two sides' resolved constructions are kept, so a change of hypothesis or layers reuses them instead of rebuilding.
  const cached=ResolutionCache.cache(2);
  function resolve(m,l,opts={}){const study=C.resolve(NeckShoulderStudyParameters,opts.study),key=JSON.stringify([l.s,l.shoulder,l.upper.u,l.upper.length,m.neckY,m.neckR,m.neckHalfWidth,m.head.R,m.head.neckRoot(m.neckHalfWidth*m.head.R),m.p.arm,m.detailUnit,m.scaleUnit,study]);return cached(key,()=>{const construction=construct(m,l,{study});return {construction,relations:relate(construction)};});}
