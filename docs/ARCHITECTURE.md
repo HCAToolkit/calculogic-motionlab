@@ -1381,6 +1381,103 @@ The investigation is about removing the dependency on page presentation:
 3. **Runtime alternatives against the inventory.** The deferred note already says Electron alone isn't enough: the tracking loop must not depend on page visibility. Either background throttling is disabled, or tracking moves out of the renderer. The comparison asks which runtime-adaptable responsibilities each alternative would reimplement, and which portable capabilities move unchanged.
 4. **Freshness.** Freshness work follows "Freshness: responsibilities and boundaries" above. Whether to report stalls (diagnostics only) is a separate, small decision. Any change to what is submitted to the receiver during a stall is out of scope.
 
+### A. Investigation: an interface-independent tracking runtime
+
+Classification: Draft proposal, pending independent review and the owner's adoption. It answers the questions of A above with documented platform capabilities and the owner's hardware observations, and proposes the smallest experiments that would settle what remains uncertain. It selects no runtime and authorizes no implementation, experiments included: each experiment needs its own authorization.
+
+**Objective.** The long-term goal is a tracking runtime whose operation doesn't depend on the interface being visible or active. Keeping the browser page active is not the goal.
+
+**Evidence classes.** Every statement below is one of these:
+- *documented:* stated in a platform source, listed at the end of this section with its retrieval date;
+- *observed:* seen on the owner's Windows streaming setup (see "Known technical debt" and E7);
+- *unverified:* neither of the above. Each unverified point names the experiment that would settle it.
+
+#### Current chain (established from the code)
+
+Everything runs on one page's main thread:
+1. **Acquisition.** `getUserMedia` delivers the camera to a page `<video>` element. `requestVideoFrameCallback` hands each presented frame to the pipeline (`CameraFrameSource`).
+2. **Inference.** It runs synchronously inside that callback: `detectForVideo` on the video element, with the GPU delegate on the page's WebGL context (`HolisticProvider`).
+3. **Reconstruction.** The pipeline subscribers then run: hand solving, hold, filtering and selection.
+4. **Output.** One VMC message per processed frame is submitted over a WebSocket to the Node bridge, which sends UDP.
+5. **Recording**, when on, copies the frame with an `OffscreenCanvas` and encodes it later, on the same thread.
+
+**What is documented about presentation.** The callback runs when a new video frame is sent to the compositor [MDN rVFC]. Browsers generally stop `requestAnimationFrame` in background tabs [MDN visibility].
+
+**What is observed.** Frames stopped arriving in a background tab, a minimized window and a window covered by a fullscreen application. In E7, two stops of 9.6 s and 14.9 s fit a covered window. That a hidden page composites no video frames, and so gets no callback, is consistent with these observations, but it is not documented in the sources consulted.
+
+#### The six responsibilities
+
+| Responsibility | Today | Dependency on the interface | Question |
+|---|---|---|---|
+| Camera acquisition | `CameraFrameSource`: a `<video>` element and `requestVideoFrameCallback` | **direct:** frames arrive only as presented frames (observed) | Can frames arrive without presentation? |
+| Inference | `HolisticProvider` on the main thread, using the page's WebGL context | **indirect:** it runs only when a frame arrives. Its own dependency on the page is unverified | Can processing continue without the interface? |
+| Motion reconstruction | `motion/hand/`, `handMotionStage`, selection: all portable in the inventory | **none of its own:** it runs per frame | Which components move unchanged? All of the portable tier, by the inventory |
+| Output transport | `VmcBridgeClient` (browser `WebSocket`) to the Node `bridge/` (UDP) | **indirect:** it sends only what is processed. The bridge is already a separate process | Can VMC output continue while the interface is inactive? |
+| Runtime freshness | not implemented | any detector in the page shares the page's throttling | Can a stall be detected independently of the stalled component? |
+| Recording | `ClipRecorder` with `FrameEncoder`, subscribed to the pipeline | **indirect:** it records only what is processed | Can recording stay optional without affecting live tracking? Today it already is a subscriber, and E1–E7 showed live tracking keeping its rate while the recorder fell behind |
+
+#### Options compared
+
+The options are not exclusive. Worker execution (O2) could run inside a desktop runtime (O3, O4).
+
+| | O0 Browser page (today) | O1 Camera track read directly, in the page | O2 Tracking in a dedicated worker | O3 Electron, `backgroundThrottling: false` | O4 Desktop runtime with tracking apart from the interface |
+|---|---|---|---|---|---|
+| What changes | nothing | frame acquisition only: a new `FrameSource` reading `VideoFrame`s through `MediaStreamTrackProcessor`. The frame contract gains a third image type, or is generalized | acquisition (O1, in a worker); inference with an `OffscreenCanvas`; the pipeline and motion stages move into the worker; `PerceptionApp`'s operations talk to it through messages | the host: a window that loads the existing app. The bridge could later move into the main process | the host and process structure. Tracking runs in its own context (a renderer without a visible window, or a separate process); the interface becomes a client of `PerceptionApp`'s operations |
+| Independence from the interface | none (observed) | **unverified:** documented to deliver frames from the track, not through presentation [W3C transform]; whether it keeps delivering in a hidden page isn't documented (X1) | **unverified:** workers have no rendering of their own, but whether a hidden page's worker keeps receiving frames and GPU time isn't documented (X2, X3) | **documented** for visibility: the page stays `visible` even when minimized, occluded or hidden [Electron visibility, web-preferences]. Whether video frames keep reaching the callback is unverified (X4) | **by construction**, if tracking runs where the interface's state doesn't reach. Which context can host WebGL inference is the open point: `utilityProcess` is Node-only, without DOM or WebGL [Electron utilityProcess] |
+| Compatibility | Chromium browsers (File System Access) | Chrome and Edge 94+, exposed on `Window` (MDN data marks this partial: the specification exposes it on `DedicatedWorker`); not Firefox [BCD] | depends on O1 being available in a worker in Chromium (X2) and on Holistic in a worker (X3). The tasks-vision 1.3.0 API accepts an `OffscreenCanvas` and any `TexImageSource` [tasks-vision] | Windows first; the packaged Chromium version is pinned by Electron | as O3; more so for a native process |
+| Extraction boundaries used | — | `FrameSource`, `CapturedFrame` | `FrameSource`, `PerceptionProvider`, `PerceptionApp`'s one set of operations, which becomes a message boundary | `PerceptionApp`, the UI-free `bridge/` | all of the inventory: the portable tier moves unchanged; the runtime-adaptable tier gets host implementations |
+| Implementation cost | none | small | medium: messaging, frame ownership (`VideoFrame.close`), recorder copies in the worker | medium: packaging, updates and the bridge's place; the app is unchanged | high: process structure, state ownership, the interface as a client |
+| Long-term maintenance | — | low; follows a standard that is still evolving | medium: two contexts to keep coherent | medium: an Electron dependency and its release cadence | highest, but it is the only option that removes the interface from tracking's execution path by design |
+
+**Reading of the table.** Only O4 meets the objective by construction. O3 is documented to keep the page `visible`, but it ties tracking to a window's rendering, so it is a way to keep a page active, not independence. O1 and O2 are steps that O4 would reuse: O1 removes presentation from acquisition, and O2 moves execution off the interface's thread. Whether they help inside a plain browser depends on X1–X3. No option is chosen here.
+
+#### Detection, prevention and recovery
+
+These stay separate, as in "Freshness: responsibilities and boundaries".
+- **Prevention** is what the options differ in.
+- **Detection:**
+  - In O0 and O1, any detector in the page shares the page's throttling. Background tabs' timers are throttled in Chrome after 10 s (budget-based), and tabs with an open WebSocket are exempt [MDN visibility]. MotionLab has one open while VMC output is on, so a detector might survive, but this is unverified (X5).
+  - In O2 a detector in the worker shares the worker's fate.
+  - In O3 and O4 it can live in the main process, outside the tracking context.
+  - The bridge can always see that submissions stopped, but not why.
+- **Recovery** is unchanged by every option. It stays as described under "Current recovery behavior", with no new policy.
+
+#### Smallest experiments (proposed, not implemented, each needing its own authorization)
+
+Each is a development-only page or shell on the owner's Windows setup. It counts frames and callbacks with timestamps, runs no inference unless stated, and records no images, landmarks or clips. Every result is recorded as derived counts.
+
+| | Question | Setup | Settles |
+|---|---|---|---|
+| X1 | Does `MediaStreamTrackProcessor` keep delivering frames in a background tab, a minimized window and a covered window, where the callback stops? | a page reading the same camera both ways; frames per second while visible and while hidden, 30 s each | O1 |
+| X5 | Do timers keep firing in a hidden page with an open WebSocket? | the same page, with a 250 ms interval and a local WebSocket | page-local detection in O0 and O1 |
+| X2 | Is `MediaStreamTrackProcessor` available in a dedicated worker in the owner's Chrome and Edge, and does it deliver while the page is hidden? | a track transferred to a worker | O2 acquisition |
+| X3 | Does Holistic with the GPU delegate initialize in a worker with an `OffscreenCanvas` and `VideoFrame` input, and at what latency compared with the main thread? | the pinned model and runtime, synthetic or live frames, timings only | O2 inference |
+| X4 | Does the callback keep firing in Electron with `backgroundThrottling: false` when the window is minimized or covered? | a minimal shell loading a counting page | O3 |
+
+**Order by ROI:**
+1. X1 and X5 first: they are the cheapest, run in the browser alone, and decide whether a browser-only path is worth pursuing.
+2. X2 and X3 next, since O4 would reuse their results whatever the host.
+3. X4 last, only if O3 stays a candidate.
+
+None of them measures the visibility limitation again for its own sake. Each compares acquisition or execution paths under the same conditions.
+
+**Not authorized here:**
+- runtime selection;
+- experiments or implementation;
+- changes to the frame contract, the provider, `PerceptionApp`, the bridge, the recorder or the clip format;
+- a freshness detector or any change to what is sent during a stall;
+- thresholds.
+
+**Sources** (retrieved 17 December 2026):
+- [MDN rVFC]: MDN, "HTMLVideoElement: requestVideoFrameCallback() method".
+- [MDN visibility]: MDN, "Page Visibility API", section "Policies in place to aid background page performance".
+- [BCD]: MDN browser-compat-data, `api/MediaStreamTrackProcessor.json`.
+- [W3C transform]: W3C, "MediaStreamTrack Insertable Media Processing using Streams" (mediacapture-transform), editor's draft.
+- [Electron visibility]: Electron, `BrowserWindow` documentation, "Page visibility".
+- [Electron web-preferences]: Electron, `WebPreferences`, `backgroundThrottling`.
+- [Electron utilityProcess]: Electron, `utilityProcess` documentation.
+- [tasks-vision]: `@mediapipe/tasks-vision` 1.3.0 type declarations (`VisionTaskOptions.canvas`, `ImageSource = TexImageSource`).
+
 ### B. Recorder throughput (proposed questions)
 
 1. **Reduced-workload baseline, collected as E8.** With Warudo and OBS closed (MotionLab's visibility was requested, not confirmed), the encoding stage returned to December's level (median 5.9 ms), and the recorder kept up at 15 frames per second. The computer had also been restarted, fewer tabs were open, and both the camera rate and the inference time were lower. So E8 doesn't isolate the cause, and it is no reason to replace the encoder.
