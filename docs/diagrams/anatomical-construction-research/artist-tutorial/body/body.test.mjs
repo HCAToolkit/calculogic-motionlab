@@ -1,5 +1,5 @@
 import {test} from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import {readFileSync} from 'node:fs';
-const ctx=vm.createContext({});vm.runInContext(['../head/features.logic.js','../head/features.results.js','../head/face-contour.logic.js','../head/head.logic.js','../head/head.results.js','../head/parameters.knowledge.js','../head/profile.logic.js','proportions.logic.js','body.logic.js','construction/planar-vector.logic.js','construction/construction-shape.logic.js','construction/resolution-cache.logic.js','construction/construction-path.logic.js','construction/construction-candidate.logic.js','construction/study-parameter.contracts.js','studies/shoulder-construction.knowledge.js','studies/arm-study.knowledge.js','studies/hip-construction.knowledge.js','studies/leg-study.knowledge.js','operations/transition-operation.contracts.js','operations/transition-operation.logic.js','operations/transition-operations.knowledge.js','studies/neck-shoulder-study.knowledge.js','studies/limb-construction.logic.js','studies/shoulder-construction.logic.js','studies/arm-construction.logic.js','studies/hip-construction.logic.js','studies/leg-construction.logic.js','studies/neck-shoulder-construction.logic.js','construction/construction-candidate.results.js','studies/limb-study.results.js','studies/neck-shoulder-study.results.js','body.results.js','catalog.knowledge.js','profile.logic.js'].map(n=>readFileSync(new URL(n,import.meta.url),'utf8')).join('\n;\n'),ctx);const G=vm.runInContext('BodyGeometry',ctx),F=vm.runInContext('BodyFigures',ctx),cat=vm.runInContext('BodyCatalog',ctx),controls=vm.runInContext('BodyControls',ctx);const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-9,`${a} != ${b}`);
+const ctx=vm.createContext({});vm.runInContext(['../head/features.logic.js','../head/features.results.js','../head/face-contour.logic.js','../head/head.logic.js','../head/head.results.js','../head/parameters.knowledge.js','../head/profile.logic.js','proportions.logic.js','body.logic.js','construction/planar-vector.logic.js','construction/construction-shape.logic.js','construction/resolution-cache.logic.js','construction/construction-path.logic.js','construction/construction-candidate.logic.js','construction/study-parameter.contracts.js','studies/shoulder-construction.knowledge.js','studies/arm-study.knowledge.js','studies/hip-construction.knowledge.js','studies/leg-study.knowledge.js','operations/transition-operation.contracts.js','operations/transition-operation.logic.js','operations/transition-operations.knowledge.js','studies/neck-shoulder-study.knowledge.js','studies/pelvis-hip-study.knowledge.js','studies/limb-construction.logic.js','studies/shoulder-construction.logic.js','studies/arm-construction.logic.js','studies/hip-construction.logic.js','studies/leg-construction.logic.js','studies/neck-shoulder-construction.logic.js','studies/pelvis-hip-construction.logic.js','construction/construction-candidate.results.js','studies/limb-study.results.js','studies/neck-shoulder-study.results.js','studies/pelvis-hip-study.results.js','body.results.js','catalog.knowledge.js','profile.logic.js'].map(n=>readFileSync(new URL(n,import.meta.url),'utf8')).join('\n;\n'),ctx);const G=vm.runInContext('BodyGeometry',ctx),F=vm.runInContext('BodyFigures',ctx),cat=vm.runInContext('BodyCatalog',ctx),controls=vm.runInContext('BodyControls',ctx);const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-9,`${a} != ${b}`);
 test('exact head proportions and normalized standing height',()=>{const m=G.build();close(m.H,1+Math.SQRT2);close(m.footY+1,m.H*m.p.height);close(2*m.a,Math.SQRT2);});
 test('thoracic and waist reference circles are tangent',()=>{const m=G.build({basis:'original',height:6.4});close(m.chestY+m.p.thorax,m.waistY-m.p.thorax/2);close(m.waistY+m.p.thorax/2,m.pelvisY-m.p.thorax/2);});
 test('thighs contain both skeletal joint centers and calf overlaps knee',()=>{for(const l of G.build().sides){const m=G.masses(l,G.defaults);assert.ok(m.thigh.start<0&&m.thigh.end>1);assert.ok(m.calf.start<0&&m.calf.end<1);const rad=m.thigh.angle*Math.PI/180;close(-Math.sin(rad),l.femur.u.x);close(Math.cos(rad),l.femur.u.y);}});
@@ -69,7 +69,9 @@ test('derived joint references draw the joints the study uses, and the original 
 test('nothing is derived while the study is not in use',()=>{const resolve=Arm.resolve;let calls=0;Arm.resolve=(...a)=>{calls++;return resolve(...a);};try{const c=cat.arm,legacy=Object.fromEntries(c.layers.map(n=>[n,!['derivedJoints','seated','tangents','contacts','intersections','retained','exterior','interior'].includes(n)]));for(let s=1;s<=c.steps.length;s++)F.render('arm',s,legacy,G.defaults,{study:{elbowJoint:.6}});assert.equal(calls,0);F.render('arm',4,{exterior:true},G.defaults);assert.equal(calls,1);}finally{Arm.resolve=resolve;}});
 
 // Construction-derived leg study (#35): the leg owns its definitions; the two-segment geometry is shared with the arm.
-const Leg=vm.runInContext('LegConstruction',ctx),legStudyControls=vm.runInContext('StudyParameterContract.controls(LegStudyParameters)',ctx),derivedLayerIds=['derivedJoints','seated','tangents','contacts','intersections','retained','exterior','interior'];
+const Leg=vm.runInContext('LegConstruction',ctx),legStudyControls=vm.runInContext('StudyParameterContract.controls(LegStudyParameters)',ctx),
+ // Every derived layer the Pelvis and leg forms lesson shows: those of the studies it hosts (the leg and pelvis-and-hip studies).
+ derivedLayerIds=[...new Set(F.studies('legs').flatMap(st=>st.layers))];
 // A synthetic leg-like chain: the knee 4 below the hip (shifted sideways by `tilt`), the shin turned from the femur's
 // direction by `deg` (positive turns toward +x); `mirror` reflects the whole chain across the vertical axis.
 const syntheticBuilt=(deg,{mirror=1,kneeR=.3,tilt=0}={})=>{const hip=G.P(0,0),knee=G.P(mirror*tilt,4),femur=G.segment(hip,knee),t=Math.atan2(femur.u.y,femur.u.x)-mirror*deg*Math.PI/180,ankle=G.P(knee.x+4*Math.cos(t),knee.y+4*Math.sin(t));return Limb.construct({segments:[femur,G.segment(knee,ankle)],joints:[{id:'hip',c:hip,r:.5},{id:'knee',c:knee,r:kneeR},{id:'ankle',c:ankle,r:.17}],regions:[{name:'thigh',massId:'thigh mass',length:4.9,halfWidth:.64},{name:'calf',massId:'calf mass',length:2.58,halfWidth:.37}]});};
@@ -142,7 +144,11 @@ const version2Construction=[["classical",0,2,1.6,0.13,1.7944191,"7a32ab1e","23e1
 const svgDigest=svg=>{const e=svg.split(/(?=<)/).map(t=>t.replace(/-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/g,v=>{const r=Math.round(+v*1e4)/1e4;return Object.is(r,-0)?'0':String(r);})).sort().join('');let h=0x811c9dc5;for(let i=0;i<e.length;i++){h^=e.charCodeAt(i);h=Math.imul(h,16777619)>>>0;}return h.toString(16).padStart(8,'0');};
 test('version 2 characters keep every construction dimension and every rendered lesson as they were saved',()=>{const HP=vm.runInContext('HeadProfile',ctx),prox=vm.runInContext('BodyHeadProxies',ctx);assert.equal(version2Construction.length,version2Landmarks.length);for(const [basis,hi,height,minLegSpan,groinHalf,shoulderHalf,...digests] of version2Construction){const head=HP.normalize(v2Heads[hi]),p={...G.defaults,...Profile.migrate(2,{basis,height,...v2Regions},head),headProfile:head,...Object.fromEntries(Object.entries(prox).map(([k,[n,f]])=>[k,head[n]/f]))},m=G.build(p),label=`${basis}/${hi}/${height}`;
  for(const [k,v] of [['minLegSpan',minLegSpan],['groinHalf',groinHalf],['shoulderHalf',shoulderHalf]])assert.ok(Math.abs(m[k]-v)<2e-9,`${label} ${k} ${m[k]} != ${v}`);close(m.detailUnit,m.detailScale);
- assert.deepEqual(['combined','legs','arm'].map(kind=>svgDigest(F.render(kind,cat[kind].steps.length,Object.fromEntries(cat[kind].layers.map(n=>[n,true])),p))),digests,label);}});
+ // The digests are those of the lessons and studies a saved character had: the pelvis-and-hip study (#51, slice 3), added
+ // after them, is drawn after the leg study and leaves everything before it unchanged.
+ const all=kind=>F.render(kind,cat[kind].steps.length,Object.fromEntries(cat[kind].layers.map(n=>[n,true])),p),legs=vm.runInContext('BodyLessonStudies.legs',ctx),hosted=legs.slice();let saved;
+ try{legs.length=0;legs.push('leg');saved=['combined','legs','arm'].map(all);}finally{legs.length=0;legs.push(...hosted);}
+ assert.deepEqual(saved.map(svgDigest),digests,label);assert.ok(all('legs').startsWith(saved[1].slice(0,-6)),label);}});
 test('the detail reference is migration data, not a control: new characters have none, and from migration on detail lengths scale with the body',()=>{assert.equal(G.defaults.detailReference,null);assert.ok(!cat.combined.controls.includes('detailReference'));assert.ok(!Object.hasOwn(controls,'detailReference'));
  const fresh=G.build({basis:'classical',headProfile:{height:125}});close(fresh.detailUnit,fresh.scaleUnit);assert.equal(Profile.migrate(2,{basis:'classical'},{}).detailReference,null);assert.equal(Profile.migrate(2,{basis:'original'},{height:125}).detailReference,null);
  const p=Profile.migrate(2,{basis:'classical',height:8},{height:125}),a=G.build({...p,headProfile:{height:125}});close(p.detailReference,p.bodyScale);close(a.detailUnit,a.detailScale);
@@ -495,7 +501,7 @@ test('candidate assembly and selection are shared, and a choice never changes wh
 // Study hosting (#51, PR #63): each lesson hosts its studies by definition; the page holds no study-specific configuration or wording.
 test('lessons host their studies, each study brings its own definition, and the page only routes state',()=>{
  const hosted=vm.runInContext('BodyLessonStudies',ctx),C=vm.runInContext('StudyParameterContract',ctx),of=k=>F.studies(k);
- assert.deepEqual(plain(hosted),{arm:['arm'],legs:['leg'],central:['neckShoulder']});for(const k of Object.keys(hosted))assert.deepEqual(plain(of(k).map(s=>s.id)),plain(hosted[k]));assert.deepEqual(plain(of('combined')),[]);
+ assert.deepEqual(plain(hosted),{arm:['arm'],legs:['leg','pelvisHip'],central:['neckShoulder']});for(const k of Object.keys(hosted))assert.deepEqual(plain(of(k).map(s=>s.id)),plain(hosted[k]));assert.deepEqual(plain(of('combined')),[]);
  const all=Object.keys(hosted).flatMap(of),ids=all.map(s=>s.id);assert.equal(new Set(ids).size,ids.length);assert.throws(()=>{hosted.arm.push('missing');try{F.studies('arm');}finally{hosted.arm.pop();}},/No study missing/);
  for(const st of all){for(const k of ['text','parameters','choices','choiceKey','layers','resolve','report','render'])assert.ok(st[k]!==undefined,`${st.id}.${k}`);assert.ok(st.choices.includes('neutral'));for(const c of st.choices)assert.ok(st.text.choices[c],`${st.id} names ${c}`);assert.deepEqual(plain(C.problems(st.parameters)),[]);}
  const code=pageSource.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm,'');for(const re of [/ArmConstruction|LegConstruction|NeckShoulderConstruction/,/limbReport|neckReport/,/\b(trapezius|overlap order|hypothes\w*|crease|junction)\b/i,/DerivedStudyText|StudyControls/])assert.doesNotMatch(code,re);
@@ -521,3 +527,87 @@ test('the buttock mass has one definition, which the lesson draws',()=>{
  for(const basis of ['original','classical','superChibi'])for(const glute of [.75,1,1.25]){const m=G.build({...G.defaults,basis,glute}),svg=F.render('legs',2,{glutes:true},m.p);
   for(const s of [-1,1]){const b=G.buttock(m,s);assert.equal(b.angle,-s*17);close(b.rx,m.pelvisHalf*.52*glute);assert.ok(svg.includes(`cx="${b.center.x}" cy="${b.center.y}" rx="${b.rx}" ry="${b.ry}"`),`${basis} ${glute} ${s}`);}}
  assert.doesNotMatch(readFileSync(new URL('body.results.js',import.meta.url),'utf8'),/\*17|w\*\.54/,'the drawing holds no copy of the buttock geometry');});
+
+// The pelvis-and-hip study (#51, slice 3).
+const PH=vm.runInContext('PelvisHipConstruction',ctx),PHS=vm.runInContext('PelvisHipStudy',ctx),Sh=vm.runInContext('ConstructionShape',ctx),CPath=vm.runInContext('ConstructionPath',ctx);
+const phOf=(p={},study={},side=1)=>{const m=G.build({...G.defaults,basis:'classical',...p}),l=m.sides[side];return {m,l,...PH.resolve(m,l,{study})};};
+// A path's geometry, sampled, so two constructions can be compared without the objects they are made of.
+const trace=pieces=>pieces.map(q=>[q.id,...[0,.25,.5,.75,1].flatMap(t=>{const a=CPath.pieceAt(q,t);return [a.x,a.y];})]);
+const sameTrace=(a,b,label)=>{const x=trace(a),y=trace(b);assert.equal(x.length,y.length,label);x.forEach((q,i)=>{assert.equal(q[0],y[i][0],label);q.slice(1).forEach((v,j)=>assert.ok(Math.abs(v-y[i][j+1])<1e-9,`${label}: ${q[0]}`));});};
+test('the pelvis-and-hip study builds its hip and thigh from the shared definition, with the same inputs as the leg study',()=>{
+ const LP=vm.runInContext('LegStudyParameters',ctx),HP=vm.runInContext('HipParameters',ctx),PP=vm.runInContext('PelvisHipStudyParameters',ctx);
+ for(const d of HP){assert.equal(PP.find(x=>x.key===d.key),d);assert.equal(LP.find(x=>x.key===d.key),d);}
+ for(const basis of ['classical','superChibi','original'])for(const study of [{},{hipJoint:1.3,thighLength:.7},{hipJoint:2.5,thighLength:1.6}]){const m=G.build({...G.defaults,basis});for(const l of m.sides){
+  const a=PH.construct(m,l,{study}),b=Leg.construct(l,m,{study});
+  close(a.joints.hip.r,b.joints.hip.r);for(const f of ['a','b'])close(a.masses.thigh[f],b.masses.thigh[f]);for(const f of ['x','y']){close(a.masses.thigh.c[f],b.masses.thigh.c[f]);close(a.masses.thigh.tip[f],b.masses.thigh.tip[f]);}}}
+ for(const k of Object.keys(PH.studyDefaults))if(!['hipJoint','thighLength'].includes(k))assert.ok(!(k in G.defaults)&&!LP.some(d=>d.key===k),`${k} is the pelvis-and-hip study's own input`);});
+test('the pelvic ellipse, the nominal pelvic width, the hip joints and the contour are kept apart and reported',()=>{
+ const {m,construction:k,relations:r}=phOf();
+ close(k.masses.pelvis.a,m.pelvisRX);close(k.masses.pelvis.b,m.pelvisRY);close(k.masses.pelvis.c.y,m.pelvisY);
+ const e=r.pelvicEvidence;close(e.ellipseHalfWidth,m.pelvisRX);close(e.nominalHalfWidth,m.pelvisHalf);close(e.hipJointOffset,m.sides[1].hip.x);
+ // At the classical defaults they disagree: the ellipse is far narrower than the nominal width, and the joints lie outside it.
+ assert.ok(e.ellipseHalfWidth<e.hipJointOffset&&e.hipJointOffset<e.nominalHalfWidth);for(const h of ['transition','mass','combination'])assert.ok(e.contourReach[h]>e.hipJointOffset,h);
+ const b=G.buttock(m,1);close(k.masses.buttock.a,b.rx);close(k.masses.buttock.b,b.ry);close(k.masses.buttock.c.x,b.center.x);});
+test('the outer hip candidates and the crotch resolve at the defaults, smoothly where their curvatures are positive',()=>{
+ const {relations:r}=phOf(),U=r.endpoints.upper.at;
+ for(const c of [...Object.values(r.candidates),r.crotch]){assert.ok(c.resolved,c.hypothesis+': '+c.unresolved.join(' '));if(c.hypothesis!=='mass')for(const j of c.corners)assert.ok(Math.abs(j.turn)<1e-6,`${c.hypothesis} ${j.between}`);}
+ assert.equal(r.candidates.mass.corners.filter(j=>Math.abs(j.turn)>1).length,2,'the mass hypothesis turns where the forms cross');
+ // Each outer candidate runs from the upper endpoint to the thigh's widest lateral point; the crotch from the crotch reference.
+ for(const c of Object.values(r.candidates)){close(c.pieces[0].from.x,U.x);close(c.pieces.at(-1).to.y,r.endpoints.outer.at.y);}
+ close(r.crotch.pieces[0].from.x,0);close(r.crotch.pieces.at(-1).to.x,r.endpoints.medialEnd.at.x);
+ const k=phOf().construction;close(Sh.level(k.masses.pelvis,U),1);close(Sh.level(k.masses.thigh,r.endpoints.outer.at),1);close(Sh.level(k.masses.thigh,r.endpoints.medial.at),1);});
+test('the two sides mirror each other',()=>{
+ for(const basis of ['classical','heroic','superChibi'])for(const study of [{},{pelvisJunctionExtent:1,thighJunctionExtent:.1,crotchAttachment:.4}]){const m=G.build({...G.defaults,basis}),[L,R]=m.sides.map(l=>PH.resolve(m,l,{study}).relations);
+  const mirror=ps=>trace(ps).map(q=>q.map((v,i)=>i%2===1?-v:v));
+  for(const h of ['transition','mass','combination','crotch']){const a=h==='crotch'?L.crotch:L.candidates[h],b=h==='crotch'?R.crotch:R.candidates[h];assert.equal(a.resolved,b.resolved,`${basis} ${h}`);const x=mirror(a.pieces),y=trace(b.pieces);assert.equal(x.length,y.length);x.forEach((q,i)=>q.slice(1).forEach((v,j)=>assert.ok(Math.abs(v-y[i][j+1])<1e-9,`${basis} ${h} ${q[0]}`)));}}});
+test('each outer junction owns its inputs, and the crotch and the outer hip never read each other\'s',()=>{
+ const base=phOf().relations,piece=(r,id)=>r.candidates.combination.pieces.find(q=>q.id===id);
+ // A pelvis junction change leaves the thigh junction as it was, and the reverse.
+ for(const [mine,other] of [[{pelvisJunctionExtent:.9,pelvisJunctionCurvature:2.5},'thigh-transition'],[{thighJunctionExtent:.9,thighJunctionCurvature:.2},'pelvis-transition']]){const r=phOf({},mine).relations;sameTrace([piece(r,other)],[piece(base,other)],JSON.stringify(mine));assert.notDeepEqual(trace(r.candidates.combination.pieces),trace(base.candidates.combination.pieces));
+  sameTrace(r.candidates.transition.pieces,base.candidates.transition.pieces,'transition');sameTrace(r.candidates.mass.pieces,base.candidates.mass.pieces,'mass');sameTrace(r.crotch.pieces,base.crotch.pieces,'crotch');}
+ // The crotch's inputs change only the crotch; no outer-hip input changes it.
+ const c=phOf({},{crotchAttachment:.35,crotchExtent:1,crotchCurvature:2}).relations;for(const h of ['transition','mass','combination'])sameTrace(c.candidates[h].pieces,base.candidates[h].pieces,h);assert.notDeepEqual(trace(c.crotch.pieces),trace(base.crotch.pieces));
+ for(const study of [{pelvicAttachment:.9},{thighAttachment:.4},{transitionExtent:1,transitionCurvature:3},{pelvisJunctionExtent:0,thighJunctionExtent:1}])sameTrace(phOf({},study).relations.crotch.pieces,base.crotch.pieces,JSON.stringify(study));
+ // The transition inputs never change a mass.
+ const t=phOf({},{transitionExtent:1,thighAttachment:.5}).construction,k=phOf().construction;for(const f of ['pelvis','buttock','thigh'])assert.deepEqual(plain(t.masses[f]),plain(k.masses[f]));});
+test('a buttock adjustment changes only the relationships that depend on the buttock mass',()=>{
+ const base=phOf().relations;for(const glute of [.8,1.25]){const r=phOf({glute}).relations;
+  sameTrace(r.candidates.transition.pieces,base.candidates.transition.pieces,`transition at glute ${glute}`);sameTrace(r.crotch.pieces,base.crotch.pieces,`crotch at glute ${glute}`);
+  for(const h of ['mass','combination'])assert.notDeepEqual(trace(r.candidates[h].pieces),trace(base.candidates[h].pieces),h);}});
+test('the thighs are classified as separated, touching or overlapping, never adjusted, and the crotch reports a thigh it passes inside',()=>{
+ const at=thigh=>phOf({thigh}).relations;assert.equal(at(1).thighs.relationship,'separated');assert.ok(at(1).thighs.gap>0);
+ const wide=at(2.2);assert.equal(wide.thighs.relationship,'overlapping');assert.ok(wide.thighs.gap<0);
+ // The thigh scale at which the medial sides just meet, by bisection: touching.
+ let lo=1,hi=2.2;for(let i=0;i<80;i++){const mid=(lo+hi)/2;if(at(mid).thighs.gap>0)lo=mid;else hi=mid;}const touch=at(lo);assert.equal(touch.thighs.relationship,'touching');
+ // The thighs' dimensions are the shared definition's whatever their relationship.
+ const {m,construction:k}=phOf({thigh:2.2});close(k.masses.thigh.b,m.thighRadius*2.2);
+ assert.ok(wide.crotch.unresolved.some(x=>/passes inside the otherThigh mass/.test(x))||!wide.crotch.resolved,'an overlapping thigh is reported, not corrected');
+ // The outer hip does not depend on the other thigh's relationship.
+ assert.equal(at(1).candidates.transition.resolved,true);});
+test('relationships that cannot be built are reported, and invalid study inputs are refused',()=>{
+ const low=phOf({},{pelvicAttachment:0}).relations;assert.equal(low.candidates.mass.resolved,false);assert.match(low.candidates.mass.unresolved.join(' '),/upper endpoint on the pelvic boundary lies inside the buttock mass/);assert.equal(low.candidates.combination.resolved,false);
+ const high=phOf({},{crotchAttachment:.7}).relations;assert.equal(high.crotch.resolved,false);assert.match(high.crotch.unresolved.join(' '),/do not meet ahead/);for(const h of ['transition','mass','combination'])assert.equal(high.candidates[h].resolved,phOf().relations.candidates[h].resolved);
+ const {m,l}=phOf();for(const study of [{pelvicAttachment:1.5},{crotchAttachment:-.1},{transitionCurvature:-1},{hipJoint:0},{crotchExtent:NaN}])assert.throws(()=>PH.construct(m,l,{study}),JSON.stringify(study));
+ // In-domain values beyond the sliders resolve.
+ assert.doesNotThrow(()=>PH.resolve(m,l,{study:{transitionCurvature:5,hipJoint:2.5}}));});
+test('selecting an outer hip hypothesis never changes whether a candidate resolved; the crotch is the contour where it resolves',()=>{
+ const r=phOf().relations,crotch=r.crotch.pieces.length;
+ for(const h of ['transition','mass','combination']){const s=PH.select(r,h);assert.equal(s.contour.length,r.candidates[h].pieces.length+crotch);assert.equal(s.comparison.length+s.unresolved.length,0);}
+ const n=PH.select(r,'neutral');assert.equal(n.contour.length,crotch);assert.equal(n.unresolved.length,0);assert.deepEqual([...new Set(n.comparison.map(q=>q.candidate))],['transition','mass','combination']);
+ const bad=phOf({},{crotchAttachment:.7}).relations,b=PH.select(bad,'transition');assert.equal(b.contour.length,bad.candidates.transition.pieces.length);assert.ok(b.unresolved.length>0&&b.unresolved.every(q=>q.candidate==='crotch'));
+ assert.throws(()=>PH.select(r,'trapezius'),/Outer hip hypothesis/);});
+test('the integration endpoints are inspectable, and the thigh ones lie on the leg study\'s contour',()=>{
+ for(const basis of ['classical','naturalistic','heroic','superChibi','original'])for(const l0 of [0,1]){const m=G.build({...G.defaults,basis}),l=m.sides[l0],r=PH.resolve(m,l,{}).relations,e=r.endpoints,legExt=Leg.resolve(l,m,{}).relations.exterior,label=`${basis} ${l.s}`;
+  for(const k of ['upper','outer','crotch','medial','medialEnd']){assert.ok(Number.isFinite(e[k].at.x)&&Number.isFinite(e[k].at.y),label+k);close(Math.hypot(e[k].dir.x,e[k].dir.y),1);}
+  close(e.crotch.at.x,0);close(e.crotch.at.y,m.crotchY);close(e.crotch.dir.y,0);
+  // The outer end and the medial attachment and end lie on an arc of the leg study's exterior, on the thigh mass; the upper
+  // endpoint and the crotch reference do not, which is where slice 4 must join the two studies.
+  const onLeg=p=>legExt.some(q=>q.kind==='arc'&&Math.abs(Sh.level(q.shape,p)-1)<1e-9&&(()=>{const t=Sh.param(q.shape,p),f=q.sweep>0?((t-q.t0)%(2*Math.PI)+2*Math.PI)%(2*Math.PI):((q.t0-t)%(2*Math.PI)+2*Math.PI)%(2*Math.PI);return f<=Math.abs(q.sweep)+1e-9;})());
+  for(const k of ['outer','medial','medialEnd'])assert.ok(onLeg(e[k].at),`${label} ${k}`);for(const k of ['upper','crotch'])assert.ok(!onLeg(e[k].at),`${label} ${k}`);}});
+test('the pelvis-and-hip study resolves again whenever an input it reads changes, and is drawn opt-in after the leg study',()=>{
+ const a=phOf(),b=phOf({detailReference:.5}),c=phOf({glute:1.2});assert.notEqual(a.construction.joints.hip.r,b.construction.joints.hip.r);assert.notEqual(a.construction.masses.buttock.a,c.construction.masses.buttock.a);close(phOf().construction.joints.hip.r,a.construction.joints.hip.r);
+ const L=Object.fromEntries(cat.legs.layers.map(n=>[n,!derivedLayerIds.includes(n)]));let calls=0;const resolve=PH.resolve;PH.resolve=(...x)=>{calls++;return resolve(...x);};
+ try{for(let s=1;s<=cat.legs.steps.length;s++)F.render('legs',s,L,G.defaults);assert.equal(calls,0,'nothing is derived while no study layer is on');F.render('legs',3,{hipMasses:true},G.defaults);assert.equal(calls,2,'one resolution per side');}finally{PH.resolve=resolve;}
+ const all=Object.fromEntries(cat.legs.layers.map(n=>[n,true])),svg=F.render('legs',3,all,G.defaults,{studies:{pelvisHip:{hypothesis:'combination'}}});for(const id of PHS.layers)assert.match(svg,new RegExp(`data-layer="${id}"`));assert.match(svg,/data-mass="buttock"/);assert.match(svg,/data-segment="crotch"/);assert.match(svg,/data-segment="pelvis-transition"/);assert.doesNotMatch(svg,/\b(?:NaN|Infinity|undefined)\b/);
+ const report=PHS.report(PHS.resolve(G.build({...G.defaults,basis:'classical'}),{}),PHS.text,'neutral');assert.match(report,/Pelvic width, kept apart/);assert.match(report,/Thighs separated/);assert.match(report,/Crotch: the contour/);
+ const src=readFileSync(new URL('studies/pelvis-hip-construction.logic.js',import.meta.url),'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm,'');assert.doesNotMatch(src,/LegConstruction|LimbConstruction|NeckShoulderConstruction|ShoulderConstruction|trapezius/,'the pelvis study reads no other study');assert.doesNotMatch(src,/function (tangentCorner|tangentFillet|passesInside|assemble)\(|const conicAt/,'it consumes the shared operations');});

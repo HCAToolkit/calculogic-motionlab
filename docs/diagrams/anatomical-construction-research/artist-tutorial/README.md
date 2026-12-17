@@ -128,10 +128,10 @@ The stages are:
 
 An opt-in study in the Pelvis and leg forms lesson that builds each leg's outline from the same construction as the arm, with the leg's own definitions. The pelvis, buttocks, existing thigh and calf ovals, connecting contours, contour stations, feet and saved characters are unchanged, and the new layers start hidden. Both legs are drawn; each is resolved on its own.
 
-- **Joints.** Hip, knee and ankle. The joint radii are the existing leg's (the hip reference circle, the knee and ankle radii of the selected basis), scaled by the hip and knee joint inputs.
+- **Joints.** Hip, knee and ankle. The joint radii are the existing leg's (the hip reference circle, the knee and ankle radii of the selected basis), scaled by the hip and knee joint inputs. The hip joint and the thigh mass are the shared hip definition.
 - **Thigh mass.** Anchored by its proximal tip on the hip joint's boundary, on the femur axis. Its default length reaches the distal end of the existing thigh oval, 1.10 of the femur from the hip center, so it extends past the knee; its half-width is the existing thigh radius times Thigh mass scale. This preserves the existing regional dimension as the starting basis and is open to review.
 - **Calf mass.** An elongated mass anchored by its proximal tip on the knee joint's boundary, on the shin axis, like the forearm. Its default length reaches the distal end of the existing calf oval, 0.57 of the shin from the knee center; its half-width is the existing calf radius times Calf mass scale. Separate muscle masses are deferred until this simpler construction proves insufficient.
-- **Hip.** The hip joint's arc contributes to the thigh outline only where the boundary relationships put it there; it is not forced into the outline. How the thigh joins the pelvis, buttocks and crotch belongs to a later pelvis study.
+- **Hip.** The hip joint's arc contributes to the thigh outline only where the boundary relationships put it there; it is not forced into the outline. How the thigh joins the pelvis, buttocks and crotch is the pelvis-and-hip study's (below), hosted in the same lesson; the two studies share the hip joint and thigh mass (`body/studies/hip-construction.logic.js`) and their two inputs, and neither reads the other's solver.
 - **Knee.** The overlap order defaults to neutral (both crease candidates drawn dashed, neither is the contour); *Thigh nearer* and *Calf nearer* select by the same principle as the elbow.
 - **Straight legs.** A standing leg is nearly straight (the default knee bends 4.9°). An exactly straight leg has no inside of the bend and no inner crease: the exterior is still the resolved contour, and the knee joint stays an independently toggleable reference. In the default construction a nearly straight leg still has a crossing on each side of the knee; the one toward the bend is the crease, so the result approaches the straight one continuously and differs only in that labeling. No threshold for "looks straight" is applied.
 - **Ankle and foot.** The ankle is the distal joint; the foot placeholder is unchanged.
@@ -253,50 +253,170 @@ An opt-in study in the Central body forms lesson that builds the outline from th
 
 ## Construction-derived pelvis-and-hip study (experimental, #51)
 
-**Status: planned (#51, slice 3); this section records the design before it is built.** An opt-in study in the Pelvis and leg forms lesson that builds the outer hip and the crotch from construction relationships, beside the existing curves and beside the leg study. It is #51's third slice: frontal, planar and local to the study, and the second regional consumer of the construction operation model (below). The existing pelvis, buttock, thigh and contour drawing, the legacy imported construction and saved characters are unchanged.
+An opt-in study in the Pelvis and leg forms lesson. It builds the outer hip and the crotch from construction relationships, beside the existing curves and beside the leg study. It is #51's third slice: frontal, planar and local to the study. It is the second regional consumer of the construction operation model (below). The existing pelvis, buttock, thigh and contour drawing, the legacy imported construction and saved characters are unchanged.
 
-**Hosting.** The lesson hosts two studies, the leg study and this one (`BodyLessonStudies.legs`: `leg`, then `pelvisHip`). Each keeps its own inputs, view choice, report and drawing. Both use the standing figure's own legs (`BodyGeometry.build`), so the hip joint and the thigh mass they share are the same construction in the same coordinates.
+**Hosting.** The lesson hosts two studies: the leg study, then this one (`BodyLessonStudies.legs`: `leg`, `pelvisHip`). Each keeps its own inputs, view choice, report and drawing. Both use the standing figure's own legs (`BodyGeometry.build`), so the hip joint and the thigh mass they share are the same construction, in the same coordinates.
 
-**References (layer 1).** All come from the standing figure, and the study moves none of them: the pelvic centre, the hip joint centre and the thigh segment (hip to knee) of each side, and the crotch height on the midline (`crotchY`).
+**References (layer 1).** All come from the standing figure, and the study moves none of them:
+- the pelvic centre;
+- for each side, the hip joint centre and the thigh segment (hip to knee);
+- the crotch height on the midline (`crotchY`).
 
 **Masses (layer 2).**
-- **Pelvic mass (experimental):** the existing pelvic ellipse, as `pelvis(m)` draws it: centre (0, `pelvisY`), half-width `pelvisRX`, half-height `pelvisRY`. `pelvis` is not reclassified, and the ellipse is not assumed to be the final pelvic mass. Four things are kept apart and their disagreement is reported as evidence for slices 5 and 7, never reconciled here:
+- **Pelvic mass (experimental):** the existing pelvic ellipse, as the lesson draws it: centre (0, `pelvisY`), half-width `pelvisRX`, half-height `pelvisRY`. `pelvis` is not reclassified, and the ellipse is not assumed to be the final pelvic mass. Four things are kept apart, and their disagreement is reported as evidence for slices 5 and 7, never reconciled here:
   - the ellipse's dimensions;
   - the nominal pelvic half-width `pelvisHalf`, which sizes the heart-shaped guide and the joint spacing;
   - the hip joint positions;
   - the contour the study resolves.
-- **Hip joint and thigh mass:** the shared hip definition, `HipConstruction` (`body/studies/hip-construction.logic.js`), which the leg study also uses: the hip joint radius, the thigh mass's length and half-width, and its anchoring by its proximal tip on the hip joint's boundary, on the thigh segment. It depends on no study's solver.
-- **Buttock mass:** the existing buttock ellipse. Its geometry moves verbatim from the lesson's drawing (`glutes` in `body/body.results.js`) into `BodyGeometry` (`body/body.logic.js`), so the drawing and the study read one definition. Its scaling and the drawn SVG are unchanged.
+- **Hip joint and thigh mass:** the shared hip definition, `HipConstruction` (`body/studies/hip-construction.logic.js`), which the leg study also uses. It owns:
+  - the hip joint radius;
+  - the thigh mass's length and half-width;
+  - the thigh's anchoring by its proximal tip on the hip joint's boundary, on the thigh segment.
 
-**Shared inputs.** The hip joint radius scale and the thigh mass length scale (`hipJoint`, `thighLength`) belong to the shared hip form. They are defined once, in `body/studies/hip-construction.knowledge.js`, and both studies list the same definitions. The lesson's panel keeps one value for an input whose definition two hosted studies share, so the leg study and this study never build different hips or thighs. Every other input stays local to its study. There is no general registry.
+  It depends on no study's solver.
+- **Buttock mass:** the existing buttock ellipse. Its geometry moved verbatim from the lesson's drawing into `BodyGeometry.buttock` (`body/body.logic.js`). The drawing (`glutes` in `body/body.results.js`) and the study now read that one definition. Its scaling and the drawn SVG are unchanged.
+
+**Shared inputs.** The hip joint radius scale and the thigh mass length scale (`hipJoint`, `thighLength`) belong to the shared hip form.
+- They are defined once, in `body/studies/hip-construction.knowledge.js`, and both studies list the same definitions.
+- The page (`body.build.js`) keeps one value for an input whose definition several studies share. Setting it in either study's panel sets it for both, so the leg study and this study never build different hips or thighs.
+- Every other input stays local to its study. There is no general registry.
 
 **Relationships (layer 3).** Each side is built on its own; the left is the mirror of the right.
-- **Outer hip.** A candidate contour from an upper endpoint on the pelvic boundary down to the thigh mass's lateral side, where the thigh outline continues.
-  - *Upper endpoint:* on the pelvic ellipse, at the pelvic attachment, measured along the boundary from the ellipse's widest point (0) up to its top (1). The waist and thorax above it are slice 5.
+- **Outer hip.** A candidate contour runs from an upper endpoint on the pelvic boundary down to the thigh mass's widest lateral point, where the thigh outline continues.
+  - *Upper endpoint:* on the pelvic ellipse, at the pelvic attachment. It is measured along the boundary from the ellipse's widest point (0) up to its top (1). The waist and thorax above it are slice 5.
   - *Lower end:* the thigh mass's widest lateral point.
   - **Hypotheses**, as in the neck study:
-    - *Transition:* no buttock mass in the contour. The contour leaves the pelvic boundary at the upper endpoint and joins the thigh mass at a thigh attachment, measured along the thigh's lateral boundary from its widest point (0) up to its proximal tip (1), by tangent rails and a fillet (the catalog's `tangentFillet`). Its extent is a share of the rails; its curvature is the fillet's conic weight.
-    - *Buttock mass:* the contour follows the pelvic, buttock and thigh boundaries and turns where they cross.
-    - *Combination:* the same masses, joined at the pelvis–buttock crossing and at the buttock–thigh crossing by two `tangentFillet` instances. Each junction owns its extent and curvature, and neither reads the other's. A junction's extent is a share of its neighbouring boundaries: the pelvic boundary from the crossing up to the upper endpoint; the thigh boundary from the crossing down to the lower end; and, on the buttock, the junction's own part of the retained buttock arc.
+    - *Transition:* the buttock mass is not part of the contour. The contour leaves the pelvic boundary at the upper endpoint and joins the thigh mass at a thigh attachment, measured along the thigh's lateral boundary from its widest point (0) up to its proximal tip (1). It uses tangent rails and a fillet: the catalog's `tangentFillet`, instance `transition`. Its extent is a share of the rails; its curvature is the fillet's conic weight. Where the buttock mass reaches beyond this contour, the report says so, without judging it.
+    - *Buttock mass:* the contour follows the pelvic, buttock and thigh boundaries and turns where they cross. The crossings are the first pelvis–buttock crossing below the upper endpoint, then the first crossing of the buttock's boundary with the thigh's lateral side.
+    - *Combination:* the same masses, joined at the two crossings by two `tangentFillet` instances (`pelvisJunction`, `thighJunction`). Each junction owns its extent and curvature, and neither reads the other's. A junction's extent is a share of its neighbouring boundaries:
+      - for the pelvis junction, the pelvic boundary from the crossing up to the upper endpoint;
+      - for the thigh junction, the thigh boundary from the crossing down to the lower end;
+      - for each, its own part of the retained buttock arc (next item).
     - *Neutral* selects none and offers the resolved candidates for comparison.
-  - **The buttock span rule is regional.** The two junctions divide the retained buttock arc at its most lateral point, the hip's widest point, where the outline turns from outward to inward. Each may take only its own part, so they never compete for the arc. This is the pelvis's own rule with its own justification. It is not the neck study's trapezius midpoint rule, which stays the neck's.
-  - Where the upper endpoint lies inside the buttock mass, the buttock and combination candidates are unresolved and the status says so.
-- **Crotch.** A central crotch reference on the midline at `crotchY`, where the contour is horizontal by symmetry. From it, a crotch junction (a third `tangentFillet` instance) runs to the thigh mass's medial boundary on each side, mirrored. Its attachment on the thigh is measured along the medial boundary from its widest point (0) up to its proximal tip (1), and it owns its extent and curvature. Where the thigh tangent at the attachment does not meet the horizontal ahead of it (an attachment above the crotch height), the construction cannot connect them, and the status says so. The crotch candidate resolves or not independently of the outer hip: no outer-hip input changes it, and no crotch input changes the outer hip.
-- **Thigh relationship.** The thighs are classified, not adjusted: *separated* (a gap between their medial sides), *touching* or *overlapping*, from the thigh masses' medial extent. The default gap is evidence, not an invariant. A crotch piece that passes inside the other thigh is reported, and its candidate is unresolved.
-- **Reported, never corrected.** The hip joint's containment in the thigh mass is reported as in the leg study. Every candidate piece is checked against the forms it is not drawn on; a piece that passes inside one makes its candidate unresolved. No input is corrected and no form is reshaped. The transition inputs never change a mass. The buttock mass changes only the relationships that depend on it: the buttock and combination candidates, never the transition or the crotch.
+  - **The buttock span rule is regional.** The retained buttock arc runs from the pelvis crossing up over the buttock's highest point, out to its most lateral point (the hip's widest point), and down to the thigh crossing.
+    - The pelvis junction may take the arc up to its highest point. There the boundary still rises out of the notch it makes with the pelvic boundary, so a junction bending across the notch can follow it. Beyond the highest point, the boundary turns down, away from the pelvic tangent.
+    - The thigh junction may take the arc from its most lateral point down to the thigh, where the buttock narrows into the thigh.
+    - The part between the highest and the most lateral point is the buttock's own bulge, and neither junction takes it. So the junctions never compete for the arc. Where the two points coincide, both junctions at extent 1 meet there.
+    - Where the arc does not rise from the crossing, the pelvis junction has no buttock span. Where the arc never reaches its most lateral point, the thigh junction has none.
+    - This is the pelvis's own rule, with its own justification. It is not the neck study's trapezius midpoint rule, which stays the neck's. A first construction divided the arc at its most lateral point alone. The pelvis junction then had to follow the boundary past its highest point, where the two tangents no longer meet, so the combination did not resolve at the classical defaults.
+  - Where the upper endpoint lies inside the buttock mass, the buttock and combination candidates are unresolved, and the status says so.
+- **Crotch.** A central crotch reference sits on the midline at `crotchY`, where the contour is horizontal by symmetry.
+  - From it, a crotch junction (a fourth `tangentFillet` instance, `crotch`) runs to the thigh mass's medial boundary, then down the medial side to its widest point. Each side mirrors the other.
+  - Its attachment on the thigh is measured along the medial boundary from the widest point (0) up to the proximal tip (1). The junction owns its attachment, extent and curvature.
+  - Where the thigh's tangent at the attachment does not meet the horizontal ahead of it (an attachment above the crotch height), the construction cannot connect them, and the status says so.
+  - The crotch is checked against the pelvic mass and both thighs. It is not checked against the buttock mass, which lies behind the pelvis and the thighs.
+  - The crotch resolves or not independently of the outer hip: no outer-hip input changes it, and no crotch input changes the outer hip.
+- **Thigh relationship.** The thighs are classified, never adjusted, from the gap between their medial extents:
+  - *separated*: a positive gap;
+  - *touching*: no gap;
+  - *overlapping*: a negative gap.
 
-**Integration endpoints (for slice 4).** The study reports, per side, the points and tangents where a combined character would join it: the upper endpoint on the pelvic boundary, the lower end on the thigh's lateral side, the crotch reference, and the medial attachment on the thigh. The leg study's contour is not the thigh ellipse everywhere: where the hip joint's arc or a tangent to it enters the leg's outline, that outline departs from the thigh boundary. The study does not read the leg study's solver; a test compares the endpoints with the leg study's resolved contour and records where they lie on it and where they do not, so slice 4 starts from measured agreement. Nothing joins them here.
+  The default gap is evidence, not an invariant. A crotch piece that passes inside the other thigh is reported, and its candidate is unresolved.
+- **Reported, never corrected.**
+  - The hip joint's containment in the thigh mass is reported as in the leg study.
+  - Every candidate piece is checked against the forms it is not drawn on. A piece that passes inside one makes its candidate unresolved.
+  - No input is corrected and no form is reshaped.
+  - The transition inputs never change a mass.
+  - The buttock mass changes only the relationships that depend on it: the buttock and combination candidates. It never changes the transition or the crotch.
 
-**Stages.** `body/studies/pelvis-hip-construction.logic.js` (`PelvisHipConstruction`) keeps the neck study's stages: construction (references and masses), relationships (each candidate, its attachments, tangents and corners, crossings, turns, measured lengths and every relationship that does not resolve) and selection (which outer-hip candidate is the contour; it never changes whether a candidate resolved). It consumes the shared primitives, the transition operation catalog, the shared candidate semantics and presentation, and the shared hip. Its instances and other inputs are in `body/studies/pelvis-hip-study.knowledge.js`, and its drawing and report in `body/studies/pelvis-hip-study.results.js`.
+**Integration endpoints (for slice 4).** The study reports, per side, the point and unit tangent of each place where a combined character would join it:
+- the upper endpoint on the pelvic boundary;
+- the lower end on the thigh's lateral side;
+- the crotch reference;
+- the medial attachment on the thigh, and the medial end at the thigh's widest medial point.
+
+The study does not read the leg study's solver. A test compares the endpoints with the leg study's resolved contour for five bases on both sides:
+- The lower end, the medial attachment and the medial end lie on arcs of the leg study's exterior, on the thigh mass.
+- The upper endpoint and the crotch reference do not. The leg's exterior around the hip is the hip joint's arc and its tangents to the thigh, not the pelvis, so it departs from both the thigh ellipse and this study there.
+
+Slice 4 therefore starts from measured agreement on the thigh and from a known gap at the hip. Nothing joins the two studies here.
+
+**Stages.** `body/studies/pelvis-hip-construction.logic.js` (`PelvisHipConstruction`) keeps the neck study's stages:
+1. **Construction:** references and masses.
+2. **Relationships:** each candidate with its attachments, tangents and corners, crossings, turns and measured lengths, and every relationship that does not resolve.
+3. **Selection:** which outer-hip candidate is the contour. Selection never changes whether a candidate resolved. The crotch is not a hypothesis: it is the contour where it resolves and unresolved where it does not, whatever the outer-hip choice.
+
+The module consumes the shared primitives, the transition operation catalog, the shared candidate semantics and presentation, and the shared hip. Its instances and other inputs are in `body/studies/pelvis-hip-study.knowledge.js`; its drawing and report are in `body/studies/pelvis-hip-study.results.js`.
+
+`resolve` keeps both sides' last constructions. Its key holds the values it reads, as derived values: the pelvic ellipse, the buttock mass, both hip joints and thigh segments, the thigh's dimensions, the detail unit and the crotch height. Nothing is derived while none of the study's layers is visible.
+
+**Layers and inputs.**
+- **Layers:**
+  - derived joint references;
+  - study masses (pelvis, buttock and thigh);
+  - attachment points and references;
+  - attachment tangents and transition control;
+  - intersections;
+  - retained boundary arcs;
+  - the derived exterior contour;
+  - candidates for comparison;
+  - unresolved candidates.
+
+  The joint, intersection, retained and exterior layers are the leg study's layers too. Turning one on shows both studies' constructions together.
+- **Inputs** (the **Derived study** panel):
+  - the outer hip hypothesis (neutral, transition, mass or combination; default neutral);
+  - the shared hip joint radius scale and thigh mass length scale (1 each);
+  - pelvic attachment (0.75) and thigh attachment (0);
+  - the transition's extent and curvature (0.3 and 1);
+  - each combination junction's extent and curvature (0.3 and 1 each);
+  - the crotch attachment (0.1), extent (0.6) and curvature (1).
+
+  They are view state, kept per lesson and not saved. The defaults come from the sweep below:
+  - At an outer-hip extent of 0.6, the transition crosses the thigh's proximal end, and the junctions' tangents stop meeting, in many more configurations. At 0.3, as many resolve as at any smaller tested extent.
+  - Crotch attachments above 0.1 rise above the crotch height in the compact bases.
+  - The crotch extent changes no resolution in the sweep.
+
+  Mass dimensions come from the existing controls: the pelvic reference sets the pelvic ellipse, Buttock mass the buttock mass, and Thigh mass scale the thigh's width. In this lesson, `hipCurve` and `thighContour` are labeled "existing outline only".
+
+**What it shows.** Measured with the classical default proportions, right side, unless stated.
+- *Pelvic evidence.* The ellipse's half-width is 0.84, the nominal pelvic half-width 1.81, and the hip joint lies 1.30 from the midline. The outer hip candidates reach 1.99 (transition), 1.91 (mass) and 1.91 (combination). The ellipse is narrower than the joints it should carry, and the heart-shaped guide is wider than any construction here.
+- *Transition.* Smooth throughout. Arc length 4.94 from the pelvic boundary to the thigh. The buttock mass reaches beyond this contour.
+- *Buttock mass.* It turns 70.0° at the pelvis–buttock crossing and 55.0° at the buttock–thigh crossing.
+- *Combination.* Smooth at the default extents (0.3 each). The buttock's own bulge, 1.35 long, is kept between the junctions. Every pair of junction extents from 0 to 1 (0, 0.3, 0.6 and 1 each) resolves.
+- *Crotch.* Smooth. Arc length 1.98 from the crotch reference to the thigh.
+- *Thighs.* Separated, with a gap of 0.57.
+- *Sweeps.* 16 constructions (the 15 bases and the legacy construction) × both sides × body unit 0.01, 0.05, 0.4, 1, 1.8, 20 and 1e7: 224 configurations, with default study inputs.
+  - **Primary: each basis at its own height** (the legacy construction at 6.4).
+
+    | Candidate | Resolved |
+    |---|---|
+    | Transition | 196 / 224 |
+    | Buttock mass | 186 / 224 |
+    | Combination | 142 / 224 |
+    | Crotch | 196 / 224 |
+
+    At body unit 1, everything resolves except the following:
+    - the transition in the super-chibi basis and the legacy construction (it passes inside the thigh's proximal end);
+    - the combination in the older-child and adolescent bases (the pelvis junction's tangents do not meet) and in the legacy construction (the thigh junction's tangents do not meet);
+    - the crotch in the super-chibi basis (its tangents do not meet) and in the cartoon basis (the pelvic ellipse reaches below the crotch height, so the crotch's rail passes inside it).
+  - **Additional: every basis at the default height of 8.** Transition 196 / 224, mass 116 / 224, combination 72 / 224, crotch 210 / 224.
+  - Every configuration in the thighs' classification is separated.
+  - No run raised an exception or gave a non-finite turn. The largest turn at a smooth join is 1.4e-12° for the transition, 1.6e-12° for the crotch and 3.7e-9° for the combination.
+- *Known discrepancy in the buttock mass, recorded, not corrected here.* Where a basis has no detail-scaled reference (the classical, naturalistic, compact and anime bases, and the legacy construction, which does not scale with the body unit), the buttock's half-height is a fixed 0.86 × Buttock mass × the pelvis height, while its width follows the nominal pelvic half-width. In those four bases, away from body unit 1, the buttock is out of proportion with the figure: at body unit 0.01 its half-height is 0.86 on a pelvic ellipse of half-height 0.0084. Every unresolved buttock-mass candidate in the primary sweep is in those four bases. The geometry moved verbatim and the drawn guide is unchanged; its correction belongs to a later change of the buttock mass.
+- *Evidence so far.*
+  - The transition gives a smooth outer hip in most configurations with no buttock mass at all. Where it fails, it crosses the thigh's proximal end, because the pelvic ellipse is too narrow to clear it.
+  - The buttock mass alone turns sharply at both crossings.
+  - Joined by junctions with positive curvature, the same buttock mass gives a smooth outer hip that keeps its own bulge. Each junction can be gradual or tight on its own.
+  - Which hypothesis an artist should prefer is not decided here. The pelvic ellipse's disagreement with the joints and the nominal width is the strongest finding, and it belongs to slices 5 and 7.
 
 **Delivery, in this slice's pull request.**
 1. This documentation.
-2. `HipConstruction` and the shared hip parameter definitions extracted from the leg study, with no change in behavior.
-3. The leg study's resolution cache key gains the missing `detailUnit` (the hip joint radius reads it), with a test.
-4. The buttock geometry moved verbatim into `BodyGeometry`, with no change in behavior.
-5. The study, its panel, drawing and report, its tests, and the generated pages.
+2. `HipConstruction` and the shared hip parameter definitions, extracted from the leg study with no change in behavior.
+3. The leg study's resolution cache key gains the missing `detailUnit`, which the hip joint radius reads, with a test.
+4. The buttock geometry, moved verbatim into `BodyGeometry` with no change in behavior.
+5. The study itself: its panel, drawing and report, its tests and the generated pages.
 
-**Not built in this slice:** integration into the combined character, saved transition parameters, a general transition framework, the heart-shaped guide as a mass, the waist and thorax, the feet, the stylized-basis width discrepancy (#52), curriculum changes (#53, #60) and artistic refinement (layer 5).
+**Not built in this slice:**
+- integration into the combined character;
+- saved transition parameters;
+- a general transition framework;
+- the heart-shaped guide as a mass;
+- the waist and thorax;
+- the feet;
+- the buttock mass's scaling discrepancy;
+- the stylized-basis width discrepancy (#52);
+- curriculum changes (#53, #60);
+- artistic refinement (layer 5).
 
 ## Reproduce
 
@@ -442,7 +562,7 @@ Locking and unlocking change no geometry by themselves. Locking stores the curre
 
 ### Construction operation model (#51, target architecture)
 
-**Status: the foundation is implemented; the pelvis-and-hip study is in progress (#51, slice 3; see its section above).** This records the organization of the construction studies' shared operations and study definitions. The foundation pull request established it with the existing studies as consumers, with no change in behavior; the modules are described with the current implementation above. The pelvis-and-hip study (#51, slice 3) follows as a second regional consumer.
+**Status: implemented.** This records the organization of the construction studies' shared operations and study definitions. The foundation pull request established it with the existing studies as consumers, with no change in behavior; the modules are described with the current implementation above. The pelvis-and-hip study (#51, slice 3, its own section above) is the second regional consumer.
 
 **Why.** The studies reuse mathematics (`limb-construction.logic.js`, `shoulder-construction.logic.js`), but an operation's definition is not yet separated from its uses. An audit of `main` at 9d419b5 found:
 - **Duplicated definitions.**
@@ -476,8 +596,8 @@ Locking and unlocking change no geometry by themselves. Locking stores the curre
 | Candidate presentation | `construction/construction-candidate.results.js` | Drawing pieces and candidate states (contour, retained, comparison, unresolved), crossings and control polygons; the shared state wording | Regional forms and markers |
 | Shared forms | `studies/shoulder-construction.logic.js` with `studies/shoulder-construction.knowledge.js`; `studies/hip-construction.logic.js` with `studies/hip-construction.knowledge.js` (slice 3) | The form's geometry and its own parameter definitions (shoulder joint radius, shoulder mass length; hip joint radius, thigh mass length) | A study's other inputs |
 | Regional construction | `studies/neck-shoulder-construction.logic.js`; `studies/pelvis-hip-construction.logic.js` (slice 3) | References, masses, attachment definitions, available boundary spans (such as the trapezius midpoint rule), dependencies, which candidates exist, the anatomical interpretation of results and limitations | Reusable mathematics |
-| Regional definitions | `studies/neck-shoulder-study.knowledge.js`, `studies/arm-study.knowledge.js`, `studies/leg-study.knowledge.js` | Operation instances, the study's other parameter definitions, hypothesis names and panel text | Mathematics |
-| Regional presentation | `studies/neck-shoulder-study.results.js`, `studies/limb-study.results.js` | Regional forms and markers; the study's report | Shared candidate drawing |
+| Regional definitions | `studies/neck-shoulder-study.knowledge.js`, `studies/pelvis-hip-study.knowledge.js`, `studies/arm-study.knowledge.js`, `studies/leg-study.knowledge.js` | Operation instances, the study's other parameter definitions, hypothesis names and panel text | Mathematics |
+| Regional presentation | `studies/neck-shoulder-study.results.js`, `studies/pelvis-hip-study.results.js`, `studies/limb-study.results.js` | Regional forms and markers; the study's report | Shared candidate drawing |
 | Lesson hosting | `catalog.knowledge.js` | Which studies a lesson hosts, and the lessons' own text | Study definitions |
 | Orchestration | `body.build.js` | Mounting the lesson, routing changes, persistence, the panel | Study-specific configuration or wording |
 
@@ -485,7 +605,7 @@ Locking and unlocking change no geometry by themselves. Locking stores the curre
 
 - `body/construction/`: **shared construction mathematics**, with no anatomy and no wording: `planar-vector.logic.js`, `construction-shape.logic.js`, `construction-path.logic.js`, `resolution-cache.logic.js`, `construction-candidate.logic.js` and `construction-candidate.results.js`, with `study-parameter.contracts.js` for the inputs.
 - `body/operations/`: **operations**: `transition-operation.contracts.js`, `transition-operation.logic.js` and `transition-operations.knowledge.js`. They depend on the mathematics and hold no anatomy.
-- `body/studies/`: **regional studies**: the limb, arm, leg, shoulder and neck-to-shoulder `*-construction.logic.js` modules, with their `*-study.knowledge.js` and `*-study.results.js` owners and `shoulder-construction.knowledge.js`.
+- `body/studies/`: **regional studies**: the limb, arm, leg, shoulder, hip, neck-to-shoulder and pelvis-and-hip `*-construction.logic.js` modules, with their `*-study.knowledge.js` and `*-study.results.js` owners and the shared forms' `shoulder-construction.knowledge.js` and `hip-construction.knowledge.js`.
 
 The lesson and page files (`body.*`, `catalog.knowledge.js`, `proportions.logic.js`, `profile.logic.js`, `template.html`, `generate.mjs`, `body.test.mjs`) stay at `body/`. A new region adds its modules to `body/studies/`, and a new shared operation to `body/operations/`. The generators and test loaders address the modules by path, in dependency order. Comments inside the modules name files by their file name alone; each name is unique under `body/`.
 

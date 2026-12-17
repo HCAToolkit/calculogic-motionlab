@@ -965,6 +965,53 @@ const NeckShoulderStudyParameters=StudyParameterContract.define([
 const NeckShoulderStudyText={legacy:['trapezius','shoulderCurve'],choiceLabel:'Trapezius hypothesis',choices:{neutral:'Neutral · compare candidates, none selected',transition:'Trapezius as a transition',mass:'Trapezius as a mass',combination:'Trapezius mass joined by transitions'},sides:["Viewer's left","Viewer's right"],widths:'Neck mass scale and neck width set the neck mass; the shoulder mass is the arm study\'s, from Shoulder mass scale (Arm forms lesson); the shoulder span moves the shoulder joints. The transition controls (attachments, extent and curvature) shape only the transition hypothesis. Each combination junction, neck and shoulder, owns its own extent and curvature: adjusting one never changes the other junction or a mass, and its attachment is a crossing of the masses, so it follows them. The trapezius half-width shapes the mass and combination hypotheses.'};
 
 ;
+/* The pelvis-and-hip study's research inputs (#51, slice 3), in the study parameter contract's shape (study-parameter.contracts.js).
+ * Their order is the panel's order.
+ *   hipJoint, thighLength: the shared hip definitions (hip-construction.knowledge.js), the same objects the leg study lists, so a
+ *     lesson hosting both studies keeps one value for each and the two studies build one hip and one thigh.
+ *   pelvicAttachment: the outer hip's upper endpoint on the pelvic ellipse, measured along its boundary from its widest point (0)
+ *     up to its top (1).
+ *   thighAttachment: the transition hypothesis's anchor on the thigh mass's lateral side, measured along its boundary from its
+ *     widest point (0) up to its proximal tip (1).
+ *   transitionExtent, transitionCurvature; pelvisJunctionExtent, pelvisJunctionCurvature; thighJunctionExtent,
+ *     thighJunctionCurvature: the outer hip's three tangent-fillet instances (PelvisHipTransitions below).
+ *   crotchAttachment: the crotch junction's anchor on the thigh mass's medial side, measured along its boundary from its widest
+ *     point (0) up to its proximal tip (1).
+ *   crotchExtent, crotchCurvature: the crotch junction's tangent-fillet instance.
+ * Keys, domains and default ranges of the instances' inputs come from the operation's contract; each instance owns its defaults
+ * and labels. Curvature is valid for any value ≥ 0; the sliders show a narrower range.
+ * Defaults come from a sweep of every basis, both sides and body units from 0.01 to 1e7: the outer hip's extents are 0.3, the
+ * largest tested share at which as many configurations resolve as at any smaller one (at 0.6 the transition crosses the thigh's
+ * proximal end, and the junctions' tangents stop meeting, in many more); the crotch attachment is 0.1, low on the medial side,
+ * because higher attachments rise above the crotch height in the compact bases. The crotch extent changes no resolution there. */
+
+// The study's transition instances: each a configured use of the catalog's tangent fillet (transition-operations.knowledge.js).
+//   transition: the transition hypothesis's connection between the pelvic boundary and the thigh mass. Its extent is a share of
+//     the tangent rails, from their corner back to the attachments.
+//   pelvisJunction, thighJunction: the combination hypothesis's junctions at the buttock mass's crossings with the pelvic
+//     ellipse and the thigh mass. Each extent is a share of the neighbouring boundaries up to the span the region allows each
+//     junction. Each junction owns its own inputs.
+//   crotch: the junction from the central crotch reference to the thigh's medial side. Its extent is a share of its tangent
+//     rails, as the transition's is.
+const PelvisHipTransitions=[
+ {key:'transition',operation:'tangentFillet',defaults:{extent:.3,curvature:1},labels:{extent:'Transition: extent (0 keeps the corner, 1 spans to the attachments)',curvature:'Transition: curvature (conic weight; 0 is straight)'}},
+ {key:'pelvisJunction',operation:'tangentFillet',defaults:{extent:.3,curvature:1},labels:{extent:'Combination pelvis junction: extent (0 keeps the crossing\'s corner)',curvature:'Combination pelvis junction: curvature'}},
+ {key:'thighJunction',operation:'tangentFillet',defaults:{extent:.3,curvature:1},labels:{extent:'Combination thigh junction: extent (0 keeps the crossing\'s corner)',curvature:'Combination thigh junction: curvature'}},
+ {key:'crotch',operation:'tangentFillet',defaults:{extent:.6,curvature:1},labels:{extent:'Crotch: extent (0 keeps the corner, 1 spans to the attachments)',curvature:'Crotch: curvature'}}];
+const PelvisHipStudyParameters=(()=>{
+ const hip=Object.fromEntries(HipParameters.map(d=>[d.key,d])),inputs=key=>{const i=PelvisHipTransitions.find(x=>x.key===key);return TransitionOperationContract.parameters(i,TransitionOperationCatalog.resolve(i.operation));};
+ return StudyParameterContract.define([hip.hipJoint,hip.thighLength,
+  {key:'pelvicAttachment',default:.75,domain:{kind:'unitInterval'},control:{label:'Pelvic attachment (widest point → top of the pelvic mass)',min:0,max:1,step:.05}},
+  {key:'thighAttachment',default:0,domain:{kind:'unitInterval'},control:{label:'Thigh attachment (widest point → proximal tip, lateral side)',min:0,max:1,step:.05}},
+  ...inputs('transition'),...inputs('pelvisJunction'),...inputs('thighJunction'),
+  {key:'crotchAttachment',default:.1,domain:{kind:'unitInterval'},control:{label:'Crotch attachment (widest point → proximal tip, medial side)',min:0,max:1,step:.05}},
+  ...inputs('crotch')]);
+})();
+// What the pelvis-and-hip study's panel says: the lesson controls it does not read (they shape only the existing contours), the
+// label of its view choice and of each hypothesis, and the names its report uses.
+const PelvisHipStudyText={legacy:['hipCurve','thighContour'],choiceLabel:'Outer hip hypothesis',choices:{neutral:'Neutral · compare candidates, none selected',transition:'Outer hip as a transition',mass:'Buttock mass defines the outer hip',combination:'Buttock mass joined by transitions'},sides:["Viewer's left","Viewer's right"],widths:'The pelvic reference sets the experimental pelvic mass; Buttock mass sets the buttock mass; Thigh mass scale sets the thigh, whose hip joint radius and length scales are shared with the leg study. The transition controls shape only the transition hypothesis. Each combination junction, pelvis and thigh, owns its own extent and curvature. The crotch has its own attachment, extent and curvature, and no outer hip control changes it.'};
+
+;
 /* Two-segment limb construction: the geometry shared by the arm and leg studies (#35). Planar.
  * A chain is three joints on two segments, with one mass anchored on each of the first two joints. The regional modules
  * (arm-construction.logic.js, leg-construction.logic.js) own what the chain means: joint and mass identities, dimensions,
@@ -1393,6 +1440,184 @@ const NeckShoulderConstruction=(()=>{
 if(typeof module!=='undefined')module.exports=NeckShoulderConstruction;
 
 ;
+/* Construction-derived outer hip and crotch, an experiment for #51 (slice 3). Frontal and planar, one side at a time, in the
+ * coordinates of BodyGeometry.build (the standing figure's own legs, as the leg study uses them).
+ * References (layer 1) come from the body construction: the pelvic centre, the hip joint centre and the thigh segment of each side,
+ * and the crotch height on the midline. Nothing here moves them.
+ * Masses (layer 2): the pelvic mass is the existing pelvic ellipse, an experimental mass: its dimensions, the nominal pelvic
+ * half-width, the hip joint positions and the resolved contour are kept apart and reported, never reconciled. The hip joint and
+ * the thigh mass are the shared hip definition (hip-construction.logic.js). The buttock mass is BodyGeometry's (body.logic.js),
+ * the one the lesson draws.
+ * Relationships (layer 3):
+ *   - the outer hip, from an upper endpoint on the pelvic boundary down to the thigh mass's widest lateral point, studied as a
+ *     hypothesis: transition (no buttock mass in the contour), mass (the pelvic, buttock and thigh boundaries, turning where they
+ *     cross) or combination (the same masses joined at each crossing by a transition);
+ *   - the crotch, from a central reference on the midline at the crotch height, horizontal there by symmetry, to the thigh mass's
+ *     medial side through one transition. It resolves or not on its own: no outer-hip input reaches it, and no crotch input
+ *     reaches the outer hip;
+ *   - the thighs' relationship, classified as separated, touching or overlapping, and never adjusted.
+ * Each transition is a tangent fillet from the operation catalog (transition-operations.knowledge.js); the region supplies its
+ * endpoints and directions, so it decides what each extent covers. The buttock arc's division between the combination's two
+ * junctions is this region's own rule (see the combination below).
+ * Stages, as in the neck study: construct (references and masses), relate (each candidate, its attachments, tangents, crossings
+ * and corners, and every relationship that does not resolve) and select (which outer-hip candidate is the contour). Selection
+ * never changes whether a construction resolved. A relationship that does not resolve is reported; no input is corrected and no
+ * other form is reshaped to make it resolve. */
+const PelvisHipConstruction=(()=>{
+ const Sh=ConstructionShape,H=HipConstruction,Cand=ConstructionCandidate;
+ const {line,arc,pieceAt,pieceDir,subPiece,pieceLength,pathLength,atLength,trimEnd,trimStart,real}=ConstructionPath;
+ const {P,sub,add,mul,dot,norm,TAU,wrap}=PlanarVector,HALF=Math.PI/2;
+ const finish=Cand.assemble;
+ const hypotheses=['transition','mass','combination','neutral'];
+ // Research inputs for the study only (pelvis-hip-study.knowledge.js); they are not character parameters and are not saved.
+ const C=StudyParameterContract,studyDefaults=C.defaults(PelvisHipStudyParameters);
+
+ // The buttock mass as a shape: BodyGeometry gives it in the drawing's form (centre, rx, ry, an SVG rotation in degrees).
+ function buttockShape(b){const t=b.angle*Math.PI/180,u=P(Math.cos(t),Math.sin(t));return {c:b.center,u,n:P(-u.y,u.x),a:b.rx,b:b.ry};}
+
+ // 1. Construction: references and masses for one side (s = -1 or 1) of the standing figure. The other side's thigh is built too,
+ // by the same shared definition, because the crotch and the thighs' relationship read it.
+ function construct(m,l,{study={}}={}){
+  const st=C.resolve(PelvisHipStudyParameters,study),s=l.s,other=m.sides.find(x=>x.s===-s),hipInputs={hipJoint:st.hipJoint,thighLength:st.thighLength};
+  const hip=H.construct(l,m,hipInputs),otherHip=H.construct(other,m,hipInputs);
+  const references={pelvicCentre:P(0,m.pelvisY),hip:l.hip,crotch:P(0,m.crotchY)};
+  const pelvis={c:references.pelvicCentre,u:P(1,0),n:P(0,1),a:m.pelvisRX,b:m.pelvisRY};
+  // What the pelvic ellipse, the nominal pelvic half-width and the hip joint each say about the pelvis's width: evidence only.
+  const pelvicEvidence={ellipseHalfWidth:pelvis.a,ellipseHalfHeight:pelvis.b,nominalHalfWidth:m.pelvisHalf,hipJointOffset:s*l.hip.x};
+  return {s,study:st,references,pelvicEvidence,joints:{hip:hip.joint},masses:{pelvis,buttock:buttockShape(BodyGeometry.buttock(m,s)),thigh:hip.mass,otherThigh:otherHip.mass},seating:hip.seating};
+ }
+
+ // Parameters on each form, by side. The pelvic ellipse's widest point is t = 0 (right) or π (left), its top 3π/2; the outer hip
+ // runs down it toward the widest point (parameter direction s). The thigh's frame has u down its segment and n = (u.y, −u.x),
+ // which points to +x on both sides, so its lateral side is s·n (t = s·π/2), its medial side −s·n and its proximal tip t = π.
+ const pelvicT=(s,f)=>wrap(s>0?-f*HALF:Math.PI+f*HALF);
+ const lateralT=(s,f)=>wrap(s*(HALF+f*HALF)),medialT=(s,f)=>wrap(-s*(HALF+f*HALF));
+
+ // The study's transition instances (pelvis-hip-study.knowledge.js), each resolved through the operation catalog.
+ const transitions=Object.fromEntries(PelvisHipTransitions.map(i=>[i.key,{instance:i,operation:TransitionOperationCatalog.resolve(i.operation)}]));
+ const inputsOf=(key,st)=>TransitionOperationContract.values(transitions[key].instance,transitions[key].operation,st);
+ const runTransition=(key,args)=>transitions[key].operation.implementation(args);
+ const limitationText=(key,code,where)=>transitions[key].operation.contract.limitations[code].describe(where);
+ const corner=TransitionOperation.tangentCorner;
+ // A direction at the start of an arc, even where the arc has no sweep (its attachment is its end).
+ const startDir=(a,dir)=>pieceDir({...a,sweep:a.sweep||dir*1e-9},0);
+ // A transition between two anchors along their forms' directions: rails from each anchor to the corner where the tangents meet,
+ // and a fillet that takes over the share `extent` of the rails from the corner back toward the anchors. Its arc length is measured.
+ function railed(key,id,relationship,A,dA,B,dB,{extent,curvature},where,unresolved){
+  const K=corner(A,dA,B,dB);
+  if(!K){unresolved.push(limitationText(key,'tangentsDoNotMeet',where));return {pieces:[line(id,A,B,relationship)],corner:null,fillet:null};}
+  const F1=add(A,mul(dA,K.alpha*(1-extent))),F2=sub(B,mul(dB,K.beta*(1-extent)));
+  const fillet=extent>1e-12?runTransition(key,{id,from:F1,dFrom:dA,to:F2,dTo:dB,curvature,relationship}).piece:null;
+  return {pieces:real([line(`${id}-rail-1`,A,F1,`${relationship} rail`),...(fillet?[fillet]:[]),line(`${id}-rail-2`,F2,B,`${relationship} rail`)]),corner:K.at,fillet};
+ }
+ // How far a path reaches laterally on side s.
+ const lateralReach=(pieces,s)=>Math.max(...pieces.flatMap(q=>Array.from({length:33},(_,k)=>s*pieceAt(q,k/32).x)));
+
+ // 2. Relationships: the outer hip's candidates, the crotch and the thighs' relationship.
+ function relate(k){
+  const {s,study:st,references:ref,masses:{pelvis,buttock,thigh,otherThigh}}=k;
+  const tU=pelvicT(s,st.pelvicAttachment),U=Sh.point(pelvis,tU),tW=lateralT(s,0),W=Sh.point(thigh,tW);
+  const dU=Sh.velocity(pelvis,tU),dirU=PlanarVector.unit(mul(dU,s)),dW=pieceDir(arc('','thigh',thigh,lateralT(s,.01),tW,-s),1);
+  const endpoints={upper:{at:U,dir:dirU},outer:{at:W,dir:dW}};
+
+  // Transition hypothesis: no buttock mass in the contour. The contour leaves the pelvic boundary at the upper endpoint and joins
+  // the thigh mass at the thigh attachment, then follows the thigh's lateral side down to its widest point.
+  const transition=(()=>{
+   const unresolved=[],tT=lateralT(s,st.thighAttachment),T=Sh.point(thigh,tT),thighArc=arc('thigh-side','thigh',thigh,tT,tW,-s);
+   const r=railed('transition','transition','pelvis–thigh transition',U,dirU,T,startDir(thighArc,-s),inputsOf('transition',st),'of the pelvic boundary and the thigh mass at the attachments',unresolved);
+   const pieces=real([...r.pieces,thighArc]),c=finish('transition',pieces,{pelvis,thigh,otherThigh},unresolved,{attachments:{pelvis:U,thigh:T},tangents:{pelvis:{at:U,dir:dirU},thigh:{at:T,dir:startDir(thighArc,-s)},corner:r.corner},transitionLength:pathLength(r.pieces),filletLength:r.fillet?pieceLength(r.fillet):0,crossings:[]});
+   // The buttock is not part of this hypothesis's contour; where it reaches beyond the contour is reported, not judged.
+   return {...c,buttockBeyond:Cand.passesInside(pieces,{buttock}).length>0};
+  })();
+
+  // The buttock mass's crossings: with the pelvic boundary, the first one met going down from the upper endpoint; with the thigh's
+  // lateral side, the first one met going along the buttock's boundary outside the pelvis.
+  const massProblems=[],progressP=t=>s>0?wrap(t-tU):wrap(tU-t);
+  if(Sh.level(buttock,U)<1-1e-9)massProblems.push('The upper endpoint on the pelvic boundary lies inside the buttock mass, so the buttock cannot join the contour below it.');
+  const X1=massProblems.length?null:Sh.boundaryCrossings(pelvis,buttock).filter(p=>progressP(Sh.param(pelvis,p))<=progressP(pelvicT(s,0))+HALF+1e-9).sort((p,q)=>progressP(Sh.param(pelvis,p))-progressP(Sh.param(pelvis,q)))[0];
+  if(!massProblems.length&&!X1)massProblems.push("The buttock mass does not cross the pelvic boundary on this side's outer hip below the upper endpoint.");
+  let X2=null,bDir=0;
+  if(X1){const t1=Sh.param(buttock,X1);bDir=Sh.level(pelvis,Sh.point(buttock,t1+1e-4))>1?1:-1;const along=p=>bDir>0?wrap(Sh.param(buttock,p)-t1):wrap(t1-Sh.param(buttock,p));
+   X2=Sh.boundaryCrossings(buttock,thigh).filter(p=>s*dot(sub(p,thigh.c),thigh.n)>0&&along(p)>1e-9).sort((p,q)=>along(p)-along(q))[0]||null;
+   if(!X2)massProblems.push("The buttock mass does not cross the thigh mass's lateral side.");
+   else{const tX2=Sh.param(thigh,X2),fromWidest=s>0?wrap(tX2-tW):wrap(tW-tX2);if(!(fromWidest<=HALF+1e-9))massProblems.push("The buttock mass meets the thigh's lateral side below its widest point.");}}
+  const crossings=[X1&&{id:'pelvis×buttock',at:X1,of:['pelvis','buttock']},X2&&{id:'buttock×thigh',at:X2,of:['buttock','thigh']}].filter(Boolean);
+  let pelvisArc=null,buttockArc=null,thighArc=null;
+  if(X1&&X2){pelvisArc=arc('pelvis-arc','pelvis',pelvis,tU,Sh.param(pelvis,X1),s);buttockArc=arc('buttock-arc','buttock',buttock,Sh.param(buttock,X1),Sh.param(buttock,X2),bDir);thighArc=arc('thigh-arc','thigh',thigh,Sh.param(thigh,X2),tW,-s);}
+  const forms={pelvis,buttock,thigh,otherThigh},unbuilt=h=>({hypothesis:h,pieces:[],attachments:{},crossings,inside:[],corners:[],unresolved:[...massProblems],problems:[],resolved:false});
+
+  // Mass hypothesis: the boundaries themselves, turning where they cross.
+  const mass=pelvisArc?finish('mass',real([pelvisArc,buttockArc,thighArc]),forms,[...massProblems],{attachments:{pelvis:X1,thigh:X2},crossings}):unbuilt('mass');
+
+  // Combination hypothesis: the same masses, joined at each crossing by a transition; the attachments are the crossings, so they
+  // follow the masses. Each junction owns its extent and curvature and reads neither of the other's. A junction's extent is the
+  // share of each neighbouring boundary it takes over: of the pelvic boundary up to the upper endpoint; of the thigh's lateral
+  // side down to its widest point; and of its own part of the retained buttock arc.
+  // The buttock span rule is this region's own. The retained buttock arc runs from the pelvis crossing up over the buttock's
+  // highest point, out to its most lateral point (the hip's widest point) and down to the thigh crossing. The pelvis junction may
+  // take the arc up to its highest point: there the boundary still rises out of the notch it makes with the pelvic boundary, so a
+  // junction bending across the notch can follow it, and beyond it the boundary turns down, away from the pelvic tangent. The
+  // thigh junction may take the arc from its most lateral point down to the thigh, where the buttock narrows into the thigh. The
+  // part between the highest and the most lateral point is the buttock's own bulge, which neither junction takes, so they never
+  // compete for the arc; where the two points coincide, both junctions at extent 1 meet there. Where the arc does not rise from
+  // the crossing, the pelvis junction has no buttock span; where it never reaches its most lateral point, the thigh junction has
+  // none. It is not the neck's trapezius midpoint rule.
+  const combination=(()=>{
+   if(!pelvisArc)return unbuilt('combination');
+   const {extent:e1,curvature:w1}=inputsOf('pelvisJunction',st),{extent:e2,curvature:w2}=inputsOf('thighJunction',st),unresolved=[...massProblems];
+   // Where a point of the buttock's boundary, its support in direction d, lies along the retained arc (0 to 1); null off the arc.
+   const along=d=>{const t=Sh.param(buttock,Sh.support(buttock,d).at),f=(bDir>0?wrap(t-buttockArc.t0):wrap(buttockArc.t0-t))/Math.abs(buttockArc.sweep);return f<=1+1e-12?Math.min(f,1):null;};
+   const L=pieceLength(buttockArc),top=along(P(0,-1))??0,widest=Math.max(top,along(P(s,0))??1);
+   const upperPart=pieceLength(subPiece(buttockArc,0,top)),lowerPart=pieceLength(subPiece(buttockArc,widest,1)),pelvisShare=pieceLength(pelvisArc),thighShare=pieceLength(thighArc);
+   const cut0=e1>=1?top:atLength(buttockArc,e1*upperPart),cut1=e2>=1?widest:atLength(buttockArc,L-e2*lowerPart);
+   const pelvisKept=trimEnd([pelvisArc],e1*pelvisShare),buttockKept=subPiece(buttockArc,cut0,cut1),thighKept=trimStart([thighArc],e2*thighShare);
+   // The buttock side's directions at the cuts come from the whole arc, so they hold even where the two junctions meet.
+   const pieces=[...pelvisKept],junctions=[];
+   if(e1>1e-12){const F=pelvisKept.length?pelvisKept[0].to:U,dF=pelvisKept.length?pieceDir(pelvisKept[0],1):pieceDir(pelvisArc,0);
+    const j=runTransition('pelvisJunction',{id:'pelvis-transition',from:F,dFrom:dF,to:buttockKept.from,dTo:pieceDir(buttockArc,cut0),curvature:w1,relationship:'pelvis–buttock transition'});pieces.push(j.piece);junctions.push({id:'pelvis-transition',from:F,to:buttockKept.from,corner:j.control,extent:e1,curvature:w1});
+    if(j.limitation)unresolved.push(limitationText('pelvisJunction',j.limitation,'of the pelvic boundary and the buttock mass at the transition'));}
+   pieces.push(buttockKept);
+   if(e2>1e-12){const G=thighKept.length?thighKept[0].from:W,dG=thighKept.length?pieceDir(thighKept[0],0):pieceDir(thighArc,1);
+    const j=runTransition('thighJunction',{id:'thigh-transition',from:buttockKept.to,dFrom:pieceDir(buttockArc,cut1),to:G,dTo:dG,curvature:w2,relationship:'buttock–thigh transition'});pieces.push(j.piece);junctions.push({id:'thigh-transition',from:buttockKept.to,to:G,corner:j.control,extent:e2,curvature:w2});
+    if(j.limitation)unresolved.push(limitationText('thighJunction',j.limitation,'of the buttock and thigh masses at the transition'));}
+   pieces.push(...thighKept);
+   const spans={pelvis:pelvisShare,buttockUpper:upperPart,buttockBulge:L-upperPart-lowerPart,buttockLower:lowerPart,thigh:thighShare,junctionsMeet:widest-top<1e-9&&e1>=1-1e-12&&e2>=1-1e-12};
+   return finish('combination',real(pieces),forms,unresolved,{attachments:{pelvis:X1,thigh:X2},crossings,transitions:junctions,spans});
+  })();
+
+  // The crotch: from the central reference, horizontal toward this side, to the thigh's medial side at the crotch attachment, then
+  // down the medial side to its widest point. The buttock mass lies behind the pelvis and the thighs, so it is not a form the
+  // crotch is checked against.
+  const crotch=(()=>{
+   const unresolved=[],tM=medialT(s,st.crotchAttachment),M=Sh.point(thigh,tM),tWm=medialT(s,0),Wm=Sh.point(thigh,tWm),medialArc=arc('thigh-medial','thigh',thigh,tM,tWm,s),dM=startDir(medialArc,s),dC=P(s,0);
+   const r=railed('crotch','crotch','crotch junction',ref.crotch,dC,M,dM,inputsOf('crotch',st),'of the crotch and the thigh mass\'s medial side at the attachment',unresolved);
+   const pieces=real([...r.pieces,medialArc]);
+   endpoints.crotch={at:ref.crotch,dir:dC};endpoints.medial={at:M,dir:dM};endpoints.medialEnd={at:Wm,dir:pieceDir({...medialArc,sweep:medialArc.sweep||s*1e-9},1)};
+   return finish('crotch',pieces,{pelvis,thigh,otherThigh},unresolved,{attachments:{thigh:M},tangents:{crotch:{at:ref.crotch,dir:dC},thigh:{at:M,dir:dM},corner:r.corner},transitionLength:pathLength(r.pieces),filletLength:r.fillet?pieceLength(r.fillet):0,crossings:[]});
+  })();
+
+  // The thighs' relationship, from their medial extents: the gap between them is positive when separated, zero when touching and
+  // negative when they overlap. It is classified, never adjusted.
+  const medialOf=e=>Sh.support(e,P(-Math.sign(e.c.x)||-1,0)).at.x,gap=Math.abs(medialOf(thigh)-medialOf(otherThigh))*(Math.sign(medialOf(thigh))===s?1:-1),tol=1e-9*Math.max(1,thigh.a);
+  const thighs={gap,relationship:gap>tol?'separated':gap<-tol?'overlapping':'touching'};
+  const reach=Object.fromEntries(Object.entries({transition,mass,combination}).filter(([,c])=>c.resolved).map(([h,c])=>[h,lateralReach(c.pieces,s)]));
+  return {s,common:{upper:U,outer:W},endpoints,candidates:{transition,mass,combination},crotch,thighs,pelvicEvidence:{...k.pelvicEvidence,contourReach:reach}};
+ }
+
+ // 3. Selection, a viewing decision that never changes whether a construction resolved (construction-candidate.logic.js). The crotch
+ // is not a hypothesis: it is the contour where it resolves and unresolved where it does not, whatever the outer hip's choice.
+ function select(r,hypothesis){const sel=Cand.select(r.candidates,hypothesis,hypotheses,'Outer hip hypothesis'),c=r.crotch;
+  return {...sel,contour:[...sel.contour,...(c.resolved?c.pieces:[])],unresolved:[...sel.unresolved,...(c.resolved?[]:c.pieces.map(q=>({...q,candidate:'crotch'})))]};}
+ // The two sides' resolved constructions are kept. The key holds every input the construction reads, as the derived values
+ // themselves: the pelvic ellipse, the buttock mass, both hip joints and thigh segments, the thigh's dimensions and the crotch.
+ const cached=ResolutionCache.cache(2);
+ function resolve(m,l,opts={}){const study=C.resolve(PelvisHipStudyParameters,opts.study),key=JSON.stringify([l.s,m.sides.map(x=>[x.s,x.hip,x.knee]),m.pelvisY,m.pelvisRX,m.pelvisRY,m.crotchY,m.pelvisHalf,BodyGeometry.buttock(m,l.s),m.thighRadius,m.p.thigh,m.detailUnit,study]);return cached(key,()=>{const construction=construct(m,l,{study});return {construction,relations:relate(construction)};});}
+ function derive(m,l,opts={}){const r=resolve(m,l,opts);return {...r,selection:select(r.relations,opts.hypothesis||'neutral')};}
+ return {hypotheses,studyDefaults,construct,relate,select,resolve,derive};
+})();
+if(typeof module!=='undefined')module.exports=PelvisHipConstruction;
+
+;
 /* Candidate presentation (#51): how construction pieces and candidate states are drawn and named, for any region with candidates.
  * Pieces are exact SVG lines and elliptical arcs; a conic is a fine polyline through points the path module evaluates. A
  * selection's states are drawn apart, because selection never decides whether a candidate resolved: the contour, its retained
@@ -1511,6 +1736,55 @@ const NeckShoulderStudy=(()=>{
 })();
 
 ;
+/* Pelvis-and-hip study presentation (#51): what the study draws and reports, from what PelvisHipConstruction derives for each side;
+ * no geometry is decided here. Candidates and their states are drawn by the shared candidate presentation
+ * (construction-candidate.results.js); the forms, references and markers here are the region's. The study is hosted by its lesson
+ * (catalog.knowledge.js) through its definition below: its text and inputs (pelvis-hip-study.knowledge.js), its view choice, how
+ * it resolves against the body build, its report and its drawing. */
+const PelvisHipStudy=(()=>{
+ const f2=v=>v.toFixed(2),N=PelvisHipConstruction;
+ // The layers it draws. Those it shares with the leg study (the hip joint, intersections, retained arcs and the exterior contour)
+ // show both studies' constructions together; its masses are its own layer.
+ const layers=['derivedJoints','hipMasses','attachments','attachmentTangents','intersections','retained','exterior','candidates','unresolved'];
+ const layerNames={derivedJoints:'Derived joint references (study radii)',hipMasses:'Study masses (pelvis, buttock and thigh)',attachments:'Attachment points and references',attachmentTangents:'Attachment tangents and transition control',intersections:'Intersections and shared boundaries',retained:'Retained boundary arcs',exterior:'Derived exterior contour',candidates:'Candidates for comparison (resolved, not selected)',unresolved:'Unresolved candidates'};
+ function render(draw,m,step,L,view){
+  const {C,fmt,grp,shape}=draw,CP=CandidatePresentation,candidateColour={transition:C.teal,mass:C.blue,combination:C.magenta};
+  // Opt-in like the other studies: with none of its layers visible, nothing is resolved. It needs the thighs (step 3).
+  if(step<3||!layers.some(n=>L[n]))return '';
+  const hypothesis=view.hypothesis||'neutral',study=view.study,sides=m.sides.map(l=>{const r=N.resolve(m,l,{study});return {...r,selection:N.select(r.relations,hypothesis)};});
+  const each=fn=>sides.map(fn).join(''),g=[];
+  if(L.derivedJoints)g.push(grp('derivedJoints',each(({construction:k})=>`<circle data-joint="hip" cx="${fmt(k.joints.hip.c.x)}" cy="${fmt(k.joints.hip.c.y)}" r="${fmt(k.joints.hip.r)}" fill="none" stroke="${C.blue}" stroke-width=".025" stroke-dasharray=".06 .04"/>`)));
+  // The pelvic mass is shared by both sides and drawn once.
+  if(L.hipMasses)g.push(grp('hipMasses',`<g data-mass="pelvis">${shape(sides[0].construction.masses.pelvis,C.teal,'stroke-dasharray=".09 .05"')}</g>`+each(({construction:k})=>`<g data-mass="buttock">${shape(k.masses.buttock,C.blue,'stroke-dasharray=".09 .05"')}</g><g data-mass="thigh">${shape(k.masses.thigh)}</g>`)));
+  const used=({relations:r})=>[...(hypothesis==='neutral'?Object.values(r.candidates):[r.candidates[hypothesis]]),r.crotch];
+  const marker=CP.marker;
+  if(L.attachments)g.push(grp('attachments',each(x=>{const e=x.relations.endpoints;return marker('data-reference="upper endpoint"',e.upper.at,C.blue)+marker('data-reference="outer end"',e.outer.at,C.blue)+marker('data-reference="crotch"',e.crotch.at,C.blue)+marker('data-reference="medial end"',e.medialEnd.at,C.blue)+used(x).filter(k=>k.attachments.thigh).map(k=>marker(`data-attachment="thigh" data-candidate="${k.hypothesis}"`,k.attachments.thigh,C.gold,.05)+(k.attachments.pelvis?marker(`data-attachment="pelvis" data-candidate="${k.hypothesis}"`,k.attachments.pelvis,C.gold,.05):'')+(k.transitions||[]).map(t=>marker(`data-transition-end="${t.id}"`,t.from,C.magenta)+marker(`data-transition-end="${t.id}"`,t.to,C.magenta)).join('')).join('');})));
+  // Tangents: each railed transition's rails to their corner, and each junction's control polygon.
+  if(L.attachmentTangents)g.push(grp('attachmentTangents',each(x=>used(x).map(k=>{if(k.tangents?.corner){const [a,b]=Object.values(k.tangents).filter(t=>t&&t.at);return CP.controlPolygon(`${k.hypothesis} rails`,a.at,k.tangents.corner,b.at,C.magenta);}return (k.transitions||[]).filter(t=>t.corner).map(t=>CP.controlPolygon(t.id,t.from,t.corner,t.to,C.magenta)).join('');}).join(''))));
+  if(L.intersections)g.push(grp('intersections',each(x=>used(x).flatMap(k=>k.crossings).filter((c,i,a)=>a.findIndex(o=>o.id===c.id)===i).map(c=>`<circle data-intersection="${c.id}" cx="${fmt(c.at.x)}" cy="${fmt(c.at.y)}" r=".06" fill="none" stroke="${C.magenta}" stroke-width=".02"/>`).join(''))));
+  const states=sides.map(({selection:sel})=>CP.states(sel,{retained:C.teal,contour:C.ink,comparison:candidateColour,unresolved:C.gold})),layer=(id,state)=>{if(L[id])g.push(grp(id,states.map(x=>x[state]).join('')));};
+  layer('retained','retained');layer('exterior','contour');layer('candidates','comparison');layer('unresolved','unresolved');
+  return g.join('');
+ }
+ // The report, per side: the hip joint against the thigh mass, the pelvic evidence, each outer-hip candidate, the crotch; then the
+ // thighs' relationship once.
+ const report=(resolved,text,choice)=>resolved.map(({construction:c,relations:r},i)=>{
+  const turns=k=>{const t=k.corners.filter(x=>Math.abs(x.turn)>.5).map(x=>`${f2(Math.abs(x.turn))}° at ${x.between.join(' → ')}`);return t.length?`turns ${t.join('; ')}; every other join is smooth`:'every join is smooth';};
+  const state=k=>CandidatePresentation.stateText(k,choice),line=(name,k,extra='')=>`${name}: ${state(k)}${k.resolved?`; ${turns(k)}${extra}`:''}.`,T=r.candidates.transition,Cb=r.candidates.combination,X=r.crotch,ev=r.pelvicEvidence;
+  const junction=(id,name)=>{const t=Cb.transitions.find(x=>x.id===id);return t?`${name} junction extent ${f2(t.extent)}, curvature ${f2(t.curvature)}`:`${name} junction extent 0, the crossing's corner kept`;};
+  const reach=Object.entries(ev.contourReach).map(([h,v])=>`${h} ${f2(v)}`).join(', ');
+  return [`${text.sides[i]}: hip joint radius ${f2(c.joints.hip.r)} against thigh half-width ${f2(c.seating.halfWidth)} → ${c.seating.relationship}.`,
+   `Pelvic width, kept apart: ellipse half-width ${f2(ev.ellipseHalfWidth)}, nominal half-width ${f2(ev.nominalHalfWidth)}, hip joint at ${f2(ev.hipJointOffset)}${reach?`, outer hip reaching ${reach}`:''}.`,
+   line('Transition',T,T.resolved?`; arc length ${f2(T.transitionLength)} from the pelvic boundary to the thigh${T.buttockBeyond?'; the buttock mass reaches beyond this contour':''}`:''),
+   line('Buttock mass',r.candidates.mass),
+   line('Combination',Cb,Cb.resolved?`; ${junction('pelvis-transition','pelvis')}; ${junction('thigh-transition','thigh')}; buttock bulge kept ${f2(Cb.spans.buttockBulge)}${Cb.spans.junctionsMeet?'; both junctions take their whole part of the buttock arc and meet where its highest and most lateral points coincide':''}`:''),
+   `Crotch: ${X.resolved?`the contour; ${turns(X)}; arc length ${f2(X.transitionLength)} from the crotch to the thigh`:'unresolved: '+[...X.unresolved,...X.problems].join(' ').replace(/\.$/,'')}.`].join(' ');}).join(' ')
+  +` Thighs ${resolved[0].relations.thighs.relationship} (gap ${f2(resolved[0].relations.thighs.gap)}).`+(choice==='neutral'?' Neutral selects no outer hip: resolved candidates are compared, not unresolved.':'');
+ return {id:'pelvisHip',text:PelvisHipStudyText,parameters:PelvisHipStudyParameters,choices:N.hypotheses,choiceKey:'hypothesis',layers,layerNames,report,
+  resolve:(m,s)=>m.sides.map(l=>N.resolve(m,l,{study:s})),render};
+})();
+
+;
 /* SVG presentation only. Masses and contours use the same skeletal coordinates. */
 const BodyFigures=(()=>{
  // Drawing decisions on computed lengths allow for rounding: a whole-head height draws its last ruler mark, and a region as wide as it is
@@ -1535,10 +1809,10 @@ const BodyFigures=(()=>{
  const deg=u=>Math.atan2(u.y,u.x)*180/Math.PI;
  const shape=(e,c=C.teal,extra='')=>`<ellipse cx="${fmt(e.c.x)}" cy="${fmt(e.c.y)}" rx="${fmt(e.a)}" ry="${fmt(e.b)}" transform="rotate(${fmt(deg(e.u))} ${fmt(e.c.x)} ${fmt(e.c.y)})" fill="none" stroke="${c}" stroke-width=".027" ${extra}/>`;
  // The construction-derived studies a lesson hosts (catalog.knowledge.js) draw themselves (limb-study.results.js,
- // neck-shoulder-study.results.js) with this palette and these SVG helpers, after the lesson's own forms. A study's view is its own
+ // neck-shoulder-study.results.js, pelvis-hip-study.results.js) with this palette and these SVG helpers, after the lesson's own forms. A study's view is its own
  // entry in view.studies, or the whole view for a lesson with one study.
  // The study definitions, by identity, are looked up only when a lesson hosting them is drawn.
- const studyDefinitions=()=>({arm:ArmStudy,leg:LegStudy,neckShoulder:NeckShoulderStudy}),studies=kind=>{const known=studyDefinitions();return (BodyLessonStudies[kind]||[]).map(id=>{if(!known[id])throw Error(`No study ${id} is defined.`);return known[id];});};
+ const studyDefinitions=()=>({arm:ArmStudy,leg:LegStudy,neckShoulder:NeckShoulderStudy,pelvisHip:PelvisHipStudy}),studies=kind=>{const known=studyDefinitions();return (BodyLessonStudies[kind]||[]).map(id=>{if(!known[id])throw Error(`No study ${id} is defined.`);return known[id];});};
  const draw={C,fmt,pt,grp,shape},hosted=(kind,m,step,L,view)=>studies(kind).map(st=>st.render(draw,m,step,L,view.studies?.[st.id]??view)).join('');
  function leg(m,l,step,L){let g='',p=m.p,d=m.detailScale,du=m.detailUnit,fe=l.femur,sh=l.shin;if(L.skeleton)g+=grp('skeleton',line(l.hip,l.knee)+line(l.knee,l.ankle));if(step>=2&&L.calf)g+=grp('calf',ell(G.oval(sh,-.10,.57,m.calfRadius*p.calf)));if(step>=3&&L.thigh)g+=grp('thigh',ell(G.oval(fe,-.10,1.10,m.thighRadius*p.thigh)));if(L.joints)g+=grp('joints',joint(l.hip,.23*du)+joint(l.knee,m.kneeRadius)+joint(l.ankle,m.ankleRadius));if(step>=2&&L.feet){const q=G.P(l.ankle.x,m.footY-.31*du);g+=grp('feet',(L.joints||L.skeleton||L.calf||L.thigh)?circle(q,.27*du)+ell({center:G.P(q.x,m.footY-.07*du),rx:.35*du,ry:m.reference?.07*du:.12}):path(`M${l.ankle.x-m.ankleRadius} ${l.ankle.y} Q${q.x-.27*du} ${q.y} ${q.x-.34*du} ${m.footY-.08*du} Q${q.x} ${m.footY+(m.reference?.08*du:.12)} ${q.x+.34*du} ${m.footY-.08*du} Q${q.x+.27*du} ${q.y} ${l.ankle.x+m.ankleRadius} ${l.ankle.y}`,C.ink,.033));}if(step>=3&&(L.contours||L.stations)){const s=l.s,A=G.outlineAnchors(m,l),soft=p.jointSoftness;let marks='',paths='';for(const side of [s,-s]){const start=side===s?A.hipSide:A.groin,kn=G.P(l.knee.x+side*m.kneeContourOffset,l.knee.y),ank=G.P(l.ankle.x+side*m.ankleRadius,l.ankle.y),t=G.contourStations(fe,start,kn,side,m.thighRadius*p.thigh*p.thighContour*(side===s?1:.87),p.thighFullness,p.thighTaper,soft,d<.75),c=G.contourStations(sh,kn,ank,side,m.calfRadius*p.calf*p.calfContour*(side===s?1:.92),p.calfFullness,p.calfTaper,soft,d<.75);paths+=path(`M${pt(start)} ${curvePath(t)} ${curvePath(c)}`,C.ink,.033);marks+=stationMarks(t)+stationMarks(c);}if(L.contours)g+=grp('contours',paths);if(L.stations)g+=grp('stations',marks);}return g;}
  function groin(m){const [a,b]=m.sides.map(l=>G.outlineAnchors(m,l).groin);return path(`M${pt(a)} Q0 ${a.y-.10*m.detailUnit} ${pt(b)}`,C.ink,.033);}
@@ -1563,7 +1837,7 @@ const BodyCatalog={
  proportions:{title:'Whole-figure proportions',steps:[['Head-unit ruler','One head unit is the full cranial-top-to-chin height of the shared head.'],['Landmark references','Compare the selected artistic basis with the actual constructed landmarks. Gold guides are calculated from the model, not fixed anatomy.'],['Skeletal attachments','Place joints using the proportional basis and individual adjustments.'],['Anatomical masses','Apply the existing circles, ovals and pelvic heart construction to the same references.']],layers:['ruler','landmarks','head','skeleton','joints','neck','thorax','waist','pelvis','glutes','upper','forearm','thigh','calf','feet'],controls:['height','neck','shoulders','thorax','thoraxWidth','thoraxHeight','waistWidth','waistHeight','navelOffset','pelvis','pelvisHeight','hipJoint','legBalance','legShare','armLength','upperArmLength','forearmLength']},
  central:{title:'Central body forms',steps:[['Primary head','Compose the original V4 head renderer, retaining its actual contour and geometric references; no facial features.'],['Smaller head circles','Retain the two proportional circles and chin endpoint.'],['Neck','Continue the circular neck reference beneath the chin; connect the jaw-side roots into the shoulder line.'],['Thorax','Establish a larger primary circle and its reference square.'],['Lower thorax','Place a half-diameter circle in its lower half.'],['Waist','Repeat that circle immediately below; the waist has its own square and diagonals.'],['Pelvis','Continue the central circle chain; add the heart-shaped pelvic reference and overlapping buttocks behind it.'],['Attachments','Place shoulder and hip joint references; hip centers are inside the lateral contour.'],['Contours','Connect the neck, shoulders, thorax and waist into the pelvis. These are candidate artist contours. Experimental: Derived contour study builds the neck-to-shoulder outline from the neck, shoulder and trapezius constructions, with no artistic adjustment; choose whether the trapezius is studied as a transition, as a mass, or as a mass joined by transitions, or compare all three.']],layers:['guides','head','neck','thorax','waist','glutes','pelvis','joints','contours','derivedJoints','studyMasses','attachments','attachmentTangents','intersections','retained','exterior','candidates','unresolved'],controls:['headWidth','headHeight','headJaw','headCurvature','neck','neckWidth','thorax','pelvis','shoulders','hipJoint','glute','thoraxWidth','thoraxHeight','waistWidth','waistHeight','navelOffset','pelvisHeight','shoulderCurve','trapezius','ribTaper','waistCurve','hipCurve']},
  arm:{title:'Arm forms',steps:[['Joint chain','Connect shoulder, elbow and wrist; the bend is a fixed reference pose.'],['Localized ovals','Place a shoulder oval around the shoulder and an elongated forearm oval overlapping the elbow.'],['Connecting contours','Connect the regional masses along the skeletal segments.'],['Contour study','Use Contour study to isolate the silhouette, or retain any guides with the layer controls. Experimental: Derived contour study builds the outline only from masses anchored on their joints, common tangents and their intersections, with no artistic adjustment; choose which form is nearer the viewer at the elbow.']],layers:['skeleton','joints','upper','forearm','contours','stations','derivedJoints','seated','tangents','contacts','intersections','retained','exterior','interior'],controls:['arm','forearm','armLength','upperArmLength','forearmLength','shoulderCurve','jointSoftness','upperFullness','upperContour','upperTaper','foreFullness','foreContour','foreTaper']},
- legs:{title:'Pelvis and leg forms',steps:[['Pelvis and joints','Heart-shaped pelvis, hip, knee and ankle chain.'],['Buttocks and lower-leg masses','Add the paired rounded buttock masses behind the pelvis, calf ovals overlapping the knees, and simple foot masses.'],['Thighs and contours','Each thigh oval surrounds the hip-to-knee axis and extends beyond both joint centers. It overlaps the buttock and hip region instead of floating between joints.'],['Contour study','Use Contour study to isolate the leg contour, or overlay the guides. Detailed feet and anatomical landmarks are separate future lessons. Experimental: Derived contour study builds each leg outline only from the thigh and calf masses anchored on the hip and knee, common tangents and their intersections, with no artistic adjustment; choose which form is nearer the viewer at the knee. A nearly straight knee may have no inner crease.']],layers:['pelvis','glutes','skeleton','joints','thigh','calf','feet','contours','stations','derivedJoints','seated','tangents','contacts','intersections','retained','exterior','interior'],controls:['height','thorax','pelvis','hipJoint','glute','thigh','calf','legBalance','legShare','pelvisHeight','kneeSpan','ankleSpan','hipCurve','jointSoftness','thighFullness','thighContour','thighTaper','calfFullness','calfContour','calfTaper']},
+ legs:{title:'Pelvis and leg forms',steps:[['Pelvis and joints','Heart-shaped pelvis, hip, knee and ankle chain.'],['Buttocks and lower-leg masses','Add the paired rounded buttock masses behind the pelvis, calf ovals overlapping the knees, and simple foot masses.'],['Thighs and contours','Each thigh oval surrounds the hip-to-knee axis and extends beyond both joint centers. It overlaps the buttock and hip region instead of floating between joints.'],['Contour study','Use Contour study to isolate the leg contour, or overlay the guides. Detailed feet and anatomical landmarks are separate future lessons. Experimental: Derived contour study builds each leg outline only from the thigh and calf masses anchored on the hip and knee, common tangents and their intersections, with no artistic adjustment; choose which form is nearer the viewer at the knee. A nearly straight knee may have no inner crease.']],layers:['pelvis','glutes','skeleton','joints','thigh','calf','feet','contours','stations','derivedJoints','seated','hipMasses','tangents','contacts','attachments','attachmentTangents','intersections','retained','exterior','interior','candidates','unresolved'],controls:['height','thorax','pelvis','hipJoint','glute','thigh','calf','legBalance','legShare','pelvisHeight','kneeSpan','ankleSpan','hipCurve','jointSoftness','thighFullness','thighContour','thighTaper','calfFullness','calfContour','calfTaper']},
  combined:{title:'Combined body construction',steps:[['Cumulative experiment','Use the same central, arm and leg models together. Compare head units and adjustable regional shapes. No spatial rotation or tracking yet.']],layers:['ruler','landmarks','guides','head','face','ears','neck','thorax','waist','pelvis','glutes','skeleton','joints','upper','forearm','thigh','calf','feet','contours','stations'],controls:Object.keys(BodyGeometry.defaults).filter(k=>!['basis','headRef','detailReference'].includes(k))}
 };
 // Body controls that edit the shared head: body key -> [HeadParameters key, scale]. Body value = head value / scale.
@@ -1583,7 +1857,7 @@ const BodyControlGroups=[['Overall',['height','legShare','bodyScale']],['Head',[
 // Lesson hosting: the construction-derived studies each lesson shows beside its own forms, by study identity, in panel order. Each
 // study is defined by its own modules (limb-study.results.js, neck-shoulder-study.results.js); a lesson may host more than one.
 // Identities keep this catalog loadable without the studies' modules.
-const BodyLessonStudies={arm:['arm'],legs:['leg'],central:['neckShoulder']};
+const BodyLessonStudies={arm:['arm'],legs:['leg','pelvisHip'],central:['neckShoulder']};
 
 ;
 /* Body-only parameter persistence and portable whole-character profiles.
@@ -1819,6 +2093,9 @@ function mountBodyLesson(root=document,shared=HeadProfile.createStore()){
  const studiesOf=k=>F.studies(k),allStudies=[...new Set(Object.keys(BodyLessonStudies).flatMap(studiesOf))],P=StudyParameterContract;
  const studyDefaults=()=>Object.fromEntries(allStudies.map(st=>[st.id,P.defaults(st.parameters)]));
  // Study inputs and view choices are view state for each study; they are not character parameters and are not saved.
+ // An input whose definition several studies share (the shared hip's, hip-construction.knowledge.js) holds one value: setting it
+ // sets it for each of them, so they never build different forms. Every other input is the study's own. Returns the studies set.
+ const sharing=(st,key)=>{const d=st.parameters.find(x=>x.key===key);return allStudies.filter(o=>o.parameters.includes(d));},setStudyInput=(st,key,v)=>{const set=sharing(st,key);for(const o of set)study[o.id][key]=v;return set;};
  let choice=Object.fromEntries(allStudies.map(st=>[st.id,'neutral'])),study=studyDefaults(),kind='combined',step=1,params={...G.defaults,...BodyProfile.load(shared.get())},layers={},focus='whole',zoom=1,fullView='';
  const withHead=(body,p)=>({...body,headProfile:p,...Object.fromEntries(Object.entries(BodyHeadProxies).map(([k,[name,scale]])=>[k,p[name]/scale]))});
  const applyHead=p=>{params=withHead(params,p);};
@@ -1840,7 +2117,7 @@ function mountBodyLesson(root=document,shared=HeadProfile.createStore()){
  function applyBody(p,head=currentHead()){const next=withHead({...G.defaults,...BodyProfile.normalize(p)},head),err=resolves(next);if(err){refuse(err);return false;}params=next;persistBody();build();update();return true;}
  function setPreset(p){if(p==='derived'){for(const k of cat[kind].layers)layers[k]=['skeleton',...derivedLayers].includes(k);step=cat[kind].steps.length;update();return;}for(const k of cat[kind].layers)layers[k]=derivedLayers.includes(k)?false:p==='full'?!['face','ears','stations'].includes(k):(p==='forms'?!['guides','ruler','contours','face','ears','stations'].includes(k):p==='contour'?['head','contours','feet',...(courseLesson?.presentation==='finished'?['face','ears']:[])].includes(k):false);if(p==='contour'&&kind!=='combined')step=cat[kind].steps.length;update();}
  function select(k){kind=k;focus='whole';zoom=1;$('focus').value=focus;$('zoom').value=zoom;step=k==='combined'?1:cat[k].steps.length;layers=Object.fromEntries(cat[k].layers.map(x=>[x,!['contours','face','ears','stations','landmarks',...derivedLayers].includes(x)]));if(k==='proportions'){layers.landmarks=true;step=1;}if(k==='arm'||k==='legs')step=3; if(k==='central')step=9;if(courseLesson)step=1; layers.contours=true;build();update();}
- function build(){const l=cat[kind];$('tabs').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.kind===kind));const field=k=>{const [base,min,max,inc]=BodyControls[k],label=studiesOf(kind).some(st=>st.text.legacy.includes(k))?base+' · existing outline only':base;return `<label class="field"><span>${label}<output id="out-${k}"></output></span><input type="range" data-key="${k}" aria-label="${label}" min="${min}" max="${max}" step="${inc}" value="${params[k]}"></label>`};$('controls').innerHTML=BodyControlGroups.map(([name,keys])=>{const active=keys.filter(k=>l.controls.includes(k));return active.length?`<details class="control-group" ${name==='Overall'||kind!=='combined'?'open':''}><summary>${name}</summary>${active.map(field).join('')}</details>`:''}).join('');$('controls').querySelectorAll('input').forEach(i=>i.oninput=()=>{const k=i.dataset.key,v=Number(i.value);if(headKeys[k]){const [name,scale]=headKeys[k];if(!changeHead({[name]:Number((v*scale).toFixed(6))}))i.value=params[k];}else{const next={...params,[k]:v},err=resolves(next);if(err){i.value=params[k];refuse(err);return;}params=next;persistBody();update();}});$('layers').innerHTML=l.layers.map(k=>`<label class="check"><input type="checkbox" data-layer="${k}">${names[k]}</label>`).join('');$('layers').querySelectorAll('input').forEach(i=>i.onchange=()=>{layers[i.dataset.layer]=i.checked;update()});$('step').max=l.steps.length;const hosted=studiesOf(kind);$('derived-study-panel').hidden=!hosted.length;$('derived-preset').hidden=!hosted.length;$('derived-studies').innerHTML=hosted.map(studyPanel).join('');for(const st of hosted){const q=sel=>root.querySelector(`[data-study-id="${st.id}"] ${sel}`);q('select').value=choice[st.id];q('select').onchange=e=>{choice[st.id]=e.target.value;update();};q('button').onclick=()=>{study[st.id]=P.defaults(st.parameters);build();update();};q('.derived-study-inputs').querySelectorAll('input').forEach(i=>i.oninput=()=>{study[st.id][i.dataset.study]=Number(i.value);update();});}}
+ function build(){const l=cat[kind];$('tabs').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.kind===kind));const field=k=>{const [base,min,max,inc]=BodyControls[k],label=studiesOf(kind).some(st=>st.text.legacy.includes(k))?base+' · existing outline only':base;return `<label class="field"><span>${label}<output id="out-${k}"></output></span><input type="range" data-key="${k}" aria-label="${label}" min="${min}" max="${max}" step="${inc}" value="${params[k]}"></label>`};$('controls').innerHTML=BodyControlGroups.map(([name,keys])=>{const active=keys.filter(k=>l.controls.includes(k));return active.length?`<details class="control-group" ${name==='Overall'||kind!=='combined'?'open':''}><summary>${name}</summary>${active.map(field).join('')}</details>`:''}).join('');$('controls').querySelectorAll('input').forEach(i=>i.oninput=()=>{const k=i.dataset.key,v=Number(i.value);if(headKeys[k]){const [name,scale]=headKeys[k];if(!changeHead({[name]:Number((v*scale).toFixed(6))}))i.value=params[k];}else{const next={...params,[k]:v},err=resolves(next);if(err){i.value=params[k];refuse(err);return;}params=next;persistBody();update();}});$('layers').innerHTML=l.layers.map(k=>`<label class="check"><input type="checkbox" data-layer="${k}">${names[k]}</label>`).join('');$('layers').querySelectorAll('input').forEach(i=>i.onchange=()=>{layers[i.dataset.layer]=i.checked;update()});$('step').max=l.steps.length;const hosted=studiesOf(kind);$('derived-study-panel').hidden=!hosted.length;$('derived-preset').hidden=!hosted.length;$('derived-studies').innerHTML=hosted.map(studyPanel).join('');for(const st of hosted){const q=sel=>root.querySelector(`[data-study-id="${st.id}"] ${sel}`);q('select').value=choice[st.id];q('select').onchange=e=>{choice[st.id]=e.target.value;update();};q('button').onclick=()=>{for(const [k,v] of Object.entries(P.defaults(st.parameters)))setStudyInput(st,k,v);build();update();};q('.derived-study-inputs').querySelectorAll('input').forEach(i=>i.oninput=()=>{for(const o of setStudyInput(st,i.dataset.study,Number(i.value)))if(o!==st){const x=root.querySelector(`[data-study-id="${o.id}"] [data-study="${i.dataset.study}"]`);if(x)x.value=i.value;}update();});}}
  // One hosted study's panel: its note on what sets its widths, its view choice (neutral listed first), its inputs and its status.
  function studyPanel(st){const t=st.text,options=st.choices.slice().sort((a,b)=>(a!=='neutral')-(b!=='neutral')).map(o=>`<option value="${o}">${t.choices[o]}</option>`).join(''),fields=Object.entries(P.controls(st.parameters)).map(([k,[label,min,max,inc]])=>`<label class="field"><span>${label}<output data-study-out="${k}"></output></span><input type="range" data-study="${k}" aria-label="${label}" min="${min}" max="${max}" step="${inc}" value="${study[st.id][k]}"></label>`).join('');return `<section class="derived-study" data-study-id="${st.id}"><p class="muted">${t.widths}</p><label class="field"><span>${t.choiceLabel}</span><select aria-label="${t.choiceLabel}">${options}</select></label><div class="derived-study-inputs">${fields}</div><p class="note" role="status" data-study-status></p><button>Reset study inputs</button></section>`;}
  function derivedStudyStatus(){const m=G.build(params);for(const st of studiesOf(kind)){const q=sel=>root.querySelector(`[data-study-id="${st.id}"] ${sel}`),s=study[st.id];for(const [k,v] of Object.entries(s))q(`[data-study-out="${k}"]`).textContent=v.toFixed(2);q('[data-study-status]').textContent=st.layers.some(n=>layers[n])?st.report(st.resolve(m,s),st.text,choice[st.id]):'Turn on a derived layer, or choose Derived contour study, to compute the study.';}}
