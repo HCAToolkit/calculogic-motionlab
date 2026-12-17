@@ -512,3 +512,8 @@ test('the hip joint and thigh mass are one shared definition, consumed by the le
   close(k.joints.hip.r,h.joint.r);for(const f of ['a','b'])close(k.masses.thigh[f],h.mass[f]);for(const f of ['x','y']){close(k.masses.thigh.c[f],h.mass.c[f]);close(k.masses.thigh.tip[f],h.mass.tip[f]);}
   assert.equal(h.seating.relationship,k.seating.find(x=>x.joint==='hip').relationship);}}
  assert.doesNotMatch(readFileSync(new URL('studies/hip-construction.logic.js',import.meta.url),'utf8'),/LegConstruction|LimbConstruction|ArmConstruction/,'the shared hip depends on no study solver');});
+test('the leg study resolves again when only the detail unit changes, as for a migrated character',()=>{
+ const Leg=vm.runInContext('LegConstruction',ctx),a=G.build({...G.defaults,basis:'classical'}),b=G.build({...G.defaults,basis:'classical',detailReference:.5});
+ // Saved characters keep their legacy detail sizes through detailReference: only the detail unit differs between these two builds.
+ assert.notEqual(a.detailUnit,b.detailUnit);for(const k of ['detailScale','kneeRadius','ankleRadius','thighRadius','calfRadius'])assert.equal(a[k],b[k],k);for(let i=0;i<2;i++)for(const k of ['hip','knee','ankle'])assert.deepEqual(a.sides[i][k],b.sides[i][k]);
+ for(const m of [a,b,a])for(const l of m.sides)close(Leg.resolve(l,m,{}).construction.joints.hip.r,.23*m.detailUnit);});

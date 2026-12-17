@@ -1220,9 +1220,10 @@ const LegConstruction=(()=>{
  const relate=k=>L.relate(k,chain);
  // 3. Visibility, for the leg's overlap orders at the knee.
  const select=(r,order)=>L.select(r,order,overlapOrders);
- // Both legs are drawn together, so the two most recent constructions are kept.
+ // Both legs are drawn together, so the two most recent constructions are kept. The key holds every input the construction reads,
+ // including the detail unit that sizes the hip joint (it differs from the detail scale for a migrated character).
  const cached=ResolutionCache.cache(2);
- function resolve(l,m,opts={}){const o={study:C.resolve(LegStudyParameters,opts.study)},key=JSON.stringify([l.hip,l.knee,l.ankle,m.detailScale,m.kneeRadius,m.ankleRadius,m.thighRadius,m.calfRadius,m.p.thigh,m.p.calf,o]);return cached(key,()=>{const construction=construct(l,m,o);return {construction,relations:relate(construction)};});}
+ function resolve(l,m,opts={}){const o={study:C.resolve(LegStudyParameters,opts.study)},key=JSON.stringify([l.hip,l.knee,l.ankle,m.detailScale,m.detailUnit,m.kneeRadius,m.ankleRadius,m.thighRadius,m.calfRadius,m.p.thigh,m.p.calf,o]);return cached(key,()=>{const construction=construct(l,m,o);return {construction,relations:relate(construction)};});}
  function derive(l,m,opts={}){const r=resolve(l,m,opts);return {...r,selection:r.relations.problems.length?null:select(r.relations,opts.overlap||'neutral')};}
  return {overlapOrders,studyDefaults,chain,construct,relate,select,resolve,derive};
 })();
