@@ -442,7 +442,7 @@ Reassessment after the extraction (PR #63). Three groupings hold, each with a on
 - **Operations**: `transition-operation.contracts.js`, `transition-operation.logic.js` and `transition-operations.knowledge.js`. They depend on the mathematics and hold no anatomy.
 - **Regional studies**: the limb, arm, leg, shoulder and neck-to-shoulder `*-construction.logic.js` modules, with their `*-study.knowledge.js` and `*-study.results.js` owners and `shoulder-construction.knowledge.js`.
 
-The lesson and page files (`body.*`, `catalog.knowledge.js`, `proportions.logic.js`, `profile.logic.js`, `template.html`, `generate.mjs`, `body.test.mjs`) stay at `body/`. The proposed move is to `body/construction/`, `body/operations/` and `body/studies/`, as a rename-only change of its own, with every loader list and the validator baseline updated together. It is deferred: it is not part of #63.
+The lesson and page files (`body.*`, `catalog.knowledge.js`, `proportions.logic.js`, `profile.logic.js`, `template.html`, `generate.mjs`, `body.test.mjs`) stay at `body/`. The proposed move is to `body/construction/`, `body/operations/` and `body/studies/`, as a rename-only change of its own, with every loader list and the validator baseline updated together. It is deferred: it is not part of #63. As the review recommends, it follows #63 and comes before the pelvis-and-hip study, so the next region is added into the settled structure.
 
 **Operation, instance and relationship.** Each is a different responsibility:
 - **Operation:** defined once in the catalog, by a stable identity, a contract and one implementation.
