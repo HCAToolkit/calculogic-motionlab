@@ -93,8 +93,9 @@ const LimbConstruction=(()=>{
  // chain: {joints:[id×3], regions:[{name,massId,title}×2]} names the parts; it adds no geometry.
  function relate(k,chain){
   const {joints,masses,inner}=k,problems=[],[j0,j1,j2]=chain.joints,[g0,g1]=chain.regions,jid=id=>`${id} joint`;
-  const upperHull=beltHull(g0.name,[{id:jid(j0),shape:joints[j0],joint:true},{id:g0.massId,shape:masses[g0.name]},{id:jid(j1),shape:joints[j1],joint:true}]);
-  const foreHull=beltHull(g1.name,[{id:jid(j1),shape:joints[j1],joint:true},{id:g1.massId,shape:masses[g1.name]},{id:jid(j2),shape:joints[j2],joint:true}]);
+  const forms=(g,prox,dist)=>[{id:jid(prox),shape:joints[prox],joint:true},{id:g.massId,shape:masses[g.name]},...(k.profiles?.[g.name]||[]),{id:jid(dist),shape:joints[dist],joint:true}];
+  const upperHull=beltHull(g0.name,forms(g0,j0,j1));
+  const foreHull=beltHull(g1.name,forms(g1,j1,j2));
   const massOf=Object.fromEntries(chain.regions.map(g=>[g.name,g.massId]));
   const intersections=k.seating.flatMap(s=>s.crossings.map((at,i)=>({id:`${s.joint}-joint×${massOf[s.mass].replace(/ /g,'-')}-${i+1}`,at,of:[jid(s.joint),massOf[s.mass]]})));
   const contacts=[{id:`${j0}-tip`,at:masses[g0.name].tip,of:[g0.massId,jid(j0)]},{id:`${j1}-tip`,at:masses[g1.name].tip,of:[g1.massId,jid(j1)]}];

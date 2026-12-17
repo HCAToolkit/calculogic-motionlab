@@ -10,14 +10,14 @@ const LimbStudyResults=(()=>{
  // One limb's derived layers. `limb` is the region's construction module, `resolve` resolves this limb with it, and `note`
  // is where a genuine solver failure is written. A valid exterior without an inner crease is drawn like any other. `draw` is the
  // lesson renderer's palette and SVG helpers.
- function render(draw,limb,resolve,note,step,L,view){
+ function render(draw,limb,resolve,note,step,L,view,stationLayer=null){
   const {C,fmt,pt,grp,shape,joint}=draw,segmentMark=CandidatePresentation.pieceMark;
   // The derived study is opt-in: with none of its layers visible, nothing is resolved.
-  if(!layers.some(n=>L[n]))return '';
+  if(!layers.some(n=>L[n])&&!(stationLayer&&L[stationLayer]))return '';
   const {construction:k,relations:r}=resolve();let g='';
-  // The joints the study actually uses, which follow the study's joint-radius inputs; the original Joint references are unchanged.
+  // The joints the study actually uses, which follow the resolved joint-radius inputs.
   if(L.derivedJoints){const marks=Object.entries(k.joints).map(([id,j])=>joint(id,j)).join('');if(marks)g+=grp('derivedJoints',marks);}
-  if(step>=2&&L.seated)g+=grp('seated',limb.chain.regions.map(x=>shape(k.masses[x.name])).join(''));
+  if(step>=2&&L.seated)g+=grp('seated',limb.chain.regions.map(x=>shape(k.masses[x.name])+(k.profiles?.[x.name]||[]).map(f=>shape(f.shape,C.teal,`data-profile-form="${f.id}" stroke-dasharray=".06 .04" stroke-opacity=".6"`)).join('')).join(''));
   if(step<3)return g;
   if(r.problems.length){if(L.exterior)g+=grp('exterior',r.problems.map((text,i)=>`<text x="${fmt(note.x)}" y="${fmt(note.y+i*.22)}" font-size=".16" fill="${C.magenta}">${text}</text>`).join(''));return g;}
   const sel=limb.select(r,view.overlap||'neutral');
@@ -25,6 +25,7 @@ const LimbStudyResults=(()=>{
   if(L.retained)g+=grp('retained',sel.exterior.filter(s=>s.kind==='arc').map(s=>segmentMark(s,C.teal,.075,'stroke-opacity=".4"')).join(''));
   if(L.exterior)g+=grp('exterior',sel.exterior.map(s=>segmentMark(s,C.ink,.036)).join(''));
   if(L.interior)g+=grp('interior',sel.interior.map(s=>segmentMark(s,C.ink,.03)).join('')+sel.unresolved.map(s=>segmentMark(s,C.gold,.028,'stroke-dasharray=".07 .05" data-unresolved="true"')).join(''));
+  if(stationLayer&&L[stationLayer]&&r.stations)g+=grp(stationLayer,r.stations.map(s=>`<circle data-station="${s.id}" cx="${fmt(s.at.x)}" cy="${fmt(s.at.y)}" r=".055" fill="${C.gold}"/>`).join(''));
   if(L.contacts)g+=grp('contacts',r.contacts.map(c=>`<circle data-contact="${c.id}" cx="${fmt(c.at.x)}" cy="${fmt(c.at.y)}" r=".035" fill="${C.gold}"/>`).join(''));
   if(L.intersections)g+=grp('intersections',r.intersections.map(c=>`<circle data-intersection="${c.id}" cx="${fmt(c.at.x)}" cy="${fmt(c.at.y)}" r=".06" fill="none" stroke="${c.kind==='shared boundary'?C.gold:C.magenta}" stroke-width=".02"/>`).join(''));
   return g;
@@ -36,9 +37,9 @@ const LimbStudyResults=(()=>{
 })();
 const ArmStudy=(()=>{
  const G=BodyGeometry,A=ArmConstruction,opts=(m,study)=>({detailScale:m.detailScale,scaleUnit:m.scaleUnit,detailUnit:m.detailUnit,study});
- return {id:'arm',text:ArmStudyText,parameters:ArmStudyParameters,choices:A.overlapOrders,choiceKey:'overlap',layers:LimbStudyResults.layers,layerNames:LimbStudyResults.layerNames,report:LimbStudyResults.report,
+ return {id:'arm',text:ArmStudyText,parameters:ArmStudyParameters,choices:A.overlapOrders,choiceKey:'overlap',defaultChoice:'upper',layers:[...LimbStudyResults.layers,'armStations'],layerNames:{...LimbStudyResults.layerNames,armStations:'Contour fullness and taper points (derived)'},report:LimbStudyResults.report,
   resolve:(m,s)=>[A.resolve(G.armStudy(m.p),m.p,opts(m,s))],
-  render:(draw,m,step,L,view)=>{const l=G.armStudy(m.p);return LimbStudyResults.render(draw,A,()=>A.resolve(l,m.p,opts(m,view.study)),G.P(l.shoulder.x-1.1,-.45),step,L,view);}};
+  render:(draw,m,step,L,view)=>{const l=G.armStudy(m.p);return LimbStudyResults.render(draw,A,()=>A.resolve(l,m.p,opts(m,view.study)),G.P(l.shoulder.x-1.1,-.45),step,L,view,'armStations');}};
 })();
 const LegStudy=(()=>{
  const G=BodyGeometry,Lg=LegConstruction;
