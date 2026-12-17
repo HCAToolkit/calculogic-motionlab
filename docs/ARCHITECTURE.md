@@ -681,16 +681,24 @@ These recordings add Warudo and OBS back one at a time, as investigation B plann
 - **Inference and source misses were higher in the clips with Warudo.** Inference medians were 42–45 ms against 33–35 ms, and source misses 19–52 against 0–1. The encoding stage's p95 was also higher (56–57 ms against 10–12 ms). This is one clip per condition, so it is an association, not an established effect.
 - **The camera delivered about 15 frames per second in every clip,** as in E8 and December, not the 24–30 of E1–E7.
 
-**System snapshot (operator-run, read-only system query, taken after the tests, not during them):**
-- uptime 2 h 40 min, so the computer had been restarted again since E8;
+**System snapshot (operator-run, read-only system query, taken after the tests, not during them), at about 00:51 UTC on 17 December 2026:**
+- uptime 2 h 40 min, so the computer had been restarted again since E8. The manifests were written 6–10 min before the snapshot (`createdAt` 00:40–00:45 UTC), so uptime during the recordings was about 2 h 30 min (derived);
 - physical memory 31.1 GiB, of which 10.4 GiB was free;
 - the largest working sets were the browser's processes (about 5.9 GiB over the 11 listed) and OBS (0.7 GiB). Summed working sets are not exclusive memory use.
 
-**What E9–E11 change in the hypotheses.** Running Warudo and OBS, together or apart, didn't reproduce the slow encoding stage, and neither did about 18 tabs. That weakens workload or tab count *alone* as the explanation for E1–E7. Two differences remain between every healthy record (E8–E11) and the degraded one (E1–E7), and they are confounded with each other:
-- about three days of uptime against hours;
-- a camera rate of 24–30 against about 15 frames per second.
+**What E9–E11 change in the hypotheses.** The slowdown did not recur during E9–E11, with Warudo and OBS running together or apart. That weakens workload alone as the explanation for E1–E7. The snapshot after the tests recorded 18 browser tabs, comparable to the estimated 16–18 during E1–E7. That weakens tab count as an explanation, but doesn't isolate it, because the count during the recordings wasn't reported separately.
 
-Neither is established, and neither is accumulated memory or graphics state. A memory snapshot exists only for a healthy session.
+Two notable differences remain unresolved between the healthy records (E8–E11) and the degraded one (E1–E7), and they are confounded with each other:
+- **Uptime.** E8–E11 were recorded after recent restarts. The degraded session preceded a shutdown after an estimated three days of uptime. Exact uptime at recording time is unavailable for E1–E8.
+- **Camera rate:** 24–30 against about 15 frames per second.
+
+They are not the only possible differences. Several conditions during the degraded recordings are unknown:
+- GPU and video-encoding workload;
+- the browser's resource consumption;
+- memory and storage activity;
+- the other environmental conditions at recording time.
+
+None of these is established as a cause, and neither is accumulated memory or graphics state. A system snapshot exists only for a healthy session.
 
 ## Perception benchmark diagnostics
 
@@ -1412,7 +1420,7 @@ Performance problems can be intermittent and can depend on the environment. So h
 |---|---|---|---|
 | Date (manifest, UTC) | 14 December 2026 *(recorded)* | 15 December 2026 *(recorded)* | 17 December 2026 *(recorded)* |
 | Hardware, operating system, browser version | the owner's Windows streaming setup *(reported)*; details *unknown* | the same *(reported)*; details *unknown* | the same *(reported)*; details *unknown* |
-| Uptime | about three days; about 71–72 h at shutdown *(estimate)* | recently restarted *(reported)*; duration *unknown* | at most 2 h 40 min: the snapshot after the tests *(reported, operator-run system query)* |
+| Uptime | about three days; about 71–72 h at shutdown *(estimate)* | recently restarted *(reported)*; duration *unknown* | 2 h 40 min at the snapshot after the tests *(reported, operator-run system query)*; about 2 h 30 min during the recordings *(derived)* |
 | CPU, GPU and memory load | *unknown* | *unknown* | CPU and GPU *unknown*; 10.4 of 31.1 GiB free after the tests *(reported, operator-run system query)* |
 | Browser tabs | 16–18 *(estimate)* | 13 *(reported)* | 18 at the snapshot after the tests *(reported)*; during the recordings not reported separately |
 | Warudo, OBS | running *(reported)*; OBS recording state *unknown* | closed *(reported)* | per test, as named *(reported)*; OBS recording requested, not confirmed |
