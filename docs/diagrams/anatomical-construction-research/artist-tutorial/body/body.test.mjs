@@ -366,20 +366,20 @@ test('study inputs are defined once, with domains distinct from their presentati
  assert.deepEqual(Object.keys(neck({foo:2}).construction.study),Object.keys(Neck.studyDefaults));
  // A definition list with a duplicate key, an unknown domain, an out-of-domain default or no control is reported.
  const bad=[{key:'a',default:-1,domain:{kind:'positive'},control:{label:'A',min:0,max:1,step:.1}},{key:'a',default:1,domain:{kind:'positive'}},{key:'b',default:1,domain:{kind:'any'},control:{label:'B',min:0,max:1,step:.1}}];
- assert.equal(C.problems(bad).length,4);});
+ assert.deepEqual(plain(C.problems(bad)),['Default: Study input a must be a positive number.',"Study input a's presentation shows 0, outside its positive domain.",'Study input a is defined twice.','Study input a has no control.','Study input a has no complete control.','Study input b has no known domain.']);});
 // Transition operations (#51, PR #63): one implementation, a contract, a static catalog, and instances that are consumed.
 test('the transition catalog resolves each instance to one operation, and instances own their inputs',()=>{
  const Cat=vm.runInContext('TransitionOperationCatalog',ctx),TC=vm.runInContext('TransitionOperationContract',ctx),C=vm.runInContext('StudyParameterContract',ctx),T=vm.runInContext('TransitionOperation',ctx),inst=vm.runInContext('NeckShoulderTransitions',ctx),Neck=vm.runInContext('NeckShoulderConstruction',ctx),defs=vm.runInContext('NeckShoulderStudyParameters',ctx);
  const ids=Cat.operations.map(o=>o.id);assert.equal(new Set(ids).size,ids.length);assert.throws(()=>Cat.resolve('roundCorner'),/No transition operation/);
- for(const o of Cat.operations){assert.equal(typeof o.implementation,'function');assert.ok(o.contract.inputs&&o.contract.limitations);}
+ for(const o of Cat.operations){assert.equal(typeof o.implementation,'function');for(const k of ['configuration','execution','result','limitations'])assert.ok(o.contract[k],k);}assert.deepEqual(plain(Cat.problems(Cat.operations)),[]);
  assert.equal(Cat.resolve('tangentFillet').implementation,T.tangentFillet);
  // Instance identities are unique in the region; each names a catalog operation and is structurally complete; its parameters keep the existing keys.
  assert.deepEqual(plain(inst.map(i=>i.key)),['transition','neckJunction','shoulderJunction']);
  for(const i of inst){const op=Cat.resolve(i.operation);assert.deepEqual(plain(TC.problems(i,op)),[],i.key);assert.deepEqual(plain(C.problems(TC.parameters(i,op))),[],i.key);}
  assert.deepEqual(plain(defs.map(d=>d.key)),['neckAttachment','shoulderAttachment','transitionExtent','transitionCurvature','neckJunctionExtent','neckJunctionCurvature','shoulderJunctionExtent','shoulderJunctionCurvature','trapeziusWidth']);
  // Domains come from the contract, presentation from the contract unless the instance narrows it.
- const fillet=Cat.resolve('tangentFillet');for(const d of defs.filter(d=>/Extent$|Curvature$/.test(d.key))){const input=/Extent$/.test(d.key)?'extent':'curvature';assert.equal(d.domain,fillet.contract.inputs[input].domain);}
- const narrowed=TC.parameters({key:'x',operation:'tangentFillet',defaults:{extent:.5,curvature:1},labels:{extent:'E',curvature:'C'},presentation:{curvature:{max:2}}},fillet);assert.equal(narrowed[1].control.max,2);assert.equal(narrowed[1].domain,fillet.contract.inputs.curvature.domain);
+ const fillet=Cat.resolve('tangentFillet');for(const d of defs.filter(d=>/Extent$|Curvature$/.test(d.key))){const input=/Extent$/.test(d.key)?'extent':'curvature';assert.equal(d.domain,fillet.contract.configuration[input].domain);}
+ const narrowed=TC.parameters({key:'x',operation:'tangentFillet',defaults:{extent:.5,curvature:1},labels:{extent:'E',curvature:'C'},presentation:{curvature:{max:2}}},fillet);assert.equal(narrowed[1].control.max,2);assert.equal(narrowed[1].domain,fillet.contract.configuration.curvature.domain);
  // An instance that names the wrong operation, misses an input or adds one is reported against the definition it is given.
  assert.equal(TC.problems({key:'x',operation:'other',defaults:{extent:.5,curvature:1,radius:2},labels:{extent:'E'}},fillet).length,3);
  // Instances share no state: changing one instance's input changes only that instance's result.
@@ -421,6 +421,47 @@ test('paths cut, reverse and measure lines, arcs and conics exactly, and refuse 
  // A conic needs a finite weight of at least 0; a piece of any other kind is refused by every operation.
  for(const w of [-1,NaN,Infinity])assert.throws(()=>Path.conic('c',G.P(0,0),G.P(1,0),G.P(1,1),w,'r'),/finite weight/);
  const spline={kind:'spline',id:'s',from:G.P(0,0),to:G.P(1,0)};for(const op of [q=>Path.pieceAt(q,.5),q=>Path.pieceDir(q,.5),q=>Path.subPiece(q,0,.5),q=>Path.reversed(q),q=>Path.pieceLength(q)])assert.throws(()=>op(spline),/not a line, an arc or a conic/);});
+// Review of PR #63, R2: definitions are agreements that are enforced where they are declared.
+test('study parameter and operation definitions are enforced, with presentation inside the domain',()=>{
+ const C=vm.runInContext('StudyParameterContract',ctx),TC=vm.runInContext('TransitionOperationContract',ctx),Cat=vm.runInContext('TransitionOperationCatalog',ctx),fillet=Cat.resolve('tangentFillet');
+ const def=(over,control={})=>({key:'x',default:.5,domain:{kind:'unitInterval'},control:{label:'X',min:0,max:1,step:.05,...control},...over});
+ // A slider range must be finite, fit its step and lie inside the domain; the default must be shown by it.
+ for(const [d,re] of [[def({},{min:-1,max:2}),/shows -1, outside its unitInterval domain/],[def({domain:{kind:'nonNegative'},default:1},{min:0,max:3,step:Infinity}),/finite min, max and step/],[def({},{min:1,max:0}),/min below max/],[def({},{step:0}),/step above 0/],[def({},{step:2}),/step above 0 that fits/],[def({default:.9},{max:.8}),/outside its control's range/],[def({domain:{kind:'positive'},default:1},{min:0,max:2}),/shows 0, outside its positive domain/]])assert.match(C.problems([d]).join(' '),re);
+ // Unknown fields in a definition, its domain or its control are refused, not ignored.
+ for(const [d,re] of [[def({unit:'cm'}),/unknown field unit/],[def({domain:{kind:'unitInterval',min:0}}),/domain has an unknown field min/],[def({},{unit:'cm'}),/presentation has an unknown field unit/],[def({key:''}),/non-empty key/]])assert.match(C.problems([d]).join(' '),re);
+ // The definitions in force are checked where they are declared; a list with a problem is refused there.
+ assert.equal(C.define([def({})]).length,1);assert.throws(()=>C.define([def({},{min:-1})]),/outside its unitInterval domain/);
+ // Values that are valid but beyond the slider remain accepted; the domain, not the range, decides.
+ assert.deepEqual(plain(C.resolve([def({domain:{kind:'nonNegative'},default:1},{min:0,max:3})],{x:12})),{x:12});
+ // An operation's presentation is checked against its domain by the catalog, and an instance may only narrow it.
+ const withRange=(input,range)=>({...fillet,contract:{...fillet.contract,configuration:{...fillet.contract.configuration,[input]:{...fillet.contract.configuration[input],presentation:range}}}});
+ assert.match(Cat.problems([withRange('extent',{min:-1,max:2,step:.05})]).join(' '),/extent's presentation shows -1, outside its unitInterval domain/);
+ assert.match(Cat.problems([withRange('curvature',{min:0,max:3,step:Infinity})]).join(' '),/curvature's presentation needs finite min, max and step/);
+ const inst=over=>({key:'x',operation:'tangentFillet',defaults:{extent:.5,curvature:1},labels:{extent:'E',curvature:'C'},...over});
+ for(const [i,re] of [[inst({presentation:{curvature:{max:5}}}),/beyond the contract's range 0–3; an instance may only narrow it/],[inst({presentation:{extent:{min:-.5}}}),/only narrow it/],[inst({presentation:{curvature:{step:Infinity}}}),/not finite/],[inst({presentation:{curvature:{max:2,unit:'w'}}}),/unknown field unit/],[inst({span:1}),/Instance x has an unknown field span/],[inst({presentation:{radius:{max:1}}}),/does not take/]])assert.match(TC.problems(i,fillet).join(' '),re);
+ assert.throws(()=>TC.parameters(inst({presentation:{curvature:{max:5}}}),fillet),/only narrow it/);
+ // Unknown fields in a catalog entry or an operation definition are refused.
+ assert.match(Cat.problems([{...fillet,version:2}]).join(' '),/unknown field version/);assert.match(Cat.problems([fillet,fillet]).join(' '),/listed twice/);
+ assert.match(Cat.problems([{...fillet,contract:{...fillet.contract,inputs:{}}}]).join(' '),/unknown field inputs/);
+ assert.match(Cat.problems([withRange('extent',{min:0,max:1,step:.05,unit:'share'})]).join(' '),/unknown field unit/);
+ assert.match(Cat.problems([{...fillet,contract:{...fillet.contract,configuration:{...fillet.contract.configuration,extent:{...fillet.contract.configuration.extent,domain:{kind:'any'}}}}}]).join(' '),/no known domain/);});
+// Review of PR #63, R3: configuration, execution inputs, metadata and results are distinct parts of an operation's contract.
+test('an operation keeps instance configuration apart from its execution inputs, metadata and results',()=>{
+ const TC=vm.runInContext('TransitionOperationContract',ctx),T=vm.runInContext('TransitionOperation',ctx),Cat=vm.runInContext('TransitionOperationCatalog',ctx),c=Cat.resolve('tangentFillet').contract;
+ // The extent is configured and interpreted by the region; the curvature is configured and passed to the operation.
+ assert.deepEqual(plain(Object.fromEntries(Object.entries(c.configuration).map(([k,v])=>[k,v.consumer]))),{extent:'region',curvature:'execution'});
+ assert.deepEqual(plain(TC.executionInputs(c)),['from','dFrom','to','dTo','curvature','id','relationship']);
+ assert.deepEqual(plain(Object.keys(c.execution.geometry)),['from','dFrom','to','dTo']);assert.deepEqual(plain(Object.keys(c.execution.metadata)),['id','relationship']);
+ // An instance's parameters are its configuration only; execution inputs and metadata are never study inputs.
+ const params=TC.parameters({key:'x',operation:'tangentFillet',defaults:{extent:.5,curvature:1},labels:{extent:'E',curvature:'C'}},Cat.resolve('tangentFillet'));assert.deepEqual(plain(params.map(p=>p.key)),['xExtent','xCurvature']);
+ // The implementation accepts its execution inputs and nothing else; its results are the contract's.
+ const call={id:'f',from:G.P(0,0),dFrom:G.P(1,0),to:G.P(1,1),dTo:G.P(0,1),curvature:1,relationship:'r'},ok=T.tangentFillet(call);
+ assert.deepEqual(plain(TC.resultProblems(c,ok)),[]);assert.deepEqual(plain(TC.resultProblems(c,T.tangentFillet({...call,dFrom:G.P(-1,0)}))),[]);
+ for(const [args,re] of [[{...call,extent:.5},/extent is interpreted by the region and is not passed to the operation/],[{...call,radius:1},/radius is not an input/],[(({curvature,...rest})=>rest)(call),/needs curvature/],[{...call,dTo:G.P(0,0)},/dTo must be a finite, non-zero direction/],[{...call,from:G.P(NaN,0)},/from must be a finite point/],[{...call,relationship:''},/relationship must be a non-empty text/],[{...call,curvature:Infinity},/curvature must be a finite number/]])assert.throws(()=>T.tangentFillet(args),re);
+ assert.match(TC.resultProblems(c,{...ok,extra:1}).join(' '),/extra, which the contract does not give/);assert.match(TC.resultProblems(c,{...ok,limitation:'tooFar'}).join(' '),/tooFar is not one of the contract's/);
+ // An operation definition whose execution reuses a configuration name, or whose input has no consumer, is refused.
+ assert.match(TC.definitionProblems('t',{...c,execution:{...c.execution,geometry:{...c.execution.geometry,extent:{type:'point',meaning:'x'}}}}).join(' '),/extent is also a configuration input/);
+ assert.match(TC.definitionProblems('t',{...c,configuration:{extent:{...c.configuration.extent,consumer:'both'}}}).join(' '),/no consumer/);});
 test('contracts depend on nothing, the catalog references them, and shared operations hold no anatomy',()=>{
  const src=n=>readFileSync(new URL(n,import.meta.url),'utf8');
  for(const n of ['study-parameter.contracts.js','transition-operation.contracts.js'])assert.doesNotMatch(src(n).replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm,''),/[A-Z][a-zA-Z]+(Catalog|Construction|Operation|Path|Shape|Vector|Parameters|Transitions)\b(?!Contract)/,n);

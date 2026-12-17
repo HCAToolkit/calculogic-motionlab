@@ -5,7 +5,9 @@
  *   domain   where the input is mathematically valid, one of the domain kinds below;
  *   control  its presentation: {label, min, max, step}, the slider's range, which is a viewing choice and never validity.
  * From an ordered list of definitions the contract derives the study's defaults, its validation and its panel controls, so an
- * input is defined once. It depends on nothing and knows no study. Study inputs are view state, not character parameters. */
+ * input is defined once. It depends on nothing and knows no study. Study inputs are view state, not character parameters.
+ * The definitions are enforced, not only described: `define` refuses a list with any structural problem where it is declared. A
+ * control's range must be finite and lie inside the domain; the domain may be wider, and values beyond the range stay valid. */
 const StudyParameterContract=(()=>{
  // Domain kinds. A value outside its domain is refused with the kind's wording; a kind that is not about sign first requires a
  // finite number.
@@ -22,8 +24,36 @@ const StudyParameterContract=(()=>{
  function resolve(defs,supplied={}){const values=Object.fromEntries(defs.map(d=>[d.key,Object.hasOwn(supplied,d.key)?supplied[d.key]:d.default]));for(const d of defs){const why=refusal(d,values[d.key]);if(why)throw Error(why);}return values;}
  // The panel's controls, keyed by input: [label, min, max, step].
  const controls=defs=>Object.fromEntries(defs.map(d=>[d.key,[d.control.label,d.control.min,d.control.max,d.control.step]]));
- // Structural problems in a list of definitions: duplicate keys, unknown domains, defaults outside their domain, missing controls.
- function problems(defs){const out=[],seen=new Set();for(const d of defs){if(seen.has(d.key))out.push(`Study input ${d.key} is defined twice.`);seen.add(d.key);if(!domainKinds[d.domain?.kind]){out.push(`Study input ${d.key} has no known domain.`);continue;}const why=refusal(d,d.default);if(why)out.push(`Default: ${why}`);const c=d.control;if(!(c&&typeof c.label==='string'&&c.min<c.max&&c.step>0))out.push(`Study input ${d.key} has no complete control.`);}return out;}
- return {domainKinds:Object.keys(domainKinds),defaults,refusal,resolve,controls,problems};
+
+ // What a definition may hold. Every field is required, and a field outside these lists is refused rather than ignored.
+ const fields={definition:['key','default','domain','control'],domain:['kind'],presentation:['min','max','step'],control:['label','min','max','step']};
+ const isRecord=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+ const unknownFields=(x,allowed,what)=>isRecord(x)?Object.keys(x).filter(k=>!allowed.includes(k)).map(k=>`${what} has an unknown field ${k}.`):[];
+ // Problems of a domain: it names one known kind and nothing else.
+ const domainProblems=(what,domain)=>!isRecord(domain)?[`${what} has no domain.`]:[...unknownFields(domain,fields.domain,`${what}'s domain`),...(Object.hasOwn(domainKinds,domain.kind)?[]:[`${what} has no known domain.`])];
+ // Problems of a presentation range {min, max, step} (a control adds its label): finite bounds and step, a step that fits the
+ // range, and a range inside the domain, so every value the slider shows is valid. The domain may be wider than the range; it is
+ // never narrower. Each domain kind is an interval, so its ends decide.
+ function presentationProblems(what,domain,range,allowed=fields.presentation){if(!isRecord(range))return [`${what} has no presentation range.`];
+  const out=unknownFields(range,allowed,`${what}'s presentation`);for(const k of allowed.filter(k=>k!=='label'))if(!Object.hasOwn(range,k))out.push(`${what}'s presentation has no ${k}.`);
+  const {min,max,step}=range;if(![min,max,step].every(Number.isFinite)){out.push(`${what}'s presentation needs finite min, max and step.`);return out;}
+  if(!(min<max))out.push(`${what}'s presentation needs min below max.`);else if(!(step>0&&step<=max-min))out.push(`${what}'s presentation needs a step above 0 that fits its range.`);
+  if(isRecord(domain)&&Object.hasOwn(domainKinds,domain.kind))for(const v of [min,max])if(!domainKinds[domain.kind].accepts(v))out.push(`${what}'s presentation shows ${v}, outside its ${domain.kind} domain.`);
+  return out;}
+ // Structural problems in a list of definitions: unknown or missing fields, empty or duplicate keys, unknown domains, defaults
+ // outside their domain or their control's range, and controls that are incomplete, not finite or outside the domain.
+ function problems(defs){if(!Array.isArray(defs))return ['Study inputs must be an ordered list of definitions.'];const out=[],seen=new Set();
+  for(const d of defs){if(!isRecord(d)){out.push('A study input definition must be an object.');continue;}const what=`Study input ${d.key}`;
+   if(!(typeof d.key==='string'&&d.key))out.push('A study input needs a non-empty key.');else if(seen.has(d.key))out.push(`${what} is defined twice.`);seen.add(d.key);
+   out.push(...unknownFields(d,fields.definition,what));for(const k of fields.definition)if(!Object.hasOwn(d,k))out.push(`${what} has no ${k}.`);
+   const domainOut=domainProblems(what,d.domain);out.push(...domainOut);if(domainOut.length)continue;
+   const why=refusal(d,d.default);if(why)out.push(`Default: ${why}`);
+   const c=d.control;if(!isRecord(c)||!(typeof c.label==='string'&&c.label)){out.push(`${what} has no complete control.`);if(!isRecord(c))continue;}
+   const shown=presentationProblems(what,d.domain,c,fields.control);out.push(...shown);
+   if(!why&&!shown.length&&!(d.default>=c.min&&d.default<=c.max))out.push(`${what}'s default ${d.default} is outside its control's range, so the panel cannot show it.`);}
+  return out;}
+ // Definitions in force: a list with any problem is refused where it is defined, so no study runs on an unenforced definition.
+ function define(defs){const out=problems(defs);if(out.length)throw Error(out.join(' '));return defs;}
+ return {domainKinds:Object.keys(domainKinds),defaults,refusal,resolve,controls,problems,domainProblems,presentationProblems,define};
 })();
 if(typeof module!=='undefined')module.exports=StudyParameterContract;

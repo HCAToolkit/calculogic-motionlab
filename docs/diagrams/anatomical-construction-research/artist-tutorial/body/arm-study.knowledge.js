@@ -3,10 +3,10 @@
  * Their order is the panel's order. */
 const ArmStudyParameters=(()=>{
  const shoulder=Object.fromEntries(ShoulderParameters.map(d=>[d.key,d]));
- return [shoulder.shoulderJoint,
+ return StudyParameterContract.define([shoulder.shoulderJoint,
   {key:'elbowJoint',default:1,domain:{kind:'positive'},control:{label:'Elbow joint radius scale',min:.6,max:1.4,step:.05}},
   shoulder.upperLength,
-  {key:'foreLength',default:1,domain:{kind:'positive'},control:{label:'Forearm mass length scale',min:.6,max:1.4,step:.05}}];
+  {key:'foreLength',default:1,domain:{kind:'positive'},control:{label:'Forearm mass length scale',min:.6,max:1.4,step:.05}}]);
 })();
 // What the arm study's panel says: the lesson controls it does not read (they shape only the existing connecting contours), the
 // label of its view choice and of each overlap order, and the names its report uses.
