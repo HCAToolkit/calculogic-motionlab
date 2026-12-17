@@ -127,6 +127,9 @@ The stages are:
 
 ### Arm lesson adoption
 
+**Trial 1 (#72, planned):** Separate the three profile controls for each arm segment. Contour width sizes only its fullness support (relative to the anchored mass width); fullness position moves only that support along its segment; taper size is independently relative to the same anchored mass width. This separation is of the input forms: the selected exterior is still one envelope, so a wider or moved fullness form may change a neighbouring tangent or obscure a taper support. The arm retains the upper taper at 82% of the shoulder–elbow span with its 8% longitudinal semi-axis. Trial the forearm taper at 74% of the elbow–wrist span with a 16% semi-axis, extending its proximal reach from 74% to 58% while keeping its distal reach at 90%. This makes the form a longer transition support rather than a wrist-adjacent station. Keep the shoulder cap in the construction (the shoulder control still shapes it) but do not duplicate the shoulder joint guide with its dotted support ellipse. Keep the one shared elbow transition guide and the wrist joint alone. No saved key, range, anatomical mass, joint or other regional solver changes. The owner can compare the trial against #71 before adopting it.
+
+
 The Arm forms lesson replaces the legacy shoulder/forearm ovals, joint guides and connecting curves with its derived construction. The combined character and other lessons retain their existing renderers and the saved character schema stays unchanged. This is a scoped adoption of the arm study, not the integration of all regions (#51, #52).
 
 - The skeleton supplies the three unchanged joint centres. The study draws the joint shapes, anchored masses and the one resolved exterior; the ordinary guide and contour presets select these layers. Fullness/taper markers use the derived exterior, not the legacy cubic stations.
