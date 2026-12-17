@@ -1379,7 +1379,7 @@ The investigation is about removing the dependency on page presentation:
 
 1. **Reduced-workload baseline, collected as E8.** With Warudo and OBS closed (MotionLab's visibility was requested, not confirmed), the encoding stage returned to December's level (median 5.9 ms), and the recorder kept up at 15 frames per second. The computer had also been restarted, fewer tabs were open, and both the camera rate and the inference time were lower. So E8 doesn't isolate the cause, and it is no reason to replace the encoder.
 2. **Workload comparisons, collected as E9–E11.** Warudo, OBS and both were added back one at a time, without restarting. The recorder kept up in all three, so workload alone didn't reproduce the slowdown (see "E9–E11: workload comparisons").
-3. **Next, collected as it occurs, not simulated:** if the slowdown recurs during ordinary use, make a short recording and capture a system snapshot before restarting, and compare both with the healthy records. The procedure and its commands are kept in one place: "Performance troubleshooting" in `README.md`.
+3. **Next, collected as it occurs, not simulated:** if the slowdown recurs during ordinary use, make a short recording and capture a system snapshot before restarting, and compare both with the healthy records. The procedure and its commands are kept in one place: [Performance troubleshooting](../README.md#performance-troubleshooting) in `README.md`.
 4. **If encoding is slow again under a known condition,** measure where the encoding stage waits.
 
 Changes to encoding fall into two architectural categories:
