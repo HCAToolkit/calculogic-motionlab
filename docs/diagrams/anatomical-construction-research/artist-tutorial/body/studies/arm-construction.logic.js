@@ -35,9 +35,10 @@ const ArmConstruction=(()=>{
    regions:[S.region(l,p,shoulder,{scaleUnit,upperLength:s.upperLength}),{name:'forearm',massId:'forearm mass',length:(.55*l.fore.length+r.elbow)*s.foreLength,halfWidth:.32*p.forearm*scaleUnit}]});
   // Fullness and taper are supporting forms in the same hull as the anchored mass, in the segment frame.
   const profiles=Object.fromEntries([['upper',l.upper,'upper'],['forearm',l.fore,'fore']].map(([name,seg,key])=>{
-   const width=k.masses[name].b*p[key+'Contour'];
-   return [name,[['fullness',p[key+'Fullness'],width],['taper',ArmProfileGeometry.taperStation,width*p[key+'Taper']]].map(([role,t,b])=>({
-    id:name+' '+role,role,shape:{c:seg.at(t),u:seg.u,n:seg.n,a:ArmProfileGeometry.stationSemiAxis*seg.length,b}
+   // The anchored mass supplies one reference width; fullness and taper have independent width factors.
+   const width=k.masses[name].b,taper=ArmProfileGeometry.taper[name];
+   return [name,[['fullness',p[key+'Fullness'],ArmProfileGeometry.fullnessSemiAxis,width*p[key+'Contour']],['taper',taper.station,taper.semiAxis,width*p[key+'Taper']]].map(([role,t,a,b])=>({
+    id:name+' '+role,role,shape:{c:seg.at(t),u:seg.u,n:seg.n,a:a*seg.length,b}
    }))];
   }));
   // Rounding changes a contour relationship, never the joint/mass or their seating. The elbow support is shared by
