@@ -56,17 +56,15 @@ const PelvisHipConstruction=(()=>{
  const inputsOf=(key,st)=>TransitionOperationContract.values(transitions[key].instance,transitions[key].operation,st);
  const runTransition=(key,args)=>transitions[key].operation.implementation(args);
  const limitationText=(key,code,where)=>transitions[key].operation.contract.limitations[code].describe(where);
- const corner=TransitionOperation.tangentCorner;
  // A direction at the start of an arc, even where the arc has no sweep (its attachment is its end).
  const startDir=(a,dir)=>pieceDir({...a,sweep:a.sweep||dir*1e-9},0);
- // A transition between two anchors along their forms' directions: rails from each anchor to the corner where the tangents meet,
- // and a fillet that takes over the share `extent` of the rails from the corner back toward the anchors. Its arc length is measured.
+ // A transition between two anchors along their forms' directions, by the shared rails (transition-rails.logic.js): rails from
+ // each anchor to the corner where the tangents meet, and a fillet that takes over the share `extent` of them. Its identity and
+ // labels are the region's; `where` words a limitation at the rails and at the fillet's ends. Its arc length is measured.
  function railed(key,id,relationship,A,dA,B,dB,{extent,curvature},where,unresolved){
-  const K=corner(A,dA,B,dB);
-  if(!K){unresolved.push(limitationText(key,'tangentsDoNotMeet',where));return {pieces:[line(id,A,B,relationship)],corner:null,fillet:null};}
-  const F1=add(A,mul(dA,K.alpha*(1-extent))),F2=sub(B,mul(dB,K.beta*(1-extent)));
-  const fillet=extent>1e-12?runTransition(key,{id,from:F1,dFrom:dA,to:F2,dTo:dB,curvature,relationship}).piece:null;
-  return {pieces:real([line(`${id}-rail-1`,A,F1,`${relationship} rail`),...(fillet?[fillet]:[]),line(`${id}-rail-2`,F2,B,`${relationship} rail`)]),corner:K.at,fillet};
+  const r=TransitionRails.connect(transitions[key].operation,{id,relationship,from:A,dFrom:dA,to:B,dTo:dB,extent,curvature,rails:[{id:`${id}-rail-1`,relationship:`${relationship} rail`},{id:`${id}-rail-2`,relationship:`${relationship} rail`}]});
+  if(r.limitation)unresolved.push(limitationText(key,r.limitation,where[r.limitedAt]));
+  return {pieces:r.pieces,corner:r.corner,fillet:r.fillet};
  }
  // How far a path reaches laterally on side s.
  const lateralReach=(pieces,s)=>Math.max(...pieces.flatMap(q=>Array.from({length:33},(_,k)=>s*pieceAt(q,k/32).x)));
@@ -82,7 +80,7 @@ const PelvisHipConstruction=(()=>{
   // the thigh mass at the thigh attachment, then follows the thigh's lateral side down to its widest point.
   const transition=(()=>{
    const unresolved=[],tT=lateralT(s,st.thighAttachment),T=Sh.point(thigh,tT),thighArc=arc('thigh-side','thigh',thigh,tT,tW,-s);
-   const r=railed('transition','transition','pelvis–thigh transition',U,dirU,T,startDir(thighArc,-s),inputsOf('transition',st),'of the pelvic boundary and the thigh mass at the attachments',unresolved);
+   const r=railed('transition','transition','pelvis–thigh transition',U,dirU,T,startDir(thighArc,-s),inputsOf('transition',st),{rails:'of the pelvic boundary and the thigh mass at the attachments',fillet:'of the pelvic boundary and the thigh mass at the fillet\'s ends'},unresolved);
    const pieces=real([...r.pieces,thighArc]),c=finish('transition',pieces,{pelvis,thigh,otherThigh},unresolved,{attachments:{pelvis:U,thigh:T},tangents:{pelvis:{at:U,dir:dirU},thigh:{at:T,dir:startDir(thighArc,-s)},corner:r.corner},transitionLength:pathLength(r.pieces),filletLength:r.fillet?pieceLength(r.fillet):0,crossings:[]});
    // The buttock is not part of this hypothesis's contour; where it reaches beyond the contour is reported, not judged.
    return {...c,buttockBeyond:Cand.passesInside(pieces,{buttock}).length>0};
@@ -148,7 +146,7 @@ const PelvisHipConstruction=(()=>{
   // crotch is checked against.
   const crotch=(()=>{
    const unresolved=[],tM=medialT(s,st.crotchAttachment),M=Sh.point(thigh,tM),tWm=medialT(s,0),Wm=Sh.point(thigh,tWm),medialArc=arc('thigh-medial','thigh',thigh,tM,tWm,s),dM=startDir(medialArc,s),dC=P(s,0);
-   const r=railed('crotch','crotch','crotch junction',ref.crotch,dC,M,dM,inputsOf('crotch',st),'of the crotch and the thigh mass\'s medial side at the attachment',unresolved);
+   const r=railed('crotch','crotch','crotch junction',ref.crotch,dC,M,dM,inputsOf('crotch',st),{rails:'of the crotch and the thigh mass\'s medial side at the attachment',fillet:'of the crotch and the thigh mass\'s medial side at the fillet\'s ends'},unresolved);
    const pieces=real([...r.pieces,medialArc]);
    endpoints.crotch={at:ref.crotch,dir:dC};endpoints.medial={at:M,dir:dM};endpoints.medialEnd={at:Wm,dir:pieceDir({...medialArc,sweep:medialArc.sweep||s*1e-9},1)};
    return finish('crotch',pieces,{pelvis,thigh,otherThigh},unresolved,{attachments:{thigh:M},tangents:{crotch:{at:ref.crotch,dir:dC},thigh:{at:M,dir:dM},corner:r.corner},transitionLength:pathLength(r.pieces),filletLength:r.fillet?pieceLength(r.fillet):0,crossings:[]});

@@ -922,6 +922,36 @@ const TransitionOperation=(()=>{
 if(typeof module!=='undefined')module.exports=TransitionOperation;
 
 ;
+/* Transition rails (#51): the rail-based use of a transition operation, shared by the regions that anchor a transition on two
+ * forms (two consumers, the neck-to-shoulder and pelvis-and-hip studies, established it; review of PR #67). Planar, no anatomy.
+ * From two anchors, each leaving along its form's direction, a rail continues each form's tangent to the corner where the two
+ * meet (TransitionOperation.tangentCorner). The extent is the share of the rails, from the corner back toward the anchors, that
+ * the fillet takes over: 0 keeps the corner, 1 reaches the anchors. The fillet is the resolved operation's own implementation,
+ * called with its execution inputs only, so this module interprets the extent and the operation never sees it.
+ * The result carries a limitation code from the operation's contract wherever the construction is limited: when the rails do not
+ * meet (the straight chord between the anchors is returned), and when the fillet itself is limited (its own piece is kept);
+ * `limitedAt` says which ('rails' or 'fillet'). The region chooses the anchors, the identities and labels, and words the
+ * limitation for its forms. */
+const TransitionRails=(()=>{
+ const {add,mul,sub}=PlanarVector,{line,real}=ConstructionPath;
+ // Below this extent no fillet is taken: the rails meet at their corner.
+ const noFillet=1e-12,railsDoNotMeet='tangentsDoNotMeet';
+ // `operation` is a catalog entry; `args` holds the anchors and their directions (from, dFrom, to, dTo), the transition's
+ // identity and relationship (id, relationship), the rails' identities and relationships (rails: [{id, relationship}] × 2, from
+ // the first anchor and from the second), the extent and the curvature.
+ function connect(operation,{id,relationship,from,dFrom,to,dTo,extent,curvature,rails}){
+  if(!Object.hasOwn(operation.contract.limitations,railsDoNotMeet))throw Error(`Transition rails: operation ${operation.id} has no limitation ${railsDoNotMeet}.`);
+  const K=TransitionOperation.tangentCorner(from,dFrom,to,dTo);
+  if(!K)return {pieces:[line(id,from,to,relationship)],corner:null,ends:null,fillet:null,limitation:railsDoNotMeet,limitedAt:'rails'};
+  const F1=add(from,mul(dFrom,K.alpha*(1-extent))),F2=sub(to,mul(dTo,K.beta*(1-extent)));
+  const result=extent>noFillet?operation.implementation({id,from:F1,dFrom,to:F2,dTo,curvature,relationship}):null,fillet=result?result.piece:null;
+  return {pieces:real([line(rails[0].id,from,F1,rails[0].relationship),...(fillet?[fillet]:[]),line(rails[1].id,F2,to,rails[1].relationship)]),corner:K.at,ends:[F1,F2],fillet,limitation:result?result.limitation:null,limitedAt:result?.limitation?'fillet':null};
+ }
+ return {connect};
+})();
+if(typeof module!=='undefined')module.exports=TransitionRails;
+
+;
 /* The transition operation catalog (#51): a small, static, ordered collection. Each entry is an operation's stable identity with
  * references to its contract (transition-operation.contracts.js) and its implementation (transition-operation.logic.js). Regions
  * name an operation by identity in their instances and resolve it here. There is no registration at run time; the catalog is
@@ -1351,7 +1381,6 @@ const NeckShoulderConstruction=(()=>{
  const inputsOf=(key,st)=>TransitionOperationContract.values(transitions[key].instance,transitions[key].operation,st);
  const runTransition=(key,args)=>transitions[key].operation.implementation(args);
  const limitationText=(key,code,where)=>transitions[key].operation.contract.limitations[code].describe(where);
- const corner=TransitionOperation.tangentCorner;
 
  // 2. Relationships: each hypothesis's candidate contour, from the neck root to the shoulder mass's lateral side.
  function relate(k){
@@ -1380,14 +1409,11 @@ const NeckShoulderConstruction=(()=>{
   const transition=(()=>{
    const unresolved=[...headProblems],tB=shoulderT(s,st.shoulderAttachment),B=Sh.point(shoulder,tB);
    const neckSide=sideTo(st.neckAttachment),last=neckSide[neckSide.length-1],A=neckSide.length?last.to:ref.neckRoot,shoulderArc=arc('shoulder-arc','shoulder',shoulder,tB,endT,dirOut);
-   const dA=neckSide.length?pieceDir(last,1):pieceDir(head,0),dB=pieceDir({...shoulderArc,sweep:shoulderArc.sweep||dirOut*1e-9},0),K=corner(A,dA,B,dB);
-   let connection,fillet=null;
-   if(!K){unresolved.push(limitationText('transition','tangentsDoNotMeet','of the neck side and the shoulder mass at the attachments'));connection=[line('transition',A,B,'neck–shoulder transition')];}
-   else{const F1=add(A,mul(dA,K.alpha*(1-e))),F2=sub(B,mul(dB,K.beta*(1-e)));
-    fillet=e>1e-12?runTransition('transition',{id:'transition',from:F1,dFrom:dA,to:F2,dTo:dB,curvature:w,relationship:'neck–shoulder transition'}).piece:null;
-    connection=real([line('neck-rail',A,F1,'neck tangent rail'),...(fillet?[fillet]:[]),line('shoulder-rail',F2,B,'shoulder tangent rail')]);}
+   const dA=neckSide.length?pieceDir(last,1):pieceDir(head,0),dB=pieceDir({...shoulderArc,sweep:shoulderArc.sweep||dirOut*1e-9},0);
+   const r=TransitionRails.connect(transitions.transition.operation,{id:'transition',relationship:'neck–shoulder transition',from:A,dFrom:dA,to:B,dTo:dB,extent:e,curvature:w,rails:[{id:'neck-rail',relationship:'neck tangent rail'},{id:'shoulder-rail',relationship:'shoulder tangent rail'}]}),connection=r.pieces,fillet=r.fillet;
+   if(r.limitation)unresolved.push(limitationText('transition',r.limitation,r.limitedAt==='rails'?'of the neck side and the shoulder mass at the attachments':'of the neck side and the shoulder mass at the fillet\'s ends'));
    const pieces=real([...neckSide,...connection,shoulderArc]);
-   return finish('transition',pieces,{neck,shoulder},unresolved,{attachments:{neck:A,shoulder:B},tangents:{neck:{at:A,dir:dA},shoulder:{at:B,dir:dB},corner:K?K.at:null},transitionLength:pathLength(connection),filletLength:fillet?pieceLength(fillet):0,chord:norm(sub(B,A)),crossings:[]});
+   return finish('transition',pieces,{neck,shoulder},unresolved,{attachments:{neck:A,shoulder:B},tangents:{neck:{at:A,dir:dA},shoulder:{at:B,dir:dB},corner:r.corner},transitionLength:pathLength(connection),filletLength:fillet?pieceLength(fillet):0,chord:norm(sub(B,A)),crossings:[]});
   })();
 
   // The trapezius mass's crossings with the neck and shoulder masses, on its upper side: the mass and combination hypotheses' junctions.
@@ -1510,17 +1536,15 @@ const PelvisHipConstruction=(()=>{
  const inputsOf=(key,st)=>TransitionOperationContract.values(transitions[key].instance,transitions[key].operation,st);
  const runTransition=(key,args)=>transitions[key].operation.implementation(args);
  const limitationText=(key,code,where)=>transitions[key].operation.contract.limitations[code].describe(where);
- const corner=TransitionOperation.tangentCorner;
  // A direction at the start of an arc, even where the arc has no sweep (its attachment is its end).
  const startDir=(a,dir)=>pieceDir({...a,sweep:a.sweep||dir*1e-9},0);
- // A transition between two anchors along their forms' directions: rails from each anchor to the corner where the tangents meet,
- // and a fillet that takes over the share `extent` of the rails from the corner back toward the anchors. Its arc length is measured.
+ // A transition between two anchors along their forms' directions, by the shared rails (transition-rails.logic.js): rails from
+ // each anchor to the corner where the tangents meet, and a fillet that takes over the share `extent` of them. Its identity and
+ // labels are the region's; `where` words a limitation at the rails and at the fillet's ends. Its arc length is measured.
  function railed(key,id,relationship,A,dA,B,dB,{extent,curvature},where,unresolved){
-  const K=corner(A,dA,B,dB);
-  if(!K){unresolved.push(limitationText(key,'tangentsDoNotMeet',where));return {pieces:[line(id,A,B,relationship)],corner:null,fillet:null};}
-  const F1=add(A,mul(dA,K.alpha*(1-extent))),F2=sub(B,mul(dB,K.beta*(1-extent)));
-  const fillet=extent>1e-12?runTransition(key,{id,from:F1,dFrom:dA,to:F2,dTo:dB,curvature,relationship}).piece:null;
-  return {pieces:real([line(`${id}-rail-1`,A,F1,`${relationship} rail`),...(fillet?[fillet]:[]),line(`${id}-rail-2`,F2,B,`${relationship} rail`)]),corner:K.at,fillet};
+  const r=TransitionRails.connect(transitions[key].operation,{id,relationship,from:A,dFrom:dA,to:B,dTo:dB,extent,curvature,rails:[{id:`${id}-rail-1`,relationship:`${relationship} rail`},{id:`${id}-rail-2`,relationship:`${relationship} rail`}]});
+  if(r.limitation)unresolved.push(limitationText(key,r.limitation,where[r.limitedAt]));
+  return {pieces:r.pieces,corner:r.corner,fillet:r.fillet};
  }
  // How far a path reaches laterally on side s.
  const lateralReach=(pieces,s)=>Math.max(...pieces.flatMap(q=>Array.from({length:33},(_,k)=>s*pieceAt(q,k/32).x)));
@@ -1536,7 +1560,7 @@ const PelvisHipConstruction=(()=>{
   // the thigh mass at the thigh attachment, then follows the thigh's lateral side down to its widest point.
   const transition=(()=>{
    const unresolved=[],tT=lateralT(s,st.thighAttachment),T=Sh.point(thigh,tT),thighArc=arc('thigh-side','thigh',thigh,tT,tW,-s);
-   const r=railed('transition','transition','pelvis–thigh transition',U,dirU,T,startDir(thighArc,-s),inputsOf('transition',st),'of the pelvic boundary and the thigh mass at the attachments',unresolved);
+   const r=railed('transition','transition','pelvis–thigh transition',U,dirU,T,startDir(thighArc,-s),inputsOf('transition',st),{rails:'of the pelvic boundary and the thigh mass at the attachments',fillet:'of the pelvic boundary and the thigh mass at the fillet\'s ends'},unresolved);
    const pieces=real([...r.pieces,thighArc]),c=finish('transition',pieces,{pelvis,thigh,otherThigh},unresolved,{attachments:{pelvis:U,thigh:T},tangents:{pelvis:{at:U,dir:dirU},thigh:{at:T,dir:startDir(thighArc,-s)},corner:r.corner},transitionLength:pathLength(r.pieces),filletLength:r.fillet?pieceLength(r.fillet):0,crossings:[]});
    // The buttock is not part of this hypothesis's contour; where it reaches beyond the contour is reported, not judged.
    return {...c,buttockBeyond:Cand.passesInside(pieces,{buttock}).length>0};
@@ -1602,7 +1626,7 @@ const PelvisHipConstruction=(()=>{
   // crotch is checked against.
   const crotch=(()=>{
    const unresolved=[],tM=medialT(s,st.crotchAttachment),M=Sh.point(thigh,tM),tWm=medialT(s,0),Wm=Sh.point(thigh,tWm),medialArc=arc('thigh-medial','thigh',thigh,tM,tWm,s),dM=startDir(medialArc,s),dC=P(s,0);
-   const r=railed('crotch','crotch','crotch junction',ref.crotch,dC,M,dM,inputsOf('crotch',st),'of the crotch and the thigh mass\'s medial side at the attachment',unresolved);
+   const r=railed('crotch','crotch','crotch junction',ref.crotch,dC,M,dM,inputsOf('crotch',st),{rails:'of the crotch and the thigh mass\'s medial side at the attachment',fillet:'of the crotch and the thigh mass\'s medial side at the fillet\'s ends'},unresolved);
    const pieces=real([...r.pieces,medialArc]);
    endpoints.crotch={at:ref.crotch,dir:dC};endpoints.medial={at:M,dir:dM};endpoints.medialEnd={at:Wm,dir:pieceDir({...medialArc,sweep:medialArc.sweep||s*1e-9},1)};
    return finish('crotch',pieces,{pelvis,thigh,otherThigh},unresolved,{attachments:{thigh:M},tangents:{crotch:{at:ref.crotch,dir:dC},thigh:{at:M,dir:dM},corner:r.corner},transitionLength:pathLength(r.pieces),filletLength:r.fillet?pieceLength(r.fillet):0,crossings:[]});
