@@ -395,6 +395,32 @@ test('the transition catalog resolves each instance to one operation, and instan
  const k=Neck.resolve(m,side,{}).construction,j=base.combination.pieces.find(q=>q.id==='shoulder-transition');near(vm.runInContext('ConstructionShape',ctx).level(k.masses.shoulder,j.to),1,1e-6);
  const r=T.tangentFillet({id:'f',from:G.P(0,0),dFrom:G.P(1,0),to:G.P(1,1),dTo:G.P(0,1),curvature:0,relationship:'r'});assert.equal(r.piece.kind,'line');assert.equal(r.limitation,null);close(r.control.x,1);
  const lim=T.tangentFillet({id:'f',from:G.P(0,0),dFrom:G.P(-1,0),to:G.P(1,1),dTo:G.P(0,1),curvature:1,relationship:'r'});assert.equal(lim.limitation,'tangentsDoNotMeet');assert.ok(fillet.contract.limitations[lim.limitation]);});
+// Review of PR #63, R1: every piece kind is cut, reversed and measured by its own mathematics; any other kind is refused.
+test('paths cut, reverse and measure lines, arcs and conics exactly, and refuse other kinds',()=>{
+ const Path=vm.runInContext('ConstructionPath',ctx);assert.deepEqual(plain(Path.pieceKinds),['line','arc','conic']);
+ // The parameter on a conic nearest a point, and how far the point is from it: coarse sampling, then golden-section refinement.
+ const onConic=(q,p)=>{let best=0,bd=Infinity;for(let k=0;k<=400;k++){const d=dist(Path.pieceAt(q,k/400),p);if(d<bd){bd=d;best=k/400;}}let lo=Math.max(0,best-1/400),hi=Math.min(1,best+1/400);const g=.6180339887498949;for(let it=0;it<120;it++){const a=hi-g*(hi-lo),b=lo+g*(hi-lo);if(dist(Path.pieceAt(q,a),p)<dist(Path.pieceAt(q,b),p))hi=b;else lo=a;}const s=(lo+hi)/2;return {s,d:dist(Path.pieceAt(q,s),p)};};
+ for(const w of [0,.5,1,2,5]){const q=Path.conic('c',G.P(0,0),G.P(1,0),G.P(1,1),w,'r');
+  for(const [s0,s1] of [[0,1],[.2,.7],[.5,1],[0,.3],[.9,.1]]){const part=Path.subPiece(q,s0,s1),label=`w ${w}, ${s0}–${s1}`;assert.equal(part.kind,'conic',label);assert.ok(Number.isFinite(part.w)&&part.w>=0,label);
+   near(dist(part.from,Path.pieceAt(q,s0)),0,1e-12,label);near(dist(part.to,Path.pieceAt(q,s1)),0,1e-12,label);
+   // Every point of the part lies on the original between s0 and s1, in order, and leaves its start along the original.
+   let last=s0;for(const u of [.1,.25,.5,.75,.9]){const {s,d}=onConic(q,Path.pieceAt(part,u));near(d,0,1e-9,`${label} at ${u}`);assert.ok(s1>s0?s>=last-1e-9&&s<=s1+1e-9:s<=last+1e-9&&s>=s1-1e-9,`${label}: ${u} is in order`);last=s;}
+   const d0=Path.pieceDir(part,0),D0=Path.pieceDir(q,s0),sense=Math.sign(s1-s0);near(d0.x,sense*D0.x,1e-9,label);near(d0.y,sense*D0.y,1e-9,label);}
+  // The whole conic cut from 0 to 1 is itself; cutting keeps length; a reversed conic runs the same curve backward.
+  const whole=Path.subPiece(q,0,1);near(dist(whole.control,q.control),0,1e-12);near(whole.w,w,1e-12);
+  near(Path.pieceLength(Path.subPiece(q,0,.4))+Path.pieceLength(Path.subPiece(q,.4,1)),Path.pieceLength(q),1e-4);
+  const back=Path.reversed(q);for(const s of [0,.3,.5,1])near(dist(Path.pieceAt(back,s),Path.pieceAt(q,1-s)),0,1e-12);near(dist(Path.pieceDir(back,0),G.P(-Path.pieceDir(q,1).x,-Path.pieceDir(q,1).y)),0,1e-12);
+  // This conic is symmetric about its middle, so half its length is at its middle parameter, and trimming measures along it.
+  near(Path.atLength(q,Path.pieceLength(q)/2),.5,1e-4);near(Path.pathLength(Path.trimEnd([q],Path.pieceLength(q)/2)),Path.pieceLength(q)/2,1e-4);
+  assert.deepEqual(Object.keys(Path.trimStart([q],.1)[0]).sort(),Object.keys(q).sort(),'a trimmed conic carries only conic fields');}
+ // A conic of weight 0 is its chord: its direction is the chord's everywhere, including where a cut puts its control point on an end.
+ const flat=Path.conic('c',G.P(0,0),G.P(1,0),G.P(1,1),0,'r');for(const q of [flat,Path.subPiece(flat,0,.3)])for(const s of [0,.5,1]){const d=Path.pieceDir(q,s);near(d.x,Math.SQRT1_2,1e-9);near(d.y,Math.SQRT1_2,1e-9);}
+ // Lines and arcs keep their linear parameter when cut.
+ const shape={c:G.P(0,0),u:G.P(1,0),n:G.P(0,1),a:2,b:1},arc=Path.arc('a','f',shape,0,Math.PI/2,1),cut=Path.subPiece(arc,.25,.75);near(dist(Path.pieceAt(cut,.5),Path.pieceAt(arc,.5)),0,1e-12);
+ const ln=Path.line('l',G.P(0,0),G.P(4,0),'r');near(Path.pieceAt(Path.subPiece(ln,.25,.75),.5).x,2,1e-12);
+ // A conic needs a finite weight of at least 0; a piece of any other kind is refused by every operation.
+ for(const w of [-1,NaN,Infinity])assert.throws(()=>Path.conic('c',G.P(0,0),G.P(1,0),G.P(1,1),w,'r'),/finite weight/);
+ const spline={kind:'spline',id:'s',from:G.P(0,0),to:G.P(1,0)};for(const op of [q=>Path.pieceAt(q,.5),q=>Path.pieceDir(q,.5),q=>Path.subPiece(q,0,.5),q=>Path.reversed(q),q=>Path.pieceLength(q)])assert.throws(()=>op(spline),/not a line, an arc or a conic/);});
 test('contracts depend on nothing, the catalog references them, and shared operations hold no anatomy',()=>{
  const src=n=>readFileSync(new URL(n,import.meta.url),'utf8');
  for(const n of ['study-parameter.contracts.js','transition-operation.contracts.js'])assert.doesNotMatch(src(n).replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm,''),/[A-Z][a-zA-Z]+(Catalog|Construction|Operation|Path|Shape|Vector|Parameters|Transitions)\b(?!Contract)/,n);
