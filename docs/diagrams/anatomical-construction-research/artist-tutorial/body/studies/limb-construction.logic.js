@@ -12,7 +12,7 @@
  * that form's whole boundary as its outline. */
 const LimbConstruction=(()=>{
  const {P,sub,add,mul,dot,cross,norm,unit,TAU,wrap,dir}=PlanarVector;
- const {support,jointShape,anchored,seat}=ConstructionShape;
+ const {support,supportHeight,jointShape,anchored,seat}=ConstructionShape;
  const {pieceAt,pieceDir,subPiece,reversed,arcBetween,closedContourTurns}=ConstructionPath;
 
  // 1. Construction.
@@ -34,27 +34,33 @@ const LimbConstruction=(()=>{
  // The belt outline of a region: the boundary of the convex hull of its shapes, as retained boundary arcs joined by
  // common tangents ("a belt around pulleys"), traversed counter-clockwise in the plane's own orientation.
  function beltHull(name,shapes){
-  const hs=phi=>shapes.map(s=>support(s.shape,dir(phi)).h),active=phi=>{const h=hs(phi);return h.indexOf(Math.max(...h));};
+  const hs=phi=>{const m=dir(phi);return shapes.map(s=>supportHeight(s.shape,m));},active=phi=>{const h=hs(phi);return h.indexOf(Math.max(...h));};
   const N=1440,act=Array.from({length:N},(_,k)=>active(k/N*TAU)),switches=[];
   // Where the active form changes from i to j within a grid step, the common tangent is where their supports tie. A form
   // active for less than one grid step (a short retained arc) is found by checking the tie: if a third form k reaches
   // further there, the step holds two switches, i to k and k to j.
-  const tie=(i,j,lo,hi)=>{const g=phi=>{const m=dir(phi);return support(shapes[i].shape,m).h-support(shapes[j].shape,m).h;};for(let it=0;it<60;it++){const mid=(lo+hi)/2;if(g(mid)>=0)lo=mid;else hi=mid;}return (lo+hi)/2;};
+  const tie=(i,j,lo,hi)=>{const g=phi=>{const m=dir(phi);return supportHeight(shapes[i].shape,m)-supportHeight(shapes[j].shape,m);};for(let it=0;it<60;it++){const mid=(lo+hi)/2;if(g(mid)>=0)lo=mid;else hi=mid;}return (lo+hi)/2;};
   const resolve=(i,j,lo,hi,depth)=>{const phi=tie(i,j,lo,hi),h=hs(phi),k=h.indexOf(Math.max(...h));if(depth<shapes.length&&k!==i&&k!==j&&h[k]-Math.max(h[i],h[j])>1e-12){resolve(i,k,lo,phi,depth+1);resolve(k,j,phi,hi,depth+1);}else switches.push({phi,from:i,to:j});};
   for(let k=0;k<N;k++){const i=act[k],j=act[(k+1)%N];if(i!==j)resolve(i,j,k/N*TAU,(k+1)/N*TAU,0);}
   const pieces=[],count={};
   // One form contains the others: the region's outline is that form's whole boundary, with no common tangents. It is kept
   // as four quarter arcs, split by normal direction like any retained arc, so every piece spans less than half the form.
-  if(!switches.length){const b=shapes[act[0]],key=`${name}:${b.id}`;for(let k=0;k<4;k++){const phi=k*TAU/4,from=support(b.shape,dir(phi)).at,to=support(b.shape,dir(phi+TAU/4)).at,{t0,sweep}=arcBetween(b.shape,from,to);pieces.push({kind:'arc',id:k?`${key}#${k+1}`:key,on:b.id,shape:b.shape,from,to,t0,sweep,phi,span:TAU/4,relationship:b.joint?'joint boundary arc':'mass boundary arc'});}return {name,shapes,pieces,containedBy:b.id};}
+  if(!switches.length){const b=shapes[act[0]],key=`${name}:${b.id}`;for(let k=0;k<4;k++){const phi=k*TAU/4,from=support(b.shape,dir(phi)).at,to=support(b.shape,dir(phi+TAU/4)).at,{t0,sweep}=arcBetween(b.shape,from,to);pieces.push({kind:'arc',id:k?`${key}#${k+1}`:key,on:b.id,shape:b.shape,from,to,t0,sweep,phi,span:TAU/4,relationship:b.joint?'joint boundary arc':b.role?'contour support arc':'mass boundary arc'});}return {name,shapes,pieces,containedBy:b.id};}
   switches.forEach((w,k)=>{const m=dir(w.phi),a=shapes[w.from],b=shapes[w.to],next=switches[(k+1)%switches.length];
    pieces.push({kind:'line',id:`${name}:${a.id}→${b.id}`,from:support(a.shape,m).at,to:support(b.shape,m).at,normal:m,phi:w.phi,between:[a.id,b.id],relationship:'common tangent'});
    const from=support(b.shape,m).at,to=support(b.shape,dir(next.phi)).at,{t0,sweep}=arcBetween(b.shape,from,to),key=`${name}:${b.id}`;count[key]=(count[key]||0)+1;
-   if(Math.abs(sweep)>1e-12)pieces.push({kind:'arc',id:count[key]>1?`${key}#${count[key]}`:key,on:b.id,shape:b.shape,from,to,t0,sweep,phi:w.phi,span:wrap(next.phi-w.phi),relationship:b.joint?'joint boundary arc':'mass boundary arc'});});
+   if(Math.abs(sweep)>1e-12)pieces.push({kind:'arc',id:count[key]>1?`${key}#${count[key]}`:key,on:b.id,shape:b.shape,from,to,t0,sweep,phi:w.phi,span:wrap(next.phi-w.phi),relationship:b.joint?'joint boundary arc':b.role?'contour support arc':'mass boundary arc'});});
   return {name,shapes,pieces};
  }
- const hullSupport=(H,m)=>Math.max(...H.shapes.map(s=>support(s.shape,m).h));
+ const hullSupport=(H,m)=>{let h=-Infinity;for(const s of H.shapes)h=Math.max(h,supportHeight(s.shape,m));return h;};
  // Signed distance from a point to a belt hull: positive outside, negative inside (exact for convex sets, up to the angular search).
- function signedDistance(H,p){const f=phi=>{const m=dir(phi);return dot(p,m)-hullSupport(H,m);};let best=0,bv=-Infinity;const N=72;for(let k=0;k<N;k++){const v=f(k/N*TAU);if(v>bv){bv=v;best=k/N*TAU;}}let lo=best-TAU/N,hi=best+TAU/N;for(let it=0;it<40;it++){const m1=lo+(hi-lo)/3,m2=hi-(hi-lo)/3;if(f(m1)<f(m2))lo=m1;else hi=m2;}return Math.max(bv,f((lo+hi)/2));}
+ // Repeated queries against an unchanged hull reuse only its coarse angular support values; every refinement
+ // evaluates the exact same support function, at the same angles, as an isolated query.
+ function distanceEvaluator(H){
+  const N=72,grid=Array.from({length:N},(_,k)=>{const phi=k/N*TAU,m=dir(phi);return {phi,m,h:hullSupport(H,m)};});
+  return p=>{const f=phi=>{const m=dir(phi);return dot(p,m)-hullSupport(H,m);};let best=0,bv=-Infinity;for(const {phi,m,h} of grid){const v=dot(p,m)-h;if(v>bv){bv=v;best=phi;}}let lo=best-TAU/N,hi=best+TAU/N;for(let it=0;it<40;it++){const m1=lo+(hi-lo)/3,m2=hi-(hi-lo)/3;if(f(m1)<f(m2))lo=m1;else hi=m2;}return Math.max(bv,f((lo+hi)/2));};
+ }
+ const signedDistance=(H,p)=>distanceEvaluator(H)(p);
  // Arcs on the same shape that both outlines retain over a common range of normal directions are one shared boundary.
  // Split both outlines there, so a shared arc is a whole piece in each and is never mistaken for a crossing.
  function splitShared(A,B){
@@ -66,7 +72,7 @@ const LimbConstruction=(()=>{
  // switches outline where it crosses into the other region; at the end of a shared arc it continues on whichever outline
  // stays outside. Returns the exterior pieces and each switch.
  function traceUnion(A,B,tol=1e-7){
-  const other=H=>H===A?B:A,sd=(H,q,s)=>signedDistance(other(H),pieceAt(q,s)),out=[],switches=[];
+  const other=H=>H===A?B:A,distA=distanceEvaluator(A),distB=distanceEvaluator(B),sd=(H,q,s)=>(H===A?distB:distA)(pieceAt(q,s)),out=[],switches=[];
   const startIndex=A.pieces.map((q,i)=>[i,q.shared?-1:sd(A,q,0)]).sort((x,y)=>y[1]-x[1])[0][0];
   let H=A,i=startIndex,s0=0;
   for(let step=0;step<64;step++){
@@ -93,8 +99,9 @@ const LimbConstruction=(()=>{
  // chain: {joints:[id×3], regions:[{name,massId,title}×2]} names the parts; it adds no geometry.
  function relate(k,chain){
   const {joints,masses,inner}=k,problems=[],[j0,j1,j2]=chain.joints,[g0,g1]=chain.regions,jid=id=>`${id} joint`;
-  const upperHull=beltHull(g0.name,[{id:jid(j0),shape:joints[j0],joint:true},{id:g0.massId,shape:masses[g0.name]},{id:jid(j1),shape:joints[j1],joint:true}]);
-  const foreHull=beltHull(g1.name,[{id:jid(j1),shape:joints[j1],joint:true},{id:g1.massId,shape:masses[g1.name]},{id:jid(j2),shape:joints[j2],joint:true}]);
+  const forms=(g,prox,dist)=>[{id:jid(prox),shape:joints[prox],joint:true},{id:g.massId,shape:masses[g.name]},...(k.profiles?.[g.name]||[]),...(k.transitions?.[g.name]||[]),{id:jid(dist),shape:joints[dist],joint:true}];
+  const upperHull=beltHull(g0.name,forms(g0,j0,j1));
+  const foreHull=beltHull(g1.name,forms(g1,j1,j2));
   const massOf=Object.fromEntries(chain.regions.map(g=>[g.name,g.massId]));
   const intersections=k.seating.flatMap(s=>s.crossings.map((at,i)=>({id:`${s.joint}-joint×${massOf[s.mass].replace(/ /g,'-')}-${i+1}`,at,of:[jid(s.joint),massOf[s.mass]]})));
   const contacts=[{id:`${j0}-tip`,at:masses[g0.name].tip,of:[g0.massId,jid(j0)]},{id:`${j1}-tip`,at:masses[g1.name].tip,of:[g1.massId,jid(j1)]}];
@@ -121,7 +128,7 @@ const LimbConstruction=(()=>{
   // Crease candidates continue each outline past the inner crossing, inside the other region, to the end of the piece it was on.
   // The trace arrives on one outline and leaves on the other: the arriving outline continues forward, the leaving one backward.
   // A candidate stops where it leaves the other region again, if that happens before its piece ends.
-  const inside=(q,O)=>{const g=s=>signedDistance(O,pieceAt(q,s)),S=16;for(let k=1;k<=S;k++)if(g(k/S)>1e-7){let lo=(k-1)/S,hi=k/S;for(let it=0;it<50;it++){const mid=(lo+hi)/2;if(g(mid)>0)hi=mid;else lo=mid;}return subPiece(q,0,lo);}return q;};
+  const inside=(q,O)=>{const distance=distanceEvaluator(O),g=s=>distance(pieceAt(q,s)),S=16;for(let k=1;k<=S;k++)if(g(k/S)>1e-7){let lo=(k-1)/S,hi=k/S;for(let it=0;it<50;it++){const mid=(lo+hi)/2;if(g(mid)>0)hi=mid;else lo=mid;}return subPiece(q,0,lo);}return q;};
   const arriving=X.fromPiece,leaving=X.toPiece,ahead=inside(subPiece(arriving.hull.pieces[arriving.index],arriving.s,1),leaving.hull),behind=inside(reversed(subPiece(leaving.hull.pieces[leaving.index],0,leaving.s)),arriving.hull);
   const continuation={[arriving.hull.name]:ahead,[leaving.hull.name]:behind};
   const creases=chain.regions.map(g=>({...continuation[g.name],source:continuation[g.name].id,id:`crease-${g.name}`,role:g.name,relationship:'crease'}));

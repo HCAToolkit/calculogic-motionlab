@@ -539,7 +539,10 @@ const ConstructionShape=(()=>{
  const velocity=(e,t)=>add(mul(e.u,-e.a*Math.sin(t)),mul(e.n,e.b*Math.cos(t)));
  const param=(e,p)=>{const d=sub(p,e.c);return wrap(Math.atan2(dot(d,e.n)/e.b,dot(d,e.u)/e.a));};
  const level=(e,p)=>{const d=sub(p,e.c),x=dot(d,e.u)/e.a,y=dot(d,e.n)/e.b;return x*x+y*y;}; // <1 inside, 1 on the boundary
- const support=(e,m)=>{const mu=dot(m,e.u),mn=dot(m,e.n),k=Math.hypot(e.a*mu,e.b*mn);return {h:dot(e.c,m)+k,at:add(e.c,add(mul(e.u,e.a*e.a*mu/k),mul(e.n,e.b*e.b*mn/k)))};};
+ const projectedRadius=(e,mu,mn)=>Math.hypot(e.a*mu,e.b*mn);
+ // Scalar support uses the same projection as support(), without evaluating or allocating the boundary point.
+ const supportHeight=(e,m)=>dot(e.c,m)+projectedRadius(e,dot(m,e.u),dot(m,e.n));
+ const support=(e,m)=>{const mu=dot(m,e.u),mn=dot(m,e.n),k=projectedRadius(e,mu,mn);return {h:dot(e.c,m)+k,at:add(e.c,add(mul(e.u,e.a*e.a*mu/k),mul(e.n,e.b*e.b*mn/k)))};};
  const contains=(outer,inner,tol=1e-9)=>Array.from({length:180},(_,i)=>point(inner,i/180*TAU)).every(p=>level(outer,p)<=1+tol);
  // Points where the boundary of the first shape (a joint circle or any other shape) crosses the second shape's boundary.
  function boundaryCrossings(circle,e){const out=[],N=720,f=t=>level(e,point(circle,t))-1;for(let i=0;i<N;i++){let lo=i/N*TAU,hi=(i+1)/N*TAU,flo=f(lo);if(!(flo*f(hi)<0))continue;for(let k=0;k<60;k++){const mid=(lo+hi)/2,fm=f(mid);if(flo*fm<=0)hi=mid;else{lo=mid;flo=fm;}}const at=point(circle,(lo+hi)/2);if(!out.some(q=>norm(sub(q,at))<1e-7))out.push(at);}return out;}
@@ -554,7 +557,7 @@ const ConstructionShape=(()=>{
  // How an anchored mass sits on its joint: its half-width against the minimum containing one, which of the three relationships holds,
  // and where the boundaries cross away from the shared tip.
  function seat(m,j){const min=containmentHalfWidth(m,j),contained=min!==null&&m.b>=min,within=!contained&&contains(j,m);return {halfWidth:m.b,containmentHalfWidth:min,contains:contained,relationship:contained?'mass contains joint':within?'mass within joint':'boundaries intersect',crossings:boundaryCrossings(j,m).filter(at=>norm(sub(at,m.tip))>1e-6)};}
- return {point,velocity,param,level,support,contains,boundaryCrossings,jointShape,anchored,containmentHalfWidth,seat};
+ return {point,velocity,param,level,support,supportHeight,contains,boundaryCrossings,jointShape,anchored,containmentHalfWidth,seat};
 })();
 if(typeof module!=='undefined')module.exports=ConstructionShape;
 
@@ -769,9 +772,10 @@ const ArmStudyParameters=(()=>{
   shoulder.upperLength,
   {key:'foreLength',default:1,domain:{kind:'positive'},control:{label:'Forearm mass length scale',min:.6,max:1.4,step:.05}}]);
 })();
-// What the arm study's panel says: the lesson controls it does not read (they shape only the existing connecting contours), the
-// label of its view choice and of each overlap order, and the names its report uses.
-const ArmStudyText={legacy:['shoulderCurve','jointSoftness','upperFullness','upperContour','upperTaper','foreFullness','foreContour','foreTaper'],choiceLabel:'Elbow overlap order',choices:{neutral:'Neutral · unresolved study',upper:'Upper arm nearer the viewer',forearm:'Forearm nearer the viewer'},masses:{upper:'Shoulder mass',forearm:'Forearm mass'},limbs:['Arm'],widths:'Shoulder and Forearm mass scale set the widths, and the arm length controls move the joints.'};
+// Derived contour support proportions: these describe the relationship envelopes, never the anatomical masses or joints.
+const ArmProfileGeometry=Object.freeze({stationSemiAxis:.08,taperStation:.82,shoulderCapExtent:.25,shoulderCapWidth:1.05,elbowTransitionExtent:.25,elbowTransitionWidth:1.08});
+// What the arm study's panel says: all arm lesson proportion inputs are active; the view choice and report labels are its own.
+const ArmStudyText={legacy:[],choiceLabel:'Elbow overlap order',choices:{neutral:'Neutral · unresolved study',upper:'Upper arm nearer the viewer',forearm:'Forearm nearer the viewer'},masses:{upper:'Shoulder mass',forearm:'Forearm mass'},limbs:['Arm'],widths:'Mass scales and study radii define the anatomy; contour width, fullness, taper and rounding shape its contour supports without changing the masses or joints. The arm length controls move the joints.'};
 
 ;
 /* The hip's own parameter definitions (#51), in the study parameter contract's shape (study-parameter.contracts.js). They belong
@@ -1078,7 +1082,7 @@ const PelvisHipStudyText={legacy:['hipCurve','thighContour'],choiceLabel:'Outer 
  * that form's whole boundary as its outline. */
 const LimbConstruction=(()=>{
  const {P,sub,add,mul,dot,cross,norm,unit,TAU,wrap,dir}=PlanarVector;
- const {support,jointShape,anchored,seat}=ConstructionShape;
+ const {support,supportHeight,jointShape,anchored,seat}=ConstructionShape;
  const {pieceAt,pieceDir,subPiece,reversed,arcBetween,closedContourTurns}=ConstructionPath;
 
  // 1. Construction.
@@ -1100,27 +1104,33 @@ const LimbConstruction=(()=>{
  // The belt outline of a region: the boundary of the convex hull of its shapes, as retained boundary arcs joined by
  // common tangents ("a belt around pulleys"), traversed counter-clockwise in the plane's own orientation.
  function beltHull(name,shapes){
-  const hs=phi=>shapes.map(s=>support(s.shape,dir(phi)).h),active=phi=>{const h=hs(phi);return h.indexOf(Math.max(...h));};
+  const hs=phi=>{const m=dir(phi);return shapes.map(s=>supportHeight(s.shape,m));},active=phi=>{const h=hs(phi);return h.indexOf(Math.max(...h));};
   const N=1440,act=Array.from({length:N},(_,k)=>active(k/N*TAU)),switches=[];
   // Where the active form changes from i to j within a grid step, the common tangent is where their supports tie. A form
   // active for less than one grid step (a short retained arc) is found by checking the tie: if a third form k reaches
   // further there, the step holds two switches, i to k and k to j.
-  const tie=(i,j,lo,hi)=>{const g=phi=>{const m=dir(phi);return support(shapes[i].shape,m).h-support(shapes[j].shape,m).h;};for(let it=0;it<60;it++){const mid=(lo+hi)/2;if(g(mid)>=0)lo=mid;else hi=mid;}return (lo+hi)/2;};
+  const tie=(i,j,lo,hi)=>{const g=phi=>{const m=dir(phi);return supportHeight(shapes[i].shape,m)-supportHeight(shapes[j].shape,m);};for(let it=0;it<60;it++){const mid=(lo+hi)/2;if(g(mid)>=0)lo=mid;else hi=mid;}return (lo+hi)/2;};
   const resolve=(i,j,lo,hi,depth)=>{const phi=tie(i,j,lo,hi),h=hs(phi),k=h.indexOf(Math.max(...h));if(depth<shapes.length&&k!==i&&k!==j&&h[k]-Math.max(h[i],h[j])>1e-12){resolve(i,k,lo,phi,depth+1);resolve(k,j,phi,hi,depth+1);}else switches.push({phi,from:i,to:j});};
   for(let k=0;k<N;k++){const i=act[k],j=act[(k+1)%N];if(i!==j)resolve(i,j,k/N*TAU,(k+1)/N*TAU,0);}
   const pieces=[],count={};
   // One form contains the others: the region's outline is that form's whole boundary, with no common tangents. It is kept
   // as four quarter arcs, split by normal direction like any retained arc, so every piece spans less than half the form.
-  if(!switches.length){const b=shapes[act[0]],key=`${name}:${b.id}`;for(let k=0;k<4;k++){const phi=k*TAU/4,from=support(b.shape,dir(phi)).at,to=support(b.shape,dir(phi+TAU/4)).at,{t0,sweep}=arcBetween(b.shape,from,to);pieces.push({kind:'arc',id:k?`${key}#${k+1}`:key,on:b.id,shape:b.shape,from,to,t0,sweep,phi,span:TAU/4,relationship:b.joint?'joint boundary arc':'mass boundary arc'});}return {name,shapes,pieces,containedBy:b.id};}
+  if(!switches.length){const b=shapes[act[0]],key=`${name}:${b.id}`;for(let k=0;k<4;k++){const phi=k*TAU/4,from=support(b.shape,dir(phi)).at,to=support(b.shape,dir(phi+TAU/4)).at,{t0,sweep}=arcBetween(b.shape,from,to);pieces.push({kind:'arc',id:k?`${key}#${k+1}`:key,on:b.id,shape:b.shape,from,to,t0,sweep,phi,span:TAU/4,relationship:b.joint?'joint boundary arc':b.role?'contour support arc':'mass boundary arc'});}return {name,shapes,pieces,containedBy:b.id};}
   switches.forEach((w,k)=>{const m=dir(w.phi),a=shapes[w.from],b=shapes[w.to],next=switches[(k+1)%switches.length];
    pieces.push({kind:'line',id:`${name}:${a.id}→${b.id}`,from:support(a.shape,m).at,to:support(b.shape,m).at,normal:m,phi:w.phi,between:[a.id,b.id],relationship:'common tangent'});
    const from=support(b.shape,m).at,to=support(b.shape,dir(next.phi)).at,{t0,sweep}=arcBetween(b.shape,from,to),key=`${name}:${b.id}`;count[key]=(count[key]||0)+1;
-   if(Math.abs(sweep)>1e-12)pieces.push({kind:'arc',id:count[key]>1?`${key}#${count[key]}`:key,on:b.id,shape:b.shape,from,to,t0,sweep,phi:w.phi,span:wrap(next.phi-w.phi),relationship:b.joint?'joint boundary arc':'mass boundary arc'});});
+   if(Math.abs(sweep)>1e-12)pieces.push({kind:'arc',id:count[key]>1?`${key}#${count[key]}`:key,on:b.id,shape:b.shape,from,to,t0,sweep,phi:w.phi,span:wrap(next.phi-w.phi),relationship:b.joint?'joint boundary arc':b.role?'contour support arc':'mass boundary arc'});});
   return {name,shapes,pieces};
  }
- const hullSupport=(H,m)=>Math.max(...H.shapes.map(s=>support(s.shape,m).h));
+ const hullSupport=(H,m)=>{let h=-Infinity;for(const s of H.shapes)h=Math.max(h,supportHeight(s.shape,m));return h;};
  // Signed distance from a point to a belt hull: positive outside, negative inside (exact for convex sets, up to the angular search).
- function signedDistance(H,p){const f=phi=>{const m=dir(phi);return dot(p,m)-hullSupport(H,m);};let best=0,bv=-Infinity;const N=72;for(let k=0;k<N;k++){const v=f(k/N*TAU);if(v>bv){bv=v;best=k/N*TAU;}}let lo=best-TAU/N,hi=best+TAU/N;for(let it=0;it<40;it++){const m1=lo+(hi-lo)/3,m2=hi-(hi-lo)/3;if(f(m1)<f(m2))lo=m1;else hi=m2;}return Math.max(bv,f((lo+hi)/2));}
+ // Repeated queries against an unchanged hull reuse only its coarse angular support values; every refinement
+ // evaluates the exact same support function, at the same angles, as an isolated query.
+ function distanceEvaluator(H){
+  const N=72,grid=Array.from({length:N},(_,k)=>{const phi=k/N*TAU,m=dir(phi);return {phi,m,h:hullSupport(H,m)};});
+  return p=>{const f=phi=>{const m=dir(phi);return dot(p,m)-hullSupport(H,m);};let best=0,bv=-Infinity;for(const {phi,m,h} of grid){const v=dot(p,m)-h;if(v>bv){bv=v;best=phi;}}let lo=best-TAU/N,hi=best+TAU/N;for(let it=0;it<40;it++){const m1=lo+(hi-lo)/3,m2=hi-(hi-lo)/3;if(f(m1)<f(m2))lo=m1;else hi=m2;}return Math.max(bv,f((lo+hi)/2));};
+ }
+ const signedDistance=(H,p)=>distanceEvaluator(H)(p);
  // Arcs on the same shape that both outlines retain over a common range of normal directions are one shared boundary.
  // Split both outlines there, so a shared arc is a whole piece in each and is never mistaken for a crossing.
  function splitShared(A,B){
@@ -1132,7 +1142,7 @@ const LimbConstruction=(()=>{
  // switches outline where it crosses into the other region; at the end of a shared arc it continues on whichever outline
  // stays outside. Returns the exterior pieces and each switch.
  function traceUnion(A,B,tol=1e-7){
-  const other=H=>H===A?B:A,sd=(H,q,s)=>signedDistance(other(H),pieceAt(q,s)),out=[],switches=[];
+  const other=H=>H===A?B:A,distA=distanceEvaluator(A),distB=distanceEvaluator(B),sd=(H,q,s)=>(H===A?distB:distA)(pieceAt(q,s)),out=[],switches=[];
   const startIndex=A.pieces.map((q,i)=>[i,q.shared?-1:sd(A,q,0)]).sort((x,y)=>y[1]-x[1])[0][0];
   let H=A,i=startIndex,s0=0;
   for(let step=0;step<64;step++){
@@ -1159,8 +1169,9 @@ const LimbConstruction=(()=>{
  // chain: {joints:[id×3], regions:[{name,massId,title}×2]} names the parts; it adds no geometry.
  function relate(k,chain){
   const {joints,masses,inner}=k,problems=[],[j0,j1,j2]=chain.joints,[g0,g1]=chain.regions,jid=id=>`${id} joint`;
-  const upperHull=beltHull(g0.name,[{id:jid(j0),shape:joints[j0],joint:true},{id:g0.massId,shape:masses[g0.name]},{id:jid(j1),shape:joints[j1],joint:true}]);
-  const foreHull=beltHull(g1.name,[{id:jid(j1),shape:joints[j1],joint:true},{id:g1.massId,shape:masses[g1.name]},{id:jid(j2),shape:joints[j2],joint:true}]);
+  const forms=(g,prox,dist)=>[{id:jid(prox),shape:joints[prox],joint:true},{id:g.massId,shape:masses[g.name]},...(k.profiles?.[g.name]||[]),...(k.transitions?.[g.name]||[]),{id:jid(dist),shape:joints[dist],joint:true}];
+  const upperHull=beltHull(g0.name,forms(g0,j0,j1));
+  const foreHull=beltHull(g1.name,forms(g1,j1,j2));
   const massOf=Object.fromEntries(chain.regions.map(g=>[g.name,g.massId]));
   const intersections=k.seating.flatMap(s=>s.crossings.map((at,i)=>({id:`${s.joint}-joint×${massOf[s.mass].replace(/ /g,'-')}-${i+1}`,at,of:[jid(s.joint),massOf[s.mass]]})));
   const contacts=[{id:`${j0}-tip`,at:masses[g0.name].tip,of:[g0.massId,jid(j0)]},{id:`${j1}-tip`,at:masses[g1.name].tip,of:[g1.massId,jid(j1)]}];
@@ -1187,7 +1198,7 @@ const LimbConstruction=(()=>{
   // Crease candidates continue each outline past the inner crossing, inside the other region, to the end of the piece it was on.
   // The trace arrives on one outline and leaves on the other: the arriving outline continues forward, the leaving one backward.
   // A candidate stops where it leaves the other region again, if that happens before its piece ends.
-  const inside=(q,O)=>{const g=s=>signedDistance(O,pieceAt(q,s)),S=16;for(let k=1;k<=S;k++)if(g(k/S)>1e-7){let lo=(k-1)/S,hi=k/S;for(let it=0;it<50;it++){const mid=(lo+hi)/2;if(g(mid)>0)hi=mid;else lo=mid;}return subPiece(q,0,lo);}return q;};
+  const inside=(q,O)=>{const distance=distanceEvaluator(O),g=s=>distance(pieceAt(q,s)),S=16;for(let k=1;k<=S;k++)if(g(k/S)>1e-7){let lo=(k-1)/S,hi=k/S;for(let it=0;it<50;it++){const mid=(lo+hi)/2;if(g(mid)>0)hi=mid;else lo=mid;}return subPiece(q,0,lo);}return q;};
   const arriving=X.fromPiece,leaving=X.toPiece,ahead=inside(subPiece(arriving.hull.pieces[arriving.index],arriving.s,1),leaving.hull),behind=inside(reversed(subPiece(leaving.hull.pieces[leaving.index],0,leaving.s)),arriving.hull);
   const continuation={[arriving.hull.name]:ahead,[leaving.hull.name]:behind};
   const creases=chain.regions.map(g=>({...continuation[g.name],source:continuation[g.name].id,id:`crease-${g.name}`,role:g.name,relationship:'crease'}));
@@ -1240,31 +1251,69 @@ if(typeof module!=='undefined')module.exports=ShoulderConstruction;
  *   2. relate    – the belt outline of each region (common tangents and retained boundary arcs), where the two regions
  *                  cross, contacts, intersections, corners, and the candidate contour segments;
  *   3. select    – which candidates are drawn, for a manually chosen planar overlap order at the elbow.
- * No artistic adjustment is applied. */
+ * The arm lesson profile forms are geometry inputs to the same belt, never an independently drawn curve. */
 const ArmConstruction=(()=>{
- const L=LimbConstruction,S=ShoulderConstruction;
+ const L=LimbConstruction,S=ShoulderConstruction,{P,dot,sub,mul,norm,unit}=PlanarVector;
+ const inputKeys=['arm','forearm','shoulderCurve','jointSoftness','upperFullness','upperContour','upperTaper','foreFullness','foreContour','foreTaper'];
  const overlapOrders=['upper','forearm','neutral'];
  // Research inputs for the study only (arm-study.knowledge.js); they are not character parameters and are not saved.
  const C=StudyParameterContract,studyDefaults=C.defaults(ArmStudyParameters);
  // The arm's parts, as the shared construction names them.
  const chain={joints:['shoulder','elbow','wrist'],regions:[{name:'upper',massId:'shoulder mass',title:'upper-arm'},{name:'forearm',massId:'forearm mass',title:'forearm'}]};
 
+ // The arm consumes only these character parameters; omitted values follow the single body default definition.
+ const inputs=p=>Object.fromEntries(inputKeys.map(key=>[key,p?.[key]??BodyGeometry.defaults[key]]));
+ const options=opts=>({detailScale:opts.detailScale??1,scaleUnit:opts.scaleUnit??1,detailUnit:opts.detailUnit??opts.scaleUnit??1,study:C.resolve(ArmStudyParameters,opts.study)});
  // 1. Construction: the arm's dimensions.
- function construct(l,p,{detailScale=1,scaleUnit=1,detailUnit=scaleUnit,study={}}={}){
-  const s=C.resolve(ArmStudyParameters,study);
+ const construct=(l,p,opts={})=>build(l,inputs(p),options(opts));
+ function build(l,p,{scaleUnit,detailUnit,study:s}){
   // The shoulder joint and mass are the shared shoulder definition (shoulder-construction.logic.js), applied to this pose.
   const shoulder=S.joint(l,{detailUnit,shoulderJoint:s.shoulderJoint}),r={elbow:.20*detailUnit*s.elbowJoint,wrist:.11*detailUnit};
   // The forearm's default length reaches the distal end of the original oval (.55 of the segment from the elbow centre).
   const k=L.construct({segments:[l.upper,l.fore],joints:[shoulder,{id:'elbow',c:l.elbow,r:r.elbow},{id:'wrist',c:l.wrist,r:r.wrist}],
    regions:[S.region(l,p,shoulder,{scaleUnit,upperLength:s.upperLength}),{name:'forearm',massId:'forearm mass',length:(.55*l.fore.length+r.elbow)*s.foreLength,halfWidth:.32*p.forearm*scaleUnit}]});
-  return {study:s,...k};
+  // Fullness and taper are supporting forms in the same hull as the anchored mass, in the segment frame.
+  const profiles=Object.fromEntries([['upper',l.upper,'upper'],['forearm',l.fore,'fore']].map(([name,seg,key])=>{
+   const width=k.masses[name].b*p[key+'Contour'];
+   return [name,[['fullness',p[key+'Fullness'],width],['taper',ArmProfileGeometry.taperStation,width*p[key+'Taper']]].map(([role,t,b])=>({
+    id:name+' '+role,role,shape:{c:seg.at(t),u:seg.u,n:seg.n,a:ArmProfileGeometry.stationSemiAxis*seg.length,b}
+   }))];
+  }));
+  // Rounding changes a contour relationship, never the joint/mass or their seating. The elbow support is shared by
+  // identity by the two hulls so the common outer arc is one boundary, not a second joint or an overlap.
+  const d=ArmProfileGeometry,shoulderCap={id:'shoulder cap',role:'cap',shape:{c:k.joints.shoulder.c,u:l.upper.u,n:l.upper.n,a:shoulder.r*(1+d.shoulderCapExtent*p.shoulderCurve),b:shoulder.r*d.shoulderCapWidth}};
+  const bend=sub(l.fore.u,l.upper.u),u=norm(bend)>1e-12?unit(bend):l.fore.u;
+  const elbowTransition={id:'elbow transition',role:'transition',shape:{c:sub(k.joints.elbow.c,mul(u,r.elbow*d.elbowTransitionExtent*p.jointSoftness)),u,n:P(u.y,-u.x),a:r.elbow*d.elbowTransitionWidth,b:r.elbow*d.elbowTransitionWidth}};
+  return {study:s,...k,profiles,transitions:{upper:[shoulderCap,elbowTransition],forearm:[elbowTransition]}};
  }
- const relate=k=>L.relate(k,chain);
+ // The markers are transverse intersections on the traced exterior, not independent contour handles.
+ function relate(k){
+  const r=L.relate(k,chain);
+  if(r.problems.length)return r;
+  const stations=[];
+  for(const [region,forms] of Object.entries(k.profiles))for(const f of forms){
+   const {c,u,n}=f.shape,points=[];
+   for(const q of r.exterior.filter(q=>q.hull===region)){
+    const at=t=>ConstructionPath.pieceAt(q,t),value=t=>dot(sub(at(t),c),u);
+    for(let i=0;i<32;i++){
+     let lo=i/32,hi=(i+1)/32,v=value(lo),w=value(hi);
+     if(Math.abs(v)<1e-10)points.push(at(lo));
+     if(v*w<0){for(let j=0;j<45;j++){const mid=(lo+hi)/2;if(v*value(mid)>0)lo=mid;else hi=mid;}points.push(at((lo+hi)/2));}
+    }
+    if(Math.abs(value(1))<1e-10)points.push(at(1));
+   }
+   for(const side of [-1,1]){
+    const onSide=points.filter(pt=>side*dot(sub(pt,c),n)>0).sort((a,b)=>side*dot(sub(b,a),n));
+    if(onSide.length)stations.push({id:f.id+' '+side,at:onSide[0]});
+   }
+  }
+  return {...r,stations};
+ }
  // 3. Visibility, for the arm's overlap orders.
  const select=(r,order)=>L.select(r,order,overlapOrders);
  // The last resolved construction is kept, so a visibility change (overlap order, layers) reuses it instead of rebuilding.
  const cached=ResolutionCache.cache(1);
- function resolve(l,p,opts={}){const o={detailScale:opts.detailScale??1,scaleUnit:opts.scaleUnit??1,detailUnit:opts.detailUnit??opts.scaleUnit??1,study:C.resolve(ArmStudyParameters,opts.study)},key=JSON.stringify([l.shoulder,l.elbow,l.wrist,p.arm,p.forearm,o]);return cached(key,()=>{const construction=construct(l,p,o);return {construction,relations:relate(construction)};});}
+ function resolve(l,p,opts={}){const x=inputs(p),o=options(opts),key=JSON.stringify([l.shoulder,l.elbow,l.wrist,x,o]);return cached(key,()=>{const construction=build(l,x,o);return {construction,relations:relate(construction)};});}
  function derive(l,p,opts={}){const r=resolve(l,p,opts);return {...r,selection:r.relations.problems.length?null:select(r.relations,opts.overlap||'neutral')};}
  return {overlapOrders,studyDefaults,chain,construct,relate,select,resolve,derive};
 })();
@@ -1703,14 +1752,14 @@ const LimbStudyResults=(()=>{
  // One limb's derived layers. `limb` is the region's construction module, `resolve` resolves this limb with it, and `note`
  // is where a genuine solver failure is written. A valid exterior without an inner crease is drawn like any other. `draw` is the
  // lesson renderer's palette and SVG helpers.
- function render(draw,limb,resolve,note,step,L,view){
+ function render(draw,limb,resolve,note,step,L,view,stationLayer=null){
   const {C,fmt,pt,grp,shape,joint}=draw,segmentMark=CandidatePresentation.pieceMark;
   // The derived study is opt-in: with none of its layers visible, nothing is resolved.
-  if(!layers.some(n=>L[n]))return '';
+  if(!layers.some(n=>L[n])&&!(stationLayer&&L[stationLayer]))return '';
   const {construction:k,relations:r}=resolve();let g='';
-  // The joints the study actually uses, which follow the study's joint-radius inputs; the original Joint references are unchanged.
+  // The joints the study actually uses, which follow the resolved joint-radius inputs.
   if(L.derivedJoints){const marks=Object.entries(k.joints).map(([id,j])=>joint(id,j)).join('');if(marks)g+=grp('derivedJoints',marks);}
-  if(step>=2&&L.seated)g+=grp('seated',limb.chain.regions.map(x=>shape(k.masses[x.name])).join(''));
+  if(step>=2&&L.seated)g+=grp('seated',limb.chain.regions.map(x=>shape(k.masses[x.name])+(k.profiles?.[x.name]||[]).map(f=>shape(f.shape,C.teal,`data-profile-form="${f.id}" stroke-dasharray=".06 .04" stroke-opacity=".6"`)).join('')).join('')+[...new Map(Object.values(k.transitions||{}).flat().map(f=>[f.id,f])).values()].map(f=>shape(f.shape,C.teal,`data-transition-form="${f.id}" stroke-dasharray=".06 .04" stroke-opacity=".6"`)).join(''));
   if(step<3)return g;
   if(r.problems.length){if(L.exterior)g+=grp('exterior',r.problems.map((text,i)=>`<text x="${fmt(note.x)}" y="${fmt(note.y+i*.22)}" font-size=".16" fill="${C.magenta}">${text}</text>`).join(''));return g;}
   const sel=limb.select(r,view.overlap||'neutral');
@@ -1718,6 +1767,7 @@ const LimbStudyResults=(()=>{
   if(L.retained)g+=grp('retained',sel.exterior.filter(s=>s.kind==='arc').map(s=>segmentMark(s,C.teal,.075,'stroke-opacity=".4"')).join(''));
   if(L.exterior)g+=grp('exterior',sel.exterior.map(s=>segmentMark(s,C.ink,.036)).join(''));
   if(L.interior)g+=grp('interior',sel.interior.map(s=>segmentMark(s,C.ink,.03)).join('')+sel.unresolved.map(s=>segmentMark(s,C.gold,.028,'stroke-dasharray=".07 .05" data-unresolved="true"')).join(''));
+  if(stationLayer&&L[stationLayer]&&r.stations)g+=grp(stationLayer,r.stations.map(s=>`<circle data-station="${s.id}" cx="${fmt(s.at.x)}" cy="${fmt(s.at.y)}" r=".055" fill="${C.gold}"/>`).join(''));
   if(L.contacts)g+=grp('contacts',r.contacts.map(c=>`<circle data-contact="${c.id}" cx="${fmt(c.at.x)}" cy="${fmt(c.at.y)}" r=".035" fill="${C.gold}"/>`).join(''));
   if(L.intersections)g+=grp('intersections',r.intersections.map(c=>`<circle data-intersection="${c.id}" cx="${fmt(c.at.x)}" cy="${fmt(c.at.y)}" r=".06" fill="none" stroke="${c.kind==='shared boundary'?C.gold:C.magenta}" stroke-width=".02"/>`).join(''));
   return g;
@@ -1729,9 +1779,9 @@ const LimbStudyResults=(()=>{
 })();
 const ArmStudy=(()=>{
  const G=BodyGeometry,A=ArmConstruction,opts=(m,study)=>({detailScale:m.detailScale,scaleUnit:m.scaleUnit,detailUnit:m.detailUnit,study});
- return {id:'arm',text:ArmStudyText,parameters:ArmStudyParameters,choices:A.overlapOrders,choiceKey:'overlap',layers:LimbStudyResults.layers,layerNames:LimbStudyResults.layerNames,report:LimbStudyResults.report,
+ return {id:'arm',text:ArmStudyText,parameters:ArmStudyParameters,choices:A.overlapOrders,choiceKey:'overlap',defaultChoice:'upper',layers:[...LimbStudyResults.layers,'armStations'],layerNames:{...LimbStudyResults.layerNames,armStations:'Contour fullness and taper points (derived)'},report:LimbStudyResults.report,
   resolve:(m,s)=>[A.resolve(G.armStudy(m.p),m.p,opts(m,s))],
-  render:(draw,m,step,L,view)=>{const l=G.armStudy(m.p);return LimbStudyResults.render(draw,A,()=>A.resolve(l,m.p,opts(m,view.study)),G.P(l.shoulder.x-1.1,-.45),step,L,view);}};
+  render:(draw,m,step,L,view)=>{const l=G.armStudy(m.p);return LimbStudyResults.render(draw,A,()=>A.resolve(l,m.p,opts(m,view.study)),G.P(l.shoulder.x-1.1,-.45),step,L,view,'armStations');}};
 })();
 const LegStudy=(()=>{
  const G=BodyGeometry,Lg=LegConstruction;
@@ -1880,7 +1930,7 @@ const BodyFigures=(()=>{
   for(let i=0;i<=Math.floor(m.effectiveHeight/step+same);i++)g+=mark(i*step*m.H+m.headTop,i*step);
   const last=m.effectiveHeight/step;if(Math.abs(last-Math.round(last))*step>same)g+=mark(m.footY,m.effectiveHeight.toFixed(2));return grp('ruler',g);}
  function landmarkGuides(m){const p=m.reference;const refs=[['Chin',m.headChin],['Shoulder joints',m.shoulderY],['Chest reference',p?m.chestY+(p.chest-(p.shoulder-.02+p.lowerRib)/2)*m.bodyUnit:m.chestY],['Lower ribcage',m.chestY+m.chestRY],['Waist reference',m.waistY],['Navel',m.navelY],['Elbows',m.elbowY],['Hip joints',m.hipY],['Crotch',m.crotchY],['Wrists',m.wristY],['Knees',m.kneeY],['Ankles',m.ankleY],['Ground',m.footY]];return grp('landmarks',refs.map(([label,y])=>path(`M-3.3 ${y} H3.3`,C.gold,.012,'stroke-dasharray=".06 .06"')).join(''));}
- function render(kind,step,L,params,view={}){const m=G.build(params);let contents='',vb='-3 -1.65 6 10.7';if(kind==='proportions'){if(L.ruler)contents+=ruler(m);if(step>=2&&L.landmarks)contents+=landmarkGuides(m);if(L.head)contents+=grp('head',head(m,false,false,true,false,false));if(step>=3)contents+=m.sides.map(l=>arm(m,l,1,{...L,feet:false},true)+leg(m,l,1,L)).join('');if(step>=4){contents+=body(m,9,{...L,head:false,joints:false},true);contents+=m.sides.map(l=>arm(m,l,2,{...L,skeleton:false,joints:false},true)+leg(m,l,3,{...L,skeleton:false,joints:false,contours:false})).join('');}vb=`-4.2 ${m.headTop-.6} 8.4 ${m.footY-m.headTop+1.2}`;}else if(kind==='central'){contents=body(m,step,L)+hosted(kind,m,step,L,view);vb=`-3 -1.9 6 ${m.pelvisY+3.2}`;}else if(kind==='arm'){const l=G.armStudy(m.p);contents=arm(m,l,step,L)+hosted(kind,m,step,L,view);vb=`${Math.min(l.elbow.x-.9,-1.25)} -.8 ${Math.max(3.65,l.wrist.x-l.elbow.x+2)} ${Math.max(5.2,l.wrist.y+1.5)}`;}else if(kind==='legs'){if(L.glutes&&step>=2)contents+=grp('glutes',glutes(m));if(L.pelvis)contents+=grp('pelvis',pelvis(m));if(L.contours&&step>=3)contents+=grp('contours',path(`M${-m.pelvisHalf*.65} ${m.pelvisY-.7} Q0 ${m.pelvisY-.95} ${m.pelvisHalf*.65} ${m.pelvisY-.7}`,C.ink,.033));contents+=m.sides.map(l=>leg(m,l,step,L)).join('');if(L.contours&&step>=3)contents+=grp('contours',groin(m));contents+=hosted(kind,m,step,L,view);vb=`-3.2 ${m.pelvisY-1.5} 6.4 ${m.footY-m.pelvisY+2.0}`;}else{if(L.ruler)contents+=ruler(m);if(L.landmarks)contents+=landmarkGuides(m);contents+=body(m,9,{...L,joints:false},true);contents+=m.sides.map(l=>arm(m,l,L.contours?3:2,L,true)+leg(m,l,3,L)).join('');if(L.contours)contents+=grp('contours',groin(m));vb=`-4.1 -1.9 8.2 ${Math.max(m.footY,m.wristY+.65)+2.3}`;}
+ function render(kind,step,L,params,view={}){const m=G.build(params);let contents='',vb='-3 -1.65 6 10.7';if(kind==='proportions'){if(L.ruler)contents+=ruler(m);if(step>=2&&L.landmarks)contents+=landmarkGuides(m);if(L.head)contents+=grp('head',head(m,false,false,true,false,false));if(step>=3)contents+=m.sides.map(l=>arm(m,l,1,{...L,feet:false},true)+leg(m,l,1,L)).join('');if(step>=4){contents+=body(m,9,{...L,head:false,joints:false},true);contents+=m.sides.map(l=>arm(m,l,2,{...L,skeleton:false,joints:false},true)+leg(m,l,3,{...L,skeleton:false,joints:false,contours:false})).join('');}vb=`-4.2 ${m.headTop-.6} 8.4 ${m.footY-m.headTop+1.2}`;}else if(kind==='central'){contents=body(m,step,L)+hosted(kind,m,step,L,view);vb=`-3 -1.9 6 ${m.pelvisY+3.2}`;}else if(kind==='arm'){const l=G.armStudy(m.p);contents=(L.skeleton?grp('skeleton',line(l.shoulder,l.elbow)+line(l.elbow,l.wrist)):'')+hosted(kind,m,step,L,view);vb=`${Math.min(l.elbow.x-.9,-1.25)} -.8 ${Math.max(3.65,l.wrist.x-l.elbow.x+2)} ${Math.max(5.2,l.wrist.y+1.5)}`;}else if(kind==='legs'){if(L.glutes&&step>=2)contents+=grp('glutes',glutes(m));if(L.pelvis)contents+=grp('pelvis',pelvis(m));if(L.contours&&step>=3)contents+=grp('contours',path(`M${-m.pelvisHalf*.65} ${m.pelvisY-.7} Q0 ${m.pelvisY-.95} ${m.pelvisHalf*.65} ${m.pelvisY-.7}`,C.ink,.033));contents+=m.sides.map(l=>leg(m,l,step,L)).join('');if(L.contours&&step>=3)contents+=grp('contours',groin(m));contents+=hosted(kind,m,step,L,view);vb=`-3.2 ${m.pelvisY-1.5} 6.4 ${m.footY-m.pelvisY+2.0}`;}else{if(L.ruler)contents+=ruler(m);if(L.landmarks)contents+=landmarkGuides(m);contents+=body(m,9,{...L,joints:false},true);contents+=m.sides.map(l=>arm(m,l,L.contours?3:2,L,true)+leg(m,l,3,L)).join('');if(L.contours)contents+=grp('contours',groin(m));vb=`-4.1 -1.9 8.2 ${Math.max(m.footY,m.wristY+.65)+2.3}`;}
  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}" role="img" aria-label="${kind} planar construction" stroke-linejoin="round" stroke-linecap="round"><title>${kind} construction</title>${contents}</svg>`;}
  return {render,studies,hostedViews};
 })();
@@ -1892,7 +1942,7 @@ if(typeof module!=='undefined')module.exports=BodyFigures;
 const BodyCatalog={
  proportions:{title:'Whole-figure proportions',steps:[['Head-unit ruler','One head unit is the full cranial-top-to-chin height of the shared head.'],['Landmark references','Compare the selected artistic basis with the actual constructed landmarks. Gold guides are calculated from the model, not fixed anatomy.'],['Skeletal attachments','Place joints using the proportional basis and individual adjustments.'],['Anatomical masses','Apply the existing circles, ovals and pelvic heart construction to the same references.']],layers:['ruler','landmarks','head','skeleton','joints','neck','thorax','waist','pelvis','glutes','upper','forearm','thigh','calf','feet'],controls:['height','neck','shoulders','thorax','thoraxWidth','thoraxHeight','waistWidth','waistHeight','navelOffset','pelvis','pelvisHeight','hipJoint','legBalance','legShare','armLength','upperArmLength','forearmLength']},
  central:{title:'Central body forms',steps:[['Primary head','Compose the original V4 head renderer, retaining its actual contour and geometric references; no facial features.'],['Smaller head circles','Retain the two proportional circles and chin endpoint.'],['Neck','Continue the circular neck reference beneath the chin; connect the jaw-side roots into the shoulder line.'],['Thorax','Establish a larger primary circle and its reference square.'],['Lower thorax','Place a half-diameter circle in its lower half.'],['Waist','Repeat that circle immediately below; the waist has its own square and diagonals.'],['Pelvis','Continue the central circle chain; add the heart-shaped pelvic reference and overlapping buttocks behind it.'],['Attachments','Place shoulder and hip joint references; hip centers are inside the lateral contour.'],['Contours','Connect the neck, shoulders, thorax and waist into the pelvis. These are candidate artist contours. Experimental: Derived contour study builds the neck-to-shoulder outline from the neck, shoulder and trapezius constructions, with no artistic adjustment; choose whether the trapezius is studied as a transition, as a mass, or as a mass joined by transitions, or compare all three.']],layers:['guides','head','neck','thorax','waist','glutes','pelvis','joints','contours','derivedJoints','studyMasses','attachments','attachmentTangents','intersections','retained','exterior','candidates','unresolved'],controls:['headWidth','headHeight','headJaw','headCurvature','neck','neckWidth','thorax','pelvis','shoulders','hipJoint','glute','thoraxWidth','thoraxHeight','waistWidth','waistHeight','navelOffset','pelvisHeight','shoulderCurve','trapezius','ribTaper','waistCurve','hipCurve']},
- arm:{title:'Arm forms',steps:[['Joint chain','Connect shoulder, elbow and wrist; the bend is a fixed reference pose.'],['Localized ovals','Place a shoulder oval around the shoulder and an elongated forearm oval overlapping the elbow.'],['Connecting contours','Connect the regional masses along the skeletal segments.'],['Contour study','Use Contour study to isolate the silhouette, or retain any guides with the layer controls. Experimental: Derived contour study builds the outline only from masses anchored on their joints, common tangents and their intersections, with no artistic adjustment; choose which form is nearer the viewer at the elbow.']],layers:['skeleton','joints','upper','forearm','contours','stations','derivedJoints','seated','tangents','contacts','intersections','retained','exterior','interior'],controls:['arm','forearm','armLength','upperArmLength','forearmLength','shoulderCurve','jointSoftness','upperFullness','upperContour','upperTaper','foreFullness','foreContour','foreTaper']},
+ arm:{title:'Arm forms',steps:[['Joint chain','Connect shoulder, elbow and wrist; the bend is a fixed reference pose.'],['Anchored masses','Place masses at the shoulder and elbow joints, with fullness and taper support forms along their segments.'],['Derived contours','The common tangents, retained arcs and intersections of these forms create one arm outline. Adjust the proportions and profile to shape it.'],['Contour study','Use Contour study to isolate the silhouette, or show the construction guides. Choose which form is nearer the viewer at the elbow.']],layers:['skeleton','derivedJoints','seated','armStations','tangents','contacts','intersections','retained','exterior','interior'],controls:['arm','forearm','armLength','upperArmLength','forearmLength','shoulderCurve','jointSoftness','upperFullness','upperContour','upperTaper','foreFullness','foreContour','foreTaper'],controlLabels:{shoulderCurve:'Shoulder cap rounding',jointSoftness:'Elbow transition softness'},defaultLayers:['skeleton','derivedJoints','seated','exterior','interior'],presets:{full:['skeleton','derivedJoints','seated','exterior','interior'],forms:['skeleton','derivedJoints','seated'],contour:['exterior','interior']}},
  legs:{title:'Pelvis and leg forms',steps:[['Pelvis and joints','Heart-shaped pelvis, hip, knee and ankle chain.'],['Buttocks and lower-leg masses','Add the paired rounded buttock masses behind the pelvis, calf ovals overlapping the knees, and simple foot masses.'],['Thighs and contours','Each thigh oval surrounds the hip-to-knee axis and extends beyond both joint centers. It overlaps the buttock and hip region instead of floating between joints.'],['Contour study','Use Contour study to isolate the leg contour, or overlay the guides. Detailed feet and anatomical landmarks are separate future lessons. Experimental: Derived contour study builds each leg outline only from the thigh and calf masses anchored on the hip and knee, common tangents and their intersections, with no artistic adjustment; choose which form is nearer the viewer at the knee. A nearly straight knee may have no inner crease.']],layers:['pelvis','glutes','skeleton','joints','thigh','calf','feet','contours','stations','derivedJoints','seated','hipMasses','tangents','contacts','attachments','attachmentTangents','intersections','retained','exterior','interior','candidates','unresolved'],controls:['height','thorax','pelvis','hipJoint','glute','thigh','calf','legBalance','legShare','pelvisHeight','kneeSpan','ankleSpan','hipCurve','jointSoftness','thighFullness','thighContour','thighTaper','calfFullness','calfContour','calfTaper']},
  combined:{title:'Combined body construction',steps:[['Cumulative experiment','Use the same central, arm and leg models together. Compare head units and adjustable regional shapes. No spatial rotation or tracking yet.']],layers:['ruler','landmarks','guides','head','face','ears','neck','thorax','waist','pelvis','glutes','skeleton','joints','upper','forearm','thigh','calf','feet','contours','stations'],controls:Object.keys(BodyGeometry.defaults).filter(k=>!['basis','headRef','detailReference'].includes(k))}
 };
@@ -1970,7 +2020,7 @@ function mountBodyLesson(root=document,shared=HeadProfile.createStore()){
  // An input whose definition several studies share (the shared hip's, hip-construction.knowledge.js) holds one value: setting it
  // sets it for each of them, so they never build different forms. Every other input is the study's own. Returns the studies set.
  const sharing=(st,key)=>{const d=st.parameters.find(x=>x.key===key);return allStudies.filter(o=>o.parameters.includes(d));},setStudyInput=(st,key,v)=>{const set=sharing(st,key);for(const o of set)study[o.id][key]=v;return set;};
- let choice=Object.fromEntries(allStudies.map(st=>[st.id,'neutral'])),study=studyDefaults(),kind='combined',step=1,params={...G.defaults,...BodyProfile.load(shared.get())},layers={},focus='whole',zoom=1,fullView='';
+ let choice=Object.fromEntries(allStudies.map(st=>[st.id,st.defaultChoice||'neutral'])),study=studyDefaults(),kind='combined',step=1,params={...G.defaults,...BodyProfile.load(shared.get())},layers={},focus='whole',zoom=1,fullView='';
  const withHead=(body,p)=>({...body,headProfile:p,...Object.fromEntries(Object.entries(BodyHeadProxies).map(([k,[name,scale]])=>[k,p[name]/scale]))});
  const applyHead=p=>{params=withHead(params,p);};
  applyHead(shared.get());
@@ -1989,9 +2039,9 @@ function mountBodyLesson(root=document,shared=HeadProfile.createStore()){
  const derivedLayers=[...new Set(allStudies.flatMap(st=>st.layers))];
  function persistBody(){ $('character-status').textContent=BodyProfile.save(params)?'Body saved in this browser.':'Body retained in this session; export JSON for portability.';}
  function applyBody(p,head=currentHead()){const next=withHead({...G.defaults,...BodyProfile.normalize(p)},head),err=resolves(next);if(err){refuse(err);return false;}params=next;persistBody();build();update();return true;}
- function setPreset(p){if(p==='derived'){for(const k of cat[kind].layers)layers[k]=['skeleton',...derivedLayers].includes(k);step=cat[kind].steps.length;update();return;}for(const k of cat[kind].layers)layers[k]=derivedLayers.includes(k)?false:p==='full'?!['face','ears','stations'].includes(k):(p==='forms'?!['guides','ruler','contours','face','ears','stations'].includes(k):p==='contour'?['head','contours','feet',...(courseLesson?.presentation==='finished'?['face','ears']:[])].includes(k):false);if(p==='contour'&&kind!=='combined')step=cat[kind].steps.length;update();}
- function select(k){kind=k;focus='whole';zoom=1;$('focus').value=focus;$('zoom').value=zoom;step=k==='combined'?1:cat[k].steps.length;layers=Object.fromEntries(cat[k].layers.map(x=>[x,!['contours','face','ears','stations','landmarks',...derivedLayers].includes(x)]));if(k==='proportions'){layers.landmarks=true;step=1;}if(k==='arm'||k==='legs')step=3; if(k==='central')step=9;if(courseLesson)step=1; layers.contours=true;build();update();}
- function build(){const l=cat[kind];$('tabs').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.kind===kind));const field=k=>{const [base,min,max,inc]=BodyControls[k],label=studiesOf(kind).some(st=>st.text.legacy.includes(k))?base+' · existing outline only':base;return `<label class="field"><span>${label}<output id="out-${k}"></output></span><input type="range" data-key="${k}" aria-label="${label}" min="${min}" max="${max}" step="${inc}" value="${params[k]}"></label>`};$('controls').innerHTML=BodyControlGroups.map(([name,keys])=>{const active=keys.filter(k=>l.controls.includes(k));return active.length?`<details class="control-group" ${name==='Overall'||kind!=='combined'?'open':''}><summary>${name}</summary>${active.map(field).join('')}</details>`:''}).join('');$('controls').querySelectorAll('input').forEach(i=>i.oninput=()=>{const k=i.dataset.key,v=Number(i.value);if(headKeys[k]){const [name,scale]=headKeys[k];if(!changeHead({[name]:Number((v*scale).toFixed(6))}))i.value=params[k];}else{const next={...params,[k]:v},err=resolves(next);if(err){i.value=params[k];refuse(err);return;}params=next;persistBody();update();}});$('layers').innerHTML=l.layers.map(k=>`<label class="check"><input type="checkbox" data-layer="${k}">${names[k]}</label>`).join('');$('layers').querySelectorAll('input').forEach(i=>i.onchange=()=>{layers[i.dataset.layer]=i.checked;update()});$('step').max=l.steps.length;const hosted=studiesOf(kind);$('derived-study-panel').hidden=!hosted.length;$('derived-preset').hidden=!hosted.length;$('derived-studies').innerHTML=hosted.map(studyPanel).join('');for(const st of hosted){const q=sel=>root.querySelector(`[data-study-id="${st.id}"] ${sel}`);q('select').value=choice[st.id];q('select').onchange=e=>{choice[st.id]=e.target.value;update();};q('button').onclick=()=>{for(const [k,v] of Object.entries(P.defaults(st.parameters)))setStudyInput(st,k,v);build();update();};q('.derived-study-inputs').querySelectorAll('input').forEach(i=>i.oninput=()=>{for(const o of setStudyInput(st,i.dataset.study,Number(i.value)))if(o!==st){const x=root.querySelector(`[data-study-id="${o.id}"] [data-study="${i.dataset.study}"]`);if(x)x.value=i.value;}update();});}}
+ function setPreset(p){const preset=cat[kind].presets?.[p];if(preset){for(const k of cat[kind].layers)layers[k]=preset.includes(k);if(p==='contour')step=cat[kind].steps.length;update();return;}if(p==='derived'){for(const k of cat[kind].layers)layers[k]=['skeleton',...derivedLayers].includes(k);step=cat[kind].steps.length;update();return;}for(const k of cat[kind].layers)layers[k]=derivedLayers.includes(k)?false:p==='full'?!['face','ears','stations'].includes(k):(p==='forms'?!['guides','ruler','contours','face','ears','stations'].includes(k):p==='contour'?['head','contours','feet',...(courseLesson?.presentation==='finished'?['face','ears']:[])].includes(k):false);if(p==='contour'&&kind!=='combined')step=cat[kind].steps.length;update();}
+ function select(k){kind=k;focus='whole';zoom=1;$('focus').value=focus;$('zoom').value=zoom;step=k==='combined'?1:cat[k].steps.length;layers=Object.fromEntries(cat[k].layers.map(x=>[x,cat[k].defaultLayers?cat[k].defaultLayers.includes(x):!['contours','face','ears','stations','landmarks',...derivedLayers].includes(x)]));if(k==='proportions'){layers.landmarks=true;step=1;}if(k==='arm'||k==='legs')step=3; if(k==='central')step=9;if(courseLesson)step=1; if(cat[k].layers.includes('contours'))layers.contours=true;build();update();}
+ function build(){const l=cat[kind];$('tabs').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.kind===kind));const field=k=>{const [original,min,max,inc]=BodyControls[k],base=l.controlLabels?.[k]||original,label=studiesOf(kind).some(st=>st.text.legacy.includes(k))?base+' · existing outline only':base;return `<label class="field"><span>${label}<output id="out-${k}"></output></span><input type="range" data-key="${k}" aria-label="${label}" min="${min}" max="${max}" step="${inc}" value="${params[k]}"></label>`};$('controls').innerHTML=BodyControlGroups.map(([name,keys])=>{const active=keys.filter(k=>l.controls.includes(k));return active.length?`<details class="control-group" ${name==='Overall'||kind!=='combined'?'open':''}><summary>${name}</summary>${active.map(field).join('')}</details>`:''}).join('');$('controls').querySelectorAll('input').forEach(i=>i.oninput=()=>{const k=i.dataset.key,v=Number(i.value);if(headKeys[k]){const [name,scale]=headKeys[k];if(!changeHead({[name]:Number((v*scale).toFixed(6))}))i.value=params[k];}else{const next={...params,[k]:v},err=resolves(next);if(err){i.value=params[k];refuse(err);return;}params=next;persistBody();update();}});$('layers').innerHTML=l.layers.map(k=>`<label class="check"><input type="checkbox" data-layer="${k}">${names[k]}</label>`).join('');$('layers').querySelectorAll('input').forEach(i=>i.onchange=()=>{layers[i.dataset.layer]=i.checked;update()});$('step').max=l.steps.length;const hosted=studiesOf(kind);$('derived-study-panel').hidden=!hosted.length;$('derived-preset').hidden=!hosted.length;$('derived-studies').innerHTML=hosted.map(studyPanel).join('');for(const st of hosted){const q=sel=>root.querySelector(`[data-study-id="${st.id}"] ${sel}`);q('select').value=choice[st.id];q('select').onchange=e=>{choice[st.id]=e.target.value;update();};q('button').onclick=()=>{for(const [k,v] of Object.entries(P.defaults(st.parameters)))setStudyInput(st,k,v);build();update();};q('.derived-study-inputs').querySelectorAll('input').forEach(i=>i.oninput=()=>{for(const o of setStudyInput(st,i.dataset.study,Number(i.value)))if(o!==st){const x=root.querySelector(`[data-study-id="${o.id}"] [data-study="${i.dataset.study}"]`);if(x)x.value=i.value;}update();});}}
  // One hosted study's panel: its note on what sets its widths, its view choice (neutral listed first), its inputs and its status.
  function studyPanel(st){const t=st.text,options=st.choices.slice().sort((a,b)=>(a!=='neutral')-(b!=='neutral')).map(o=>`<option value="${o}">${t.choices[o]}</option>`).join(''),fields=Object.entries(P.controls(st.parameters)).map(([k,[label,min,max,inc]])=>`<label class="field"><span>${label}<output data-study-out="${k}"></output></span><input type="range" data-study="${k}" aria-label="${label}" min="${min}" max="${max}" step="${inc}" value="${study[st.id][k]}"></label>`).join('');return `<section class="derived-study" data-study-id="${st.id}"><p class="muted">${t.widths}</p><label class="field"><span>${t.choiceLabel}</span><select aria-label="${t.choiceLabel}">${options}</select></label><div class="derived-study-inputs">${fields}</div><p class="note" role="status" data-study-status></p><button>Reset study inputs</button></section>`;}
  // Each hosted study's view: its choice and its inputs. The lesson's hosting boundary (BodyFigures.hostedViews) resolves the inputs
@@ -2014,7 +2064,7 @@ function mountBodyLesson(root=document,shared=HeadProfile.createStore()){
  function update(){const l=cat[kind];$('title').textContent=l.title;$('step').value=step;$('step').disabled=l.steps.length===1;$('step').parentElement.hidden=l.steps.length===1;$('restart').hidden=l.steps.length===1;$('focus').disabled=kind!=='combined';$('prev').disabled=step===1;$('next').disabled=step===l.steps.length;$('count').textContent=`${step} / ${l.steps.length}`;$('stepTitle').textContent=l.steps[step-1][0];$('note').textContent=l.steps[step-1][1];if(courseLesson){const keys=ArtistCourse.bodyKeys(courseLesson,step);for(const i of $('controls').querySelectorAll('input'))i.closest('.field').hidden=keys!==null&&!keys.includes(i.dataset.key);for(const d of $('controls').querySelectorAll('details'))d.hidden=![...d.querySelectorAll('.field')].some(el=>!el.hidden);$('body-practice').hidden=false;$('body-practice').textContent='Try it · '+ArtistCourse.task(courseLesson,step,step);$('body-bases-panel').hidden=!['proportions','combined'].includes(kind);for(const id of ['body-save-panel','body-head-panel','body-research-panel'])$(id).hidden=kind!=='combined';$('presets').hidden=kind!=='combined'&&step<l.steps.length;$('reset').hidden=kind!=='combined';}for(const i of $('controls').querySelectorAll('input')){const k=i.dataset.key;if(k==='legShare'){showLegShare(i);continue;}if(k==='bodyScale'){showBodyScale(i);continue;}$('out-'+k).textContent=params[k].toFixed(2)}for(const i of $('layers').querySelectorAll('input'))i.checked=!!layers[i.dataset.layer];try{$('drawing').innerHTML=F.render(kind,step,layers,params,studyView());if(studiesOf(kind).length)derivedStudyStatus();const model=G.build(params);applyView(model);$('body-starts').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String((b.dataset.bodyPreset===params.basis&&!['masculine','feminine'].includes(b.dataset.bodyPreset))||(b.dataset.bodyPreset==='stylized'&&params.basis==='anime'))));$('basis-status').textContent=(model.reference?.label||'Legacy imported construction')+' basis · '+model.effectiveHeight.toFixed(2)+' head units'+(model.reference?` tall · leg share ${model.effectiveLegShare.toFixed(2)} · head ${model.headScale.toFixed(2)} × body unit`:'');$('landmark-table').innerHTML=['shoulder','waist','navel','elbow','wrist','hip','crotch','knee','ankle','foot'].map(k=>`<tr><td>${k==='foot'?'Sole':k[0].toUpperCase()+k.slice(1)}</td><td>${((model[k+'Y']-model.headTop)/model.H).toFixed(2)} H</td></tr>`).join('')+`<tr><td>Waist contour anchor span</td><td>${(2*model.waistRX*1.14/model.H).toFixed(2)} H wide</td></tr>`;$('error').textContent=legConstraint(model);showLock(model);}catch(e){$('drawing').innerHTML='';$('error').textContent=e.unresolvable?e.message+' The body keeps its saved values; with the lock on it follows the head, so bring the head back toward its earlier size.':e.message+' — increase total height or reduce torso/neck size.';}}
  function applyView(m){const svg=$('drawing').querySelector('svg');if(!svg)return;const nominal=DiagramView.nominal(svg),fit=DiagramView.bounds(svg,{pad:.06});let [x,y,w,h]=fit;const [nx,ny,nw,nh]=nominal;const fx=Math.min(x,nx),fy=Math.min(y,ny);fullView=[fx,fy,Math.max(x+w,nx+nw)-fx,Math.max(y+h,ny+nh)-fy].join(' ');if(kind==='combined'&&focus!=='whole'){const regions={head:[-2.3*m.head.sx,m.headTop-1.1,4.6*m.head.sx,m.chestTop-m.headTop+1.6],torso:[-m.shoulderHalf-1,m.neckY-.6,2*m.shoulderHalf+2,m.waistY-m.neckY+1.3],pelvis:[-m.pelvisHalf-1,m.waistY-.7,2*m.pelvisHalf+2,m.kneeY-m.waistY+1.4],arms:[-m.shoulderHalf-1.4,m.chestTop-.5,2*m.shoulderHalf+2.8,m.wristY-m.chestTop+1.4],legs:[-m.pelvisHalf-1,m.pelvisY-1.2,2*m.pelvisHalf+2,m.footY-m.pelvisY+1.5]};[x,y,w,h]=regions[focus];}DiagramView.apply(svg,[x,y,w,h],zoom);$('zoom-value').textContent=zoom.toFixed(1)+'×';}
  $('focus').onchange=e=>{focus=e.target.value;zoom=1;$('zoom').value=1;update()};$('zoom').oninput=e=>{zoom=Number(e.target.value);update()};$('fit').onclick=()=>{focus='whole';zoom=1;$('focus').value=focus;$('zoom').value=1;update()};
- $('tabs').innerHTML=Object.entries(cat).map(([k,l])=>`<button data-kind="${k}">${l.title}</button>`).join('');$('tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>select(b.dataset.kind));$('step').oninput=e=>{step=+e.target.value;update()};$('prev').onclick=()=>{step--;update()};$('next').onclick=()=>{step++;update()};$('restart').onclick=()=>{step=1;for(const k of cat[kind].layers)layers[k]=!['face','ears','stations',...derivedLayers].includes(k);update()};$('reset').onclick=()=>{applyBody({})};$('presets').querySelectorAll('button').forEach(b=>b.onclick=()=>setPreset(b.dataset.preset));$('export').onclick=()=>{const svg=$('drawing').querySelector('svg');if(!svg)return;const copy=svg.cloneNode(true);if(fullView)copy.setAttribute('viewBox',fullView);const url=URL.createObjectURL(new Blob([copy.outerHTML],{type:'image/svg+xml'}));const a=document.createElement('a');a.href=url;a.download=`motionlab-${kind}.svg`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};$('load-head').onclick=()=>{const p=HeadProfile.load();if(p)$('profile-status').textContent=changeHead(p)?'Loaded saved head.':'Saved head not loaded; the current head is kept.';else $('profile-status').textContent='No saved head available here. Import JSON instead.';};$('save-head').onclick=()=>{try{$('profile-status').textContent=HeadProfile.save(currentHead())?'Saved head profile.':'Browser storage unavailable; export JSON.';}catch(e){$('profile-status').textContent=e.message;}};$('export-head').onclick=()=>{try{HeadProfile.download(currentHead());}catch(e){$('profile-status').textContent=e.message;}};$('import-head').onchange=async e=>{const input=e.target;try{$('profile-status').textContent=changeHead(HeadProfile.decode(await input.files[0].text()))?'Imported head profile.':'Head profile not imported; the current head is kept.';}catch(err){$('profile-status').textContent=err.message;}input.value='';};$('reset-head').onclick=()=>{if(!changeHead(HeadGeometry.defaults))$('profile-status').textContent='Head not reset; the current head is kept.';};
+ $('tabs').innerHTML=Object.entries(cat).map(([k,l])=>`<button data-kind="${k}">${l.title}</button>`).join('');$('tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>select(b.dataset.kind));$('step').oninput=e=>{step=+e.target.value;update()};$('prev').onclick=()=>{step--;update()};$('next').onclick=()=>{step++;update()};$('restart').onclick=()=>{step=1;for(const k of cat[kind].layers)layers[k]=cat[kind].defaultLayers?cat[kind].defaultLayers.includes(k):!['face','ears','stations',...derivedLayers].includes(k);update()};$('reset').onclick=()=>{applyBody({})};$('presets').querySelectorAll('button').forEach(b=>b.onclick=()=>setPreset(b.dataset.preset));$('export').onclick=()=>{const svg=$('drawing').querySelector('svg');if(!svg)return;const copy=svg.cloneNode(true);if(fullView)copy.setAttribute('viewBox',fullView);const url=URL.createObjectURL(new Blob([copy.outerHTML],{type:'image/svg+xml'}));const a=document.createElement('a');a.href=url;a.download=`motionlab-${kind}.svg`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};$('load-head').onclick=()=>{const p=HeadProfile.load();if(p)$('profile-status').textContent=changeHead(p)?'Loaded saved head.':'Saved head not loaded; the current head is kept.';else $('profile-status').textContent='No saved head available here. Import JSON instead.';};$('save-head').onclick=()=>{try{$('profile-status').textContent=HeadProfile.save(currentHead())?'Saved head profile.':'Browser storage unavailable; export JSON.';}catch(e){$('profile-status').textContent=e.message;}};$('export-head').onclick=()=>{try{HeadProfile.download(currentHead());}catch(e){$('profile-status').textContent=e.message;}};$('import-head').onchange=async e=>{const input=e.target;try{$('profile-status').textContent=changeHead(HeadProfile.decode(await input.files[0].text()))?'Imported head profile.':'Head profile not imported; the current head is kept.';}catch(err){$('profile-status').textContent=err.message;}input.value='';};$('reset-head').onclick=()=>{if(!changeHead(HeadGeometry.defaults))$('profile-status').textContent='Head not reset; the current head is kept.';};
  shared.subscribe((p,saved)=>{applyHead(p);for(const i of $('controls').querySelectorAll('input'))if(headKeys[i.dataset.key])i.value=params[i.dataset.key];update();$('profile-status').textContent=saved?'Synced · saved in this browser.':'Synced in this session · browser storage not confirmed.';});
  $('body-starts').innerHTML=BodyPresetGroups.map(([label,keys])=>`<div style="width:100%"><h4 style="margin:.65em 0 .35em">${label}</h4><div class="buttons">${keys.map(k=>`<button data-body-preset="${k}">${BodyPresets[k].label}</button>`).join('')}</div></div>`).join('');$('body-starts').querySelectorAll('button').forEach(b=>b.onclick=()=>applyBody(BodyPresets[b.dataset.bodyPreset].values));
  $('body-lock').onchange=e=>setLock(e.target.checked);$('export-character').onclick=()=>BodyProfile.download(params,currentHead());$('import-character').onchange=async e=>{const input=e.target;try{const profile=BodyProfile.decode(await input.files[0].text());if(applyBody(profile.body,profile.head)){shared.update(profile.head);$('character-status').textContent='Character imported and synced.';}else $('character-status').textContent='Character not imported; the current character is kept.';}catch(err){$('character-status').textContent=err.message;}input.value='';};
