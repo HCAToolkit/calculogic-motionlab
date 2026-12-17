@@ -55,7 +55,6 @@ const NeckShoulderConstruction=(()=>{
  const inputsOf=(key,st)=>TransitionOperationContract.values(transitions[key].instance,transitions[key].operation,st);
  const runTransition=(key,args)=>transitions[key].operation.implementation(args);
  const limitationText=(key,code,where)=>transitions[key].operation.contract.limitations[code].describe(where);
- const corner=TransitionOperation.tangentCorner;
 
  // 2. Relationships: each hypothesis's candidate contour, from the neck root to the shoulder mass's lateral side.
  function relate(k){
@@ -84,14 +83,11 @@ const NeckShoulderConstruction=(()=>{
   const transition=(()=>{
    const unresolved=[...headProblems],tB=shoulderT(s,st.shoulderAttachment),B=Sh.point(shoulder,tB);
    const neckSide=sideTo(st.neckAttachment),last=neckSide[neckSide.length-1],A=neckSide.length?last.to:ref.neckRoot,shoulderArc=arc('shoulder-arc','shoulder',shoulder,tB,endT,dirOut);
-   const dA=neckSide.length?pieceDir(last,1):pieceDir(head,0),dB=pieceDir({...shoulderArc,sweep:shoulderArc.sweep||dirOut*1e-9},0),K=corner(A,dA,B,dB);
-   let connection,fillet=null;
-   if(!K){unresolved.push(limitationText('transition','tangentsDoNotMeet','of the neck side and the shoulder mass at the attachments'));connection=[line('transition',A,B,'neck–shoulder transition')];}
-   else{const F1=add(A,mul(dA,K.alpha*(1-e))),F2=sub(B,mul(dB,K.beta*(1-e)));
-    fillet=e>1e-12?runTransition('transition',{id:'transition',from:F1,dFrom:dA,to:F2,dTo:dB,curvature:w,relationship:'neck–shoulder transition'}).piece:null;
-    connection=real([line('neck-rail',A,F1,'neck tangent rail'),...(fillet?[fillet]:[]),line('shoulder-rail',F2,B,'shoulder tangent rail')]);}
+   const dA=neckSide.length?pieceDir(last,1):pieceDir(head,0),dB=pieceDir({...shoulderArc,sweep:shoulderArc.sweep||dirOut*1e-9},0);
+   const r=TransitionRails.connect(transitions.transition.operation,{id:'transition',relationship:'neck–shoulder transition',from:A,dFrom:dA,to:B,dTo:dB,extent:e,curvature:w,rails:[{id:'neck-rail',relationship:'neck tangent rail'},{id:'shoulder-rail',relationship:'shoulder tangent rail'}]}),connection=r.pieces,fillet=r.fillet;
+   if(r.limitation)unresolved.push(limitationText('transition',r.limitation,r.limitedAt==='rails'?'of the neck side and the shoulder mass at the attachments':'of the neck side and the shoulder mass at the fillet\'s ends'));
    const pieces=real([...neckSide,...connection,shoulderArc]);
-   return finish('transition',pieces,{neck,shoulder},unresolved,{attachments:{neck:A,shoulder:B},tangents:{neck:{at:A,dir:dA},shoulder:{at:B,dir:dB},corner:K?K.at:null},transitionLength:pathLength(connection),filletLength:fillet?pieceLength(fillet):0,chord:norm(sub(B,A)),crossings:[]});
+   return finish('transition',pieces,{neck,shoulder},unresolved,{attachments:{neck:A,shoulder:B},tangents:{neck:{at:A,dir:dA},shoulder:{at:B,dir:dB},corner:r.corner},transitionLength:pathLength(connection),filletLength:fillet?pieceLength(fillet):0,chord:norm(sub(B,A)),crossings:[]});
   })();
 
   // The trapezius mass's crossings with the neck and shoulder masses, on its upper side: the mass and combination hypotheses' junctions.
