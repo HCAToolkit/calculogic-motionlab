@@ -17,7 +17,7 @@ const LimbStudyResults=(()=>{
   const {construction:k,relations:r}=resolve();let g='';
   // The joints the study actually uses, which follow the resolved joint-radius inputs.
   if(L.derivedJoints){const marks=Object.entries(k.joints).map(([id,j])=>joint(id,j)).join('');if(marks)g+=grp('derivedJoints',marks);}
-  if(step>=2&&L.seated)g+=grp('seated',limb.chain.regions.map(x=>shape(k.masses[x.name])+(k.profiles?.[x.name]||[]).map(f=>shape(f.shape,C.teal,`data-profile-form="${f.id}" stroke-dasharray=".06 .04" stroke-opacity=".6"`)).join('')).join(''));
+  if(step>=2&&L.seated)g+=grp('seated',limb.chain.regions.map(x=>shape(k.masses[x.name])+(k.profiles?.[x.name]||[]).map(f=>shape(f.shape,C.teal,`data-profile-form="${f.id}" stroke-dasharray=".06 .04" stroke-opacity=".6"`)).join('')).join('')+[...new Map(Object.values(k.transitions||{}).flat().map(f=>[f.id,f])).values()].map(f=>shape(f.shape,C.teal,`data-transition-form="${f.id}" stroke-dasharray=".06 .04" stroke-opacity=".6"`)).join(''));
   if(step<3)return g;
   if(r.problems.length){if(L.exterior)g+=grp('exterior',r.problems.map((text,i)=>`<text x="${fmt(note.x)}" y="${fmt(note.y+i*.22)}" font-size=".16" fill="${C.magenta}">${text}</text>`).join(''));return g;}
   const sel=limb.select(r,view.overlap||'neutral');

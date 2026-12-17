@@ -14,31 +14,38 @@
  *   3. select    – which candidates are drawn, for a manually chosen planar overlap order at the elbow.
  * The arm lesson profile forms are geometry inputs to the same belt, never an independently drawn curve. */
 const ArmConstruction=(()=>{
- const L=LimbConstruction,S=ShoulderConstruction,{dot,sub}=PlanarVector;
- const profileKeys=['shoulderCurve','jointSoftness','upperFullness','upperContour','upperTaper','foreFullness','foreContour','foreTaper'];
+ const L=LimbConstruction,S=ShoulderConstruction,{P,dot,sub,mul,norm,unit}=PlanarVector;
+ const inputKeys=['arm','forearm','shoulderCurve','jointSoftness','upperFullness','upperContour','upperTaper','foreFullness','foreContour','foreTaper'];
  const overlapOrders=['upper','forearm','neutral'];
  // Research inputs for the study only (arm-study.knowledge.js); they are not character parameters and are not saved.
  const C=StudyParameterContract,studyDefaults=C.defaults(ArmStudyParameters);
  // The arm's parts, as the shared construction names them.
  const chain={joints:['shoulder','elbow','wrist'],regions:[{name:'upper',massId:'shoulder mass',title:'upper-arm'},{name:'forearm',massId:'forearm mass',title:'forearm'}]};
 
+ // The arm consumes only these character parameters; omitted values follow the single body default definition.
+ const inputs=p=>Object.fromEntries(inputKeys.map(key=>[key,p?.[key]??BodyGeometry.defaults[key]]));
+ const options=opts=>({detailScale:opts.detailScale??1,scaleUnit:opts.scaleUnit??1,detailUnit:opts.detailUnit??opts.scaleUnit??1,study:C.resolve(ArmStudyParameters,opts.study)});
  // 1. Construction: the arm's dimensions.
- function construct(l,p,{detailScale=1,scaleUnit=1,detailUnit=scaleUnit,study={}}={}){
-  p={...BodyGeometry.defaults,...p};
-  const s=C.resolve(ArmStudyParameters,study);
+ const construct=(l,p,opts={})=>build(l,inputs(p),options(opts));
+ function build(l,p,{scaleUnit,detailUnit,study:s}){
   // The shoulder joint and mass are the shared shoulder definition (shoulder-construction.logic.js), applied to this pose.
-  const shoulder=S.joint(l,{detailUnit,shoulderJoint:s.shoulderJoint*p.shoulderCurve}),r={elbow:.20*detailUnit*s.elbowJoint*p.jointSoftness,wrist:.11*detailUnit};
+  const shoulder=S.joint(l,{detailUnit,shoulderJoint:s.shoulderJoint}),r={elbow:.20*detailUnit*s.elbowJoint,wrist:.11*detailUnit};
   // The forearm's default length reaches the distal end of the original oval (.55 of the segment from the elbow centre).
   const k=L.construct({segments:[l.upper,l.fore],joints:[shoulder,{id:'elbow',c:l.elbow,r:r.elbow},{id:'wrist',c:l.wrist,r:r.wrist}],
-   regions:[S.region(l,{...p,arm:p.arm*p.upperContour},shoulder,{scaleUnit,upperLength:s.upperLength}),{name:'forearm',massId:'forearm mass',length:(.55*l.fore.length+r.elbow)*s.foreLength,halfWidth:.32*p.forearm*p.foreContour*scaleUnit}]});
+   regions:[S.region(l,p,shoulder,{scaleUnit,upperLength:s.upperLength}),{name:'forearm',massId:'forearm mass',length:(.55*l.fore.length+r.elbow)*s.foreLength,halfWidth:.32*p.forearm*scaleUnit}]});
   // Fullness and taper are supporting forms in the same hull as the anchored mass, in the segment frame.
   const profiles=Object.fromEntries([['upper',l.upper,'upper'],['forearm',l.fore,'fore']].map(([name,seg,key])=>{
-   const width=k.masses[name].b;
-   return [name,[['fullness',p[key+'Fullness'],width],['taper',.82,width*p[key+'Taper']]].map(([role,t,b])=>({
-    id:name+' '+role,role,shape:{c:seg.at(t),u:seg.u,n:seg.n,a:.08*seg.length,b}
+   const width=k.masses[name].b*p[key+'Contour'];
+   return [name,[['fullness',p[key+'Fullness'],width],['taper',ArmProfileGeometry.taperStation,width*p[key+'Taper']]].map(([role,t,b])=>({
+    id:name+' '+role,role,shape:{c:seg.at(t),u:seg.u,n:seg.n,a:ArmProfileGeometry.stationSemiAxis*seg.length,b}
    }))];
   }));
-  return {study:s,...k,profiles};
+  // Rounding changes a contour relationship, never the joint/mass or their seating. The elbow support is shared by
+  // identity by the two hulls so the common outer arc is one boundary, not a second joint or an overlap.
+  const d=ArmProfileGeometry,shoulderCap={id:'shoulder cap',role:'cap',shape:{c:k.joints.shoulder.c,u:l.upper.u,n:l.upper.n,a:shoulder.r*(1+d.shoulderCapExtent*p.shoulderCurve),b:shoulder.r*d.shoulderCapWidth}};
+  const bend=sub(l.fore.u,l.upper.u),u=norm(bend)>1e-12?unit(bend):l.fore.u;
+  const elbowTransition={id:'elbow transition',role:'transition',shape:{c:sub(k.joints.elbow.c,mul(u,r.elbow*d.elbowTransitionExtent*p.jointSoftness)),u,n:P(u.y,-u.x),a:r.elbow*d.elbowTransitionWidth,b:r.elbow*d.elbowTransitionWidth}};
+  return {study:s,...k,profiles,transitions:{upper:[shoulderCap,elbowTransition],forearm:[elbowTransition]}};
  }
  // The markers are transverse intersections on the traced exterior, not independent contour handles.
  function relate(k){
@@ -67,7 +74,7 @@ const ArmConstruction=(()=>{
  const select=(r,order)=>L.select(r,order,overlapOrders);
  // The last resolved construction is kept, so a visibility change (overlap order, layers) reuses it instead of rebuilding.
  const cached=ResolutionCache.cache(1);
- function resolve(l,p,opts={}){p={...BodyGeometry.defaults,...p};const o={detailScale:opts.detailScale??1,scaleUnit:opts.scaleUnit??1,detailUnit:opts.detailUnit??opts.scaleUnit??1,study:C.resolve(ArmStudyParameters,opts.study)},key=JSON.stringify([l.shoulder,l.elbow,l.wrist,p.arm,p.forearm,...profileKeys.map(k=>p[k]),o]);return cached(key,()=>{const construction=construct(l,p,o);return {construction,relations:relate(construction)};});}
+ function resolve(l,p,opts={}){const x=inputs(p),o=options(opts),key=JSON.stringify([l.shoulder,l.elbow,l.wrist,x,o]);return cached(key,()=>{const construction=build(l,x,o);return {construction,relations:relate(construction)};});}
  function derive(l,p,opts={}){const r=resolve(l,p,opts);return {...r,selection:r.relations.problems.length?null:select(r.relations,opts.overlap||'neutral')};}
  return {overlapOrders,studyDefaults,chain,construct,relate,select,resolve,derive};
 })();
