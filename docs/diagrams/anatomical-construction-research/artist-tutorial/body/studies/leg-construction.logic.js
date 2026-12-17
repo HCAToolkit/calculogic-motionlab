@@ -1,6 +1,7 @@
 /* Construction-derived leg contour, an experiment for #35. Planar, in the coordinates of the standing figure's own legs.
- * The leg owns its meaning: the hip, knee and ankle joints, the thigh and calf masses, their dimensions and the study's
- * research inputs. The geometry is the shared two-segment limb construction in limb-construction.logic.js, the same one
+ * The leg owns its meaning: the knee and ankle joints, the calf mass, their dimensions and the study's research inputs. The
+ * hip joint and the thigh mass are the shared hip definition (hip-construction.logic.js), which the pelvis-and-hip study also
+ * uses. The geometry is the shared two-segment limb construction in limb-construction.logic.js, the same one
  * the arm study uses; nothing here is inherited from the arm's dimensions or anatomy.
  * Construction principle (#37): each mass is anchored by its proximal tip to its joint's proximal boundary, on the segment
  * axis, and extends distally; width and length never move the tip, and containment of the joint is reported, not enforced.
@@ -9,7 +10,7 @@
  * nearly straight, so the knee often has no crease: the exterior is still the resolved contour, and no inner line is made up.
  * The foot stays the existing placeholder. No artistic adjustment is applied. */
 const LegConstruction=(()=>{
- const L=LimbConstruction;
+ const L=LimbConstruction,H=HipConstruction;
  const overlapOrders=['thigh','calf','neutral'];
  // Research inputs for the study only (leg-study.knowledge.js); they are not character parameters and are not saved.
  const C=StudyParameterContract,studyDefaults=C.defaults(LegStudyParameters);
@@ -17,13 +18,14 @@ const LegConstruction=(()=>{
  const chain={joints:['hip','knee','ankle'],regions:[{name:'thigh',massId:'thigh mass',title:'thigh'},{name:'calf',massId:'calf mass',title:'calf'}]};
 
  // 1. Construction: the leg's dimensions. `l` is one side of BodyGeometry.build (hip, knee, ankle, femur, shin) and `m` that
- // build, whose joint radii and mass half-widths are the existing leg's. Default lengths reach the distal ends of the existing
- // thigh and calf ovals (1.10 of the femur and .57 of the shin from their joint centres), as the arm's do for its ovals.
+ // build, whose joint radii and mass half-widths are the existing leg's. The hip joint and the thigh mass are the shared hip
+ // definition (hip-construction.logic.js). The calf's default length reaches the distal end of the existing calf oval (.57 of
+ // the shin from the knee centre), as the thigh's does for its oval.
  function construct(l,m,{study={}}={}){
   const s=C.resolve(LegStudyParameters,study),p=m.p;
-  const r={hip:.23*m.detailUnit*s.hipJoint,knee:m.kneeRadius*s.kneeJoint,ankle:m.ankleRadius};
-  const k=L.construct({segments:[l.femur,l.shin],joints:[{id:'hip',c:l.hip,r:r.hip},{id:'knee',c:l.knee,r:r.knee},{id:'ankle',c:l.ankle,r:r.ankle}],
-   regions:[{name:'thigh',massId:'thigh mass',length:(1.10*l.femur.length+r.hip)*s.thighLength,halfWidth:m.thighRadius*p.thigh},{name:'calf',massId:'calf mass',length:(.57*l.shin.length+r.knee)*s.calfLength,halfWidth:m.calfRadius*p.calf}]});
+  const hip=H.joint(l,{detailUnit:m.detailUnit,hipJoint:s.hipJoint}),r={hip:hip.r,knee:m.kneeRadius*s.kneeJoint,ankle:m.ankleRadius};
+  const k=L.construct({segments:[l.femur,l.shin],joints:[hip,{id:'knee',c:l.knee,r:r.knee},{id:'ankle',c:l.ankle,r:r.ankle}],
+   regions:[H.region(l,m,hip,{thighLength:s.thighLength}),{name:'calf',massId:'calf mass',length:(.57*l.shin.length+r.knee)*s.calfLength,halfWidth:m.calfRadius*p.calf}]});
   return {study:s,...k};
  }
  const relate=k=>L.relate(k,chain);
