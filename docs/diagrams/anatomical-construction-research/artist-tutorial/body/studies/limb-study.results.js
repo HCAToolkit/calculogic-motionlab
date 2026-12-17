@@ -10,14 +10,14 @@ const LimbStudyResults=(()=>{
  // One limb's derived layers. `limb` is the region's construction module, `resolve` resolves this limb with it, and `note`
  // is where a genuine solver failure is written. A valid exterior without an inner crease is drawn like any other. `draw` is the
  // lesson renderer's palette and SVG helpers.
- function render(draw,limb,resolve,note,step,L,view,stationLayer=null){
+ function render(draw,limb,resolve,note,step,L,view,{stationLayer=null,transitionGuide=()=>true}={}){
   const {C,fmt,pt,grp,shape,joint}=draw,segmentMark=CandidatePresentation.pieceMark;
   // The derived study is opt-in: with none of its layers visible, nothing is resolved.
   if(!layers.some(n=>L[n])&&!(stationLayer&&L[stationLayer]))return '';
   const {construction:k,relations:r}=resolve();let g='';
   // The joints the study actually uses, which follow the resolved joint-radius inputs.
   if(L.derivedJoints){const marks=Object.entries(k.joints).map(([id,j])=>joint(id,j)).join('');if(marks)g+=grp('derivedJoints',marks);}
-  if(step>=2&&L.seated)g+=grp('seated',limb.chain.regions.map(x=>shape(k.masses[x.name])+(k.profiles?.[x.name]||[]).map(f=>shape(f.shape,C.teal,`data-profile-form="${f.id}" stroke-dasharray=".06 .04" stroke-opacity=".6"`)).join('')).join('')+[...new Map(Object.values(k.transitions||{}).flat().map(f=>[f.id,f])).values()].map(f=>shape(f.shape,C.teal,`data-transition-form="${f.id}" stroke-dasharray=".06 .04" stroke-opacity=".6"`)).join(''));
+  if(step>=2&&L.seated)g+=grp('seated',limb.chain.regions.map(x=>shape(k.masses[x.name])+(k.profiles?.[x.name]||[]).map(f=>shape(f.shape,C.teal,`data-profile-form="${f.id}" stroke-dasharray=".06 .04" stroke-opacity=".6"`)).join('')).join('')+[...new Map(Object.values(k.transitions||{}).flat().map(f=>[f.id,f])).values()].filter(transitionGuide).map(f=>shape(f.shape,C.teal,`data-transition-form="${f.id}" stroke-dasharray=".06 .04" stroke-opacity=".6"`)).join(''));
   if(step<3)return g;
   if(r.problems.length){if(L.exterior)g+=grp('exterior',r.problems.map((text,i)=>`<text x="${fmt(note.x)}" y="${fmt(note.y+i*.22)}" font-size=".16" fill="${C.magenta}">${text}</text>`).join(''));return g;}
   const sel=limb.select(r,view.overlap||'neutral');
@@ -39,7 +39,7 @@ const ArmStudy=(()=>{
  const G=BodyGeometry,A=ArmConstruction,opts=(m,study)=>({detailScale:m.detailScale,scaleUnit:m.scaleUnit,detailUnit:m.detailUnit,study});
  return {id:'arm',text:ArmStudyText,parameters:ArmStudyParameters,choices:A.overlapOrders,choiceKey:'overlap',defaultChoice:'upper',layers:[...LimbStudyResults.layers,'armStations'],layerNames:{...LimbStudyResults.layerNames,armStations:'Contour fullness and taper points (derived)'},report:LimbStudyResults.report,
   resolve:(m,s)=>[A.resolve(G.armStudy(m.p),m.p,opts(m,s))],
-  render:(draw,m,step,L,view)=>{const l=G.armStudy(m.p);return LimbStudyResults.render(draw,A,()=>A.resolve(l,m.p,opts(m,view.study)),G.P(l.shoulder.x-1.1,-.45),step,L,view,'armStations');}};
+  render:(draw,m,step,L,view)=>{const l=G.armStudy(m.p);return LimbStudyResults.render(draw,A,()=>A.resolve(l,m.p,opts(m,view.study)),G.P(l.shoulder.x-1.1,-.45),step,L,view,{stationLayer:'armStations',transitionGuide:f=>f.role==='transition'});}};
 })();
 const LegStudy=(()=>{
  const G=BodyGeometry,Lg=LegConstruction;
