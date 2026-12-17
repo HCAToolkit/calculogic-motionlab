@@ -236,6 +236,17 @@ test('version 2 browser entries migrate once to version 3; older entries are kep
 // #58 review (36fc604), R1 and R2. The page code has no DOM test harness here: these check the construction contract and the routing in the
 // page source; the operations themselves are exercised in the browser (see the PR's verification notes).
 const pageSource=readFileSync(new URL('body.build.js',import.meta.url),'utf8');
+test('legacy-control guidance follows the same hosted definitions as control labels, not every derived study',()=>{
+ const template=readFileSync(new URL('template.html',import.meta.url),'utf8');
+ assert.match(template,/<span id="legacy-control-note" hidden>Controls marked/);
+ assert.match(pageSource,/legacyKeys=new Set\(hosted\.flatMap\(st=>st\.text\.legacy\)\)/);
+ assert.match(pageSource,/label=legacyKeys\.has\(k\)\?base\+' · existing outline only':base/);
+ assert.match(pageSource,/\$\('legacy-control-note'\)\.hidden=!l\.controls\.some\(k=>legacyKeys\.has\(k\)\)/);
+ for(const [kind,expected] of [['arm',false],['central',true],['legs',true],['combined',false],['proportions',false]]){
+  const keys=new Set(F.studies(kind).flatMap(st=>st.text.legacy));
+  assert.equal(cat[kind].controls.some(k=>keys.has(k)),expected,kind);
+ }
+});
 test('the legacy imported construction ignores the body unit, so its control is shown as unavailable and the stored value is kept',()=>{const opts=kind=>Object.fromEntries(cat[kind].layers.map(n=>[n,true]));for(const kind of ['combined','legs','arm']){const at=bodyScale=>F.render(kind,cat[kind].steps.length,opts(kind),{...G.defaults,basis:'original',height:6.1,bodyScale});assert.equal(at(.4),at(1.8),kind);}
  assert.equal(Profile.normalize({basis:'original',bodyScale:1.8}).bodyScale,1.8);
  assert.match(pageSource,/function showBodyScale\(i\)\{const legacy=params\.basis==='original';i\.disabled=legacy;if\(legacy\)\{\$\('out-bodyScale'\)\.textContent='not available for the legacy imported construction';return;\}/);});
