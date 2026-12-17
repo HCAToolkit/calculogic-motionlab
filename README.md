@@ -109,6 +109,45 @@ The bridge accepts connections only from the app's page in your browser. It does
 - **Replay clip…:** pick a clip folder. Its frames run through perception again with their original timestamps. No frames are dropped, and tracking state resets first, so every replay sees the same input.
 - **Delegate:** GPU is faster. CPU is more repeatable between replays.
 
+## Performance troubleshooting
+
+Use this if recording or tracking becomes noticeably slower than usual, for example when the status line shows frames left out of a clip, or the fingers in Warudo update less smoothly. Do it **before** restarting the computer or closing applications, because those steps erase the conditions you need to record. The evidence is compared with the healthy and degraded baseline records in `docs/ARCHITECTURE.md` ("Performance baseline records" under the performance investigation).
+
+**1. Record a short clip while the problem is happening.** Keep everything else as it is. Keep MotionLab visible with its tab active, use the same camera and inference settings, and record for 20–30 seconds (**Record clip…**). The clip's `manifest.json` already records the configuration and each frame's timings, so nothing else needs to be set.
+
+**2. Write down the conditions:**
+- the number of open browser tabs;
+- whether Warudo, OBS and the VMC bridge (`npm run bridge`) are running, and whether OBS is recording or streaming;
+- whether MotionLab stayed visible throughout;
+- anything else you notice, for example the computer being slow to open folders.
+
+For each, say whether you checked it or are estimating. Write "unknown" for anything you don't know rather than guessing.
+
+**3. Record the MotionLab version.** In the MotionLab folder, run this without pulling or switching branches first, so it shows the version that was running:
+
+```powershell
+git rev-parse HEAD
+```
+
+**4. Take a system snapshot.** In Windows PowerShell, run this. It only reads information and changes nothing:
+
+```powershell
+$os = Get-CimInstance Win32_OperatingSystem
+Get-Date
+(New-TimeSpan -Start $os.LastBootUpTime -End (Get-Date)).ToString()
+$os | Select-Object TotalVisibleMemorySize, FreePhysicalMemory
+Get-Process |
+    Sort-Object WorkingSet64 -Descending |
+    Select-Object -First 15 ProcessName,
+        @{Name="RAM_MB";Expression={[math]::Round($_.WorkingSet64 / 1MB, 1)}}
+```
+
+It prints the date and time, how long the computer has been running since its last restart, total and free memory in KB, and the 15 processes using the most memory. Process working sets overlap, so their sum isn't exclusive memory use.
+
+**5. Check Task Manager** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Esc</kbd>), on the **Performance** tab. Write down the CPU, memory, disk and GPU utilization, and the GPU's dedicated memory in use. On the **Processes** tab, sort by CPU, then by GPU, and note the top few.
+
+**6. Keep the evidence local.** The clip, the PowerShell output and any screenshots stay on your computer: clips contain camera frames and landmark data, and the system output names your processes and may include your user name. Share them for analysis only as you choose. Only reviewed, non-identifying measurements go into the repository, each marked as recorded, derived, reported, estimate or unknown (see "Performance baseline records" in `docs/ARCHITECTURE.md`).
+
 ## Clip format (v2)
 
 ```
