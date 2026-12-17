@@ -125,6 +125,16 @@ The stages are:
 - **Not applied yet.** No artistic adjustment is applied: this is the unmodified derived baseline. Fullness, taper, softness and intentional departures are deferred until the geometry is approved.
 - **Not yet built:** in-lesson interactive previews, other regions, overlap inferred from a pose, or a general contour engine.
 
+### Arm lesson adoption (implementation contract)
+
+The Arm forms lesson replaces the legacy shoulder/forearm ovals, joint guides and connecting curves with its derived construction. The combined character and other lessons retain their existing renderers and the saved character schema stays unchanged. This is a scoped adoption of the arm study, not the integration of all regions (#51, #52).
+
+- The skeleton supplies the three unchanged joint centres. The study draws the joint shapes, anchored masses and the one resolved exterior; the ordinary guide and contour presets select these layers. Fullness/taper markers use the derived exterior, not the legacy cubic stations.
+- The arm region owns a profile made from its joint-anchored ellipse and two additional elliptical support forms along its segment. The contour-width factor multiplies the mass width, so the displayed mass and the outline use the same dimension. The fullness support is centred at the chosen segment fraction and has that width; the distal support is centred at 82% with the taper fraction of the width. Their longitudinal semi-axes are 8% of segment length. These are construction forms, not separate outlines. The common belt hull uses all the forms; it may bridge over a support or another joint, so the selected exterior's width at a station is a derived result, not an independent displacement. The displayed station points are intersections of the resolved exterior with the station's transverse line.
+- Shoulder roundness scales the shoulder joint radius and elbow rounding (the former joint softness control) scales the elbow joint radius, without moving either centre. The research radius inputs multiply the same radii. These are explicit planar cap/transition approximations, not a free smoothing of the resolved line. The other lessons retain their former control meanings until their adoption.
+- The shared limb solver accepts an optional list of named support forms for each region; it derives the same tangents, retained arcs and union, and the study draws those same forms. The arm supplies its own profile parameters and owns the station calculation. The leg supplies no additional forms. Layer and overlap selection never change geometry.
+- Acceptance: every exposed arm proportion control changes the derived exterior across its slider range; width, fullness, taper and radius controls preserve joint centres. All arm presets and stages show only derived masses/contours; the old layer flags cannot draw the old arm. Other lessons retain their snapshot and saved dimensions.
+
 ## Construction-derived leg study (experimental, #35)
 
 An opt-in study in the Pelvis and leg forms lesson that builds each leg's outline from the same construction as the arm, with the leg's own definitions. The pelvis, buttocks, existing thigh and calf ovals, connecting contours, contour stations, feet and saved characters are unchanged, and the new layers start hidden. Both legs are drawn; each is resolved on its own.
