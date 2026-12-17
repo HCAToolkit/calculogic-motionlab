@@ -12,9 +12,10 @@ const TransitionOperation=(()=>{
  // When the tangents do not meet ahead of it, this construction cannot connect them tangentially; that is a limitation of the
  // conic, not a proof that no tangent curve exists. The chord is returned with the limitation code.
  // It is called with its contract's execution inputs only (transition-operation.contracts.js); anything else is refused, so an
- // input the region interprets, such as the extent, cannot reach it.
+ // input the region interprets, such as the extent, cannot reach it, and an input it consumes, such as the curvature, must lie in
+ // its domain, judged by the study parameter contract's rule for that domain kind.
  const contract=TransitionOperationContract.operations.tangentFillet;
- function tangentFillet(args){const refused=TransitionOperationContract.executionProblems(contract,args);if(refused.length)throw Error(`Tangent fillet: ${refused.join(' ')}`);
+ function tangentFillet(args){const refused=TransitionOperationContract.executionProblems(contract,args,StudyParameterContract.domainRefusal);if(refused.length)throw Error(`Tangent fillet: ${refused.join(' ')}`);
   const {id,from,dFrom,to,dTo,curvature,relationship}=args,k=tangentCorner(from,dFrom,to,dTo);if(!k)return {piece:line(id,from,to,relationship),control:null,limitation:'tangentsDoNotMeet'};return {piece:curvature>0?conic(id,from,k.at,to,curvature,relationship):line(id,from,to,relationship),control:k.at,limitation:null};}
  return {tangentCorner,tangentFillet};
 })();

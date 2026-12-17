@@ -1,9 +1,13 @@
 /* Construction paths shared by the regional construction modules (#35, #51). Planar.
  * A piece is a line (from, to), an arc on a shape (t0 and a signed sweep of the shape's parameter) or a conic (a rational
  * quadratic from, control, to with weight w ≥ 0, in standard form: its end weights are 1). Every piece is evaluated at s in
- * [0, 1] from its start to its end, has an exact direction there, can be cut, reversed and measured; each kind implements all
- * four, and a piece of any other kind is refused, never treated as one of these. A path is an ordered list of pieces; lengths
- * are measured along the curve, so a position at a given length on an ellipse arc is found on the arc, not by its parameter.
+ * [0, 1] from its start to its end, has an exact direction there, can be cut and reversed exactly, and has a length; each kind
+ * implements evaluation, direction, cutting and reversal. A path is an ordered list of pieces. Every operation here that takes
+ * pieces, including the ones that read only their ends (gaps, real, trimming by nothing), accepts only these three kinds and
+ * refuses any other, never treating it as one of these; only `turn`, which takes two directions, reads no piece.
+ * Lengths are numerical approximations along the curve, not exact: a piece's length is that of a 64-segment polyline through
+ * its points, and a position at a given length is found by bisection on that approximation. They follow the curve, so a
+ * position at a given length on an ellipse arc is found on the arc, not by its parameter.
  * Cutting keeps the curve exactly. The part of a piece between s0 and s1 starts at pieceAt(s0) and ends at pieceAt(s1); a line's
  * or an arc's own s is a linear rescaling of the original's, but a cut conic is put back in standard form, which reparametrizes
  * it, so its own s is not (its points, directions and length are those of the original between s0 and s1).
@@ -42,31 +46,33 @@ const ConstructionPath=(()=>{
    cut:(q,s0,s1)=>({...q,t0:q.t0+s0*q.sweep,sweep:(s1-s0)*q.sweep,from:kinds.arc.at(q,s0),to:kinds.arc.at(q,s1)}),reverse:q=>({...q,t0:q.t0+q.sweep,sweep:-q.sweep,from:q.to,to:q.from})},
   conic:{at:conicAt,dir:conicDir,cut:subConic,reverse:q=>({...q,from:q.to,to:q.from})}};
  const kindOf=q=>{const k=Object.hasOwn(kinds,q?.kind)?kinds[q.kind]:null;if(!k)throw Error(`Piece ${q?.id} is of kind ${q?.kind}, not a line, an arc or a conic.`);return k;};
+ // Every piece of a path is of a known kind, or the path is refused.
+ const known=ps=>{for(const q of ps)kindOf(q);return ps;};
  const pieceAt=(q,s)=>kindOf(q).at(q,s);
  const pieceDir=(q,s)=>kindOf(q).dir(q,s);
  // The part of a piece from s0 to s1.
  const subPiece=(q,s0,s1)=>kindOf(q).cut(q,s0,s1);
  const reversed=q=>kindOf(q).reverse(q);
 
- // Lengths.
+ // Lengths: numerical approximations (a 64-segment polyline), not exact measurements.
  const pieceLength=q=>{let n=0;for(let k=0;k<64;k++)n+=norm(sub(pieceAt(q,(k+1)/64),pieceAt(q,k/64)));return n;};
- const pathLength=ps=>ps.reduce((n,q)=>n+pieceLength(q),0);
- // The position s on a piece at length d from its start, by bisection on the measured length.
+ const pathLength=ps=>known(ps).reduce((n,q)=>n+pieceLength(q),0);
+ // The position s on a piece at length d from its start, by bisection on the approximated length.
  const atLength=(q,d)=>{const total=pieceLength(q);if(d<=0)return 0;if(d>=total)return 1;let lo=0,hi=1;for(let it=0;it<40;it++){const mid=(lo+hi)/2;if(pieceLength(subPiece(q,0,mid))<d)lo=mid;else hi=mid;}return (lo+hi)/2;};
  // A path without its last (or first) d of length.
- const trimEnd=(ps,d)=>{const out=[...ps];while(out.length&&d>1e-12){const q=out.pop(),n=pieceLength(q);if(d<n-1e-12){out.push(subPiece(q,0,atLength(q,n-d)));d=0;}else d-=n;}return out;};
- const trimStart=(ps,d)=>{const out=[...ps];while(out.length&&d>1e-12){const q=out.shift(),n=pieceLength(q);if(d<n-1e-12){out.unshift(subPiece(q,atLength(q,d),1));d=0;}else d-=n;}return out;};
+ const trimEnd=(ps,d)=>{const out=[...known(ps)];while(out.length&&d>1e-12){const q=out.pop(),n=pieceLength(q);if(d<n-1e-12){out.push(subPiece(q,0,atLength(q,n-d)));d=0;}else d-=n;}return out;};
+ const trimStart=(ps,d)=>{const out=[...known(ps)];while(out.length&&d>1e-12){const q=out.shift(),n=pieceLength(q);if(d<n-1e-12){out.unshift(subPiece(q,atLength(q,d),1));d=0;}else d-=n;}return out;};
  // The pieces of a path that have extent: an arc with a sweep, a line or conic whose ends differ.
- const real=ps=>ps.filter(q=>q.kind==='arc'?Math.abs(q.sweep)>1e-12:norm(sub(q.to,q.from))>1e-12);
+ const real=ps=>known(ps).filter(q=>q.kind==='arc'?Math.abs(q.sweep)>1e-12:norm(sub(q.to,q.from))>1e-12);
 
  // Joins and turns.
  // The signed turn, in degrees, from direction a to direction b.
  const turn=(a,b)=>Math.atan2(cross(a,b),dot(a,b))*180/Math.PI;
  const joinTurn=(q,next)=>({at:q.to,between:[q.id,next.id],turn:turn(pieceDir(q,1),pieceDir(next,0))});
- const openPathTurns=pieces=>pieces.slice(0,-1).map((q,i)=>joinTurn(q,pieces[i+1]));
- const closedContourTurns=pieces=>pieces.map((q,i)=>joinTurn(q,pieces[(i+1)%pieces.length]));
+ const openPathTurns=pieces=>known(pieces).slice(0,-1).map((q,i)=>joinTurn(q,pieces[i+1]));
+ const closedContourTurns=pieces=>known(pieces).map((q,i)=>joinTurn(q,pieces[(i+1)%pieces.length]));
  // Consecutive pieces of an open path whose ends do not meet, in words.
- const gaps=pieces=>{const out=[];for(let i=1;i<pieces.length;i++)if(norm(sub(pieces[i-1].to,pieces[i].from))>1e-6)out.push(`${pieces[i-1].id} and ${pieces[i].id} do not meet.`);return out;};
+ const gaps=pieces=>{known(pieces);const out=[];for(let i=1;i<pieces.length;i++)if(norm(sub(pieces[i-1].to,pieces[i].from))>1e-6)out.push(`${pieces[i-1].id} and ${pieces[i].id} do not meet.`);return out;};
 
  return {pieceKinds:Object.keys(kinds),line,arc,conic,arcBetween,pieceAt,pieceDir,subPiece,reversed,pieceLength,pathLength,atLength,trimEnd,trimStart,real,turn,openPathTurns,closedContourTurns,gaps};
 })();

@@ -16,8 +16,11 @@ const StudyParameterContract=(()=>{
   unitInterval:{finiteFirst:true,accepts:v=>v>=0&&v<=1,refusal:'must be between 0 and 1.'},
   nonNegative:{finiteFirst:true,accepts:v=>v>=0,refusal:'must not be negative.'}};
  const kindOf=d=>{const k=domainKinds[d.domain?.kind];if(!k)throw Error(`Study input ${d.key} has no known domain.`);return k;};
+ // Why a value is outside a domain, as a predicate ('must not be negative.'), or null when it is inside. This is the one rule
+ // for each domain kind: study validation and an operation's execution boundary both use it.
+ function domainRefusal(domain,v){const k=domainKinds[domain?.kind];if(!k)throw Error(`No domain kind ${domain?.kind}.`);if(k.finiteFirst&&!Number.isFinite(v))return 'must be a finite number.';return k.accepts(v)?null:k.refusal;}
  // Why a value is outside a definition's domain, or null when it is inside.
- function refusal(d,v){const k=kindOf(d);if(k.finiteFirst&&!Number.isFinite(v))return `Study input ${d.key} must be a finite number.`;return k.accepts(v)?null:`Study input ${d.key} ${k.refusal}`;}
+ function refusal(d,v){kindOf(d);const why=domainRefusal(d.domain,v);return why&&`Study input ${d.key} ${why}`;}
  const defaults=defs=>Object.fromEntries(defs.map(d=>[d.key,d.default]));
  // The study's values: each defined input, supplied or its default, in definition order, checked in that order. An input the
  // study does not define is not read, so it is left out rather than carried unvalidated.
@@ -54,6 +57,6 @@ const StudyParameterContract=(()=>{
   return out;}
  // Definitions in force: a list with any problem is refused where it is defined, so no study runs on an unenforced definition.
  function define(defs){const out=problems(defs);if(out.length)throw Error(out.join(' '));return defs;}
- return {domainKinds:Object.keys(domainKinds),defaults,refusal,resolve,controls,problems,domainProblems,presentationProblems,define};
+ return {domainKinds:Object.keys(domainKinds),domainRefusal,defaults,refusal,resolve,controls,problems,domainProblems,presentationProblems,define};
 })();
 if(typeof module!=='undefined')module.exports=StudyParameterContract;

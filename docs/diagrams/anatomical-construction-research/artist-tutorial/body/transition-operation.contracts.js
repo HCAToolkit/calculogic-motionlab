@@ -90,12 +90,14 @@ const TransitionOperationContract=(()=>{
  const values=(instance,definition,studyValues)=>Object.fromEntries(Object.keys(definition.contract.configuration).map(input=>[input,studyValues[parameterKey(instance.key,input)]]));
 
  // Problems of a call to an implementation: an input the contract does not pass (a region-consumed input such as an extent among
- // them), a missing input, or a value of the wrong type. Configuration inputs arrive already validated by their study.
- function executionProblems(contract,args){if(!isRecord(args))return ['An operation is called with named inputs.'];const allowed=executionInputs(contract),out=[];
+ // them), a missing input, a value of the wrong type, or a configuration input outside its mathematical domain. Domains are judged
+ // by `domainRefusal`, which the caller supplies (the study parameter contract's), so each domain kind has one rule and this module
+ // still depends on nothing; a call cannot be checked without it.
+ function executionProblems(contract,args,domainRefusal){if(typeof domainRefusal!=='function')throw Error('An execution check needs the domain rule (StudyParameterContract.domainRefusal).');if(!isRecord(args))return ['An operation is called with named inputs.'];const allowed=executionInputs(contract),out=[];
   for(const k of Object.keys(args))if(!allowed.includes(k))out.push(Object.hasOwn(contract.configuration,k)?`${k} is interpreted by the region and is not passed to the operation.`:`${k} is not an input of the operation.`);
   for(const k of allowed)if(!Object.hasOwn(args,k))out.push(`The operation needs ${k}.`);
   for(const group of fields.execution)for(const [k,f] of Object.entries(contract.execution[group]))if(Object.hasOwn(args,k)&&!types[f.type](args[k]))out.push(`${k} must be a ${f.type==='text'?'non-empty text':f.type==='direction'?'finite, non-zero direction':'finite point'}.`);
-  for(const [k,c] of Object.entries(contract.configuration))if(c.consumer==='execution'&&Object.hasOwn(args,k)&&!Number.isFinite(args[k]))out.push(`${k} must be a finite number.`);
+  for(const [k,c] of Object.entries(contract.configuration))if(c.consumer==='execution'&&Object.hasOwn(args,k)){const why=domainRefusal(c.domain,args[k]);if(why)out.push(`${k} ${why}`);}
   return out;}
  // Problems of a result: exactly the contract's fields, and a limitation that is null or one of its codes.
  function resultProblems(contract,result){if(!isRecord(result))return ['An operation returns named results.'];const names=Object.keys(contract.result),out=[];
