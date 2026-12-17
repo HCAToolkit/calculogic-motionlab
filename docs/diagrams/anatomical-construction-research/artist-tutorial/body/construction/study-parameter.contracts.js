@@ -25,6 +25,16 @@ const StudyParameterContract=(()=>{
  // The study's values: each defined input, supplied or its default, in definition order, checked in that order. An input the
  // study does not define is not read, so it is left out rather than carried unvalidated.
  function resolve(defs,supplied={}){const values=Object.fromEntries(defs.map(d=>[d.key,Object.hasOwn(supplied,d.key)?supplied[d.key]:d.default]));for(const d of defs){const why=refusal(d,values[d.key]);if(why)throw Error(why);}return values;}
+ // Studies hosted together. A definition (the same object) that more than one of them lists describes one construction, so it
+ // holds one value: the value supplied for it, the same wherever it is supplied, or its default where none is. Each entry is
+ // {id, parameters, supplied}; the result is each entry's supplied values with every shared input set to its one value. Different
+ // supplied values for one shared input are refused, naming the studies and their values. A study evaluated on its own is not
+ // hosted, and keeps whatever it is given.
+ function host(entries){const users=new Map();for(const e of entries)for(const d of e.parameters){if(!users.has(d))users.set(d,[]);users.get(d).push(e);}
+  const shared=new Map();for(const [d,list] of users){if(list.length<2)continue;const given=list.filter(e=>Object.hasOwn(e.supplied||{},d.key)),values=[...new Set(given.map(e=>e.supplied[d.key]))];
+   if(values.length>1)throw Error(`Study input ${d.key} is shared by ${list.map(e=>e.id).join(' and ')}, which were given different values (${given.map(e=>`${e.id} ${e.supplied[d.key]}`).join(', ')}).`);
+   shared.set(d,values.length?values[0]:d.default);}
+  return entries.map(e=>({...(e.supplied||{}),...Object.fromEntries(e.parameters.filter(d=>shared.has(d)).map(d=>[d.key,shared.get(d)]))}));}
  // The panel's controls, keyed by input: [label, min, max, step].
  const controls=defs=>Object.fromEntries(defs.map(d=>[d.key,[d.control.label,d.control.min,d.control.max,d.control.step]]));
 
@@ -57,6 +67,6 @@ const StudyParameterContract=(()=>{
   return out;}
  // Definitions in force: a list with any problem is refused where it is defined, so no study runs on an unenforced definition.
  function define(defs){const out=problems(defs);if(out.length)throw Error(out.join(' '));return defs;}
- return {domainKinds:Object.keys(domainKinds),domainRefusal,defaults,refusal,resolve,controls,problems,domainProblems,presentationProblems,define};
+ return {domainKinds:Object.keys(domainKinds),domainRefusal,defaults,refusal,resolve,host,controls,problems,domainProblems,presentationProblems,define};
 })();
 if(typeof module!=='undefined')module.exports=StudyParameterContract;

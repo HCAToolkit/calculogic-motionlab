@@ -634,3 +634,24 @@ test('the rail-based transition is shared by both regional studies and carries t
  const n=neck(1e-10),p=pelvis(1e-10);assert.equal(n.resolved,false);assert.match(n.unresolved.join(' '),/neck side and the shoulder mass at the fillet's ends do not meet/);
  assert.equal(p.candidates.transition.resolved,false);assert.match(p.candidates.transition.unresolved.join(' '),/pelvic boundary and the thigh mass at the fillet's ends/);
  assert.equal(p.crotch.resolved,false);assert.match(p.crotch.unresolved.join(' '),/crotch and the thigh mass's medial side at the fillet's ends/);});
+// Review of PR #67, R1: inputs that hosted studies share hold one value at the lesson's hosting boundary, not only in the page.
+test('studies hosted together hold one value for each shared input, and the shared hip joint is drawn once',()=>{
+ const SP=vm.runInContext('StudyParameterContract',ctx),L={derivedJoints:true,hipMasses:true,exterior:true},m=G.build(),du=m.detailUnit;
+ const view=(leg,pelvis)=>({studies:{leg:{overlap:'neutral',study:leg},pelvisHip:{hypothesis:'neutral',study:pelvis}}});
+ const hips=svg=>[...svg.matchAll(/<circle data-joint="hip"[^>]* r="([^"]+)"/g)].map(x=>Number(x[1]));
+ // Conflicting values supplied for one shared input are refused by the renderer, naming both studies and both values.
+ assert.throws(()=>F.render('legs',3,L,G.defaults,view({hipJoint:1.4},{hipJoint:.6})),/Study input hipJoint is shared by leg and pelvisHip, which were given different values \(leg 1\.4, pelvisHip 0\.6\)/);
+ assert.throws(()=>F.render('legs',3,L,G.defaults,view({thighLength:1.2},{thighLength:.8})),/thighLength is shared by leg and pelvisHip/);
+ // A value supplied for one study is the value for both: one hip joint per side, at that radius, and the pelvis study builds on it.
+ for(const [leg,pelvis] of [[{hipJoint:1.4},{}],[{},{hipJoint:1.4}],[{hipJoint:1.4},{hipJoint:1.4}]]){const svg=F.render('legs',3,L,G.defaults,view(leg,pelvis));assert.deepEqual(hips(svg).join(),[.23*du*1.4,.23*du*1.4].map(r=>Number(r.toFixed(5))).join());
+  const hosted=F.hostedViews('legs',view(leg,pelvis));assert.deepEqual(hosted.map(h=>h.study.id).join(),'leg,pelvisHip');for(const h of hosted){assert.equal(h.view.study.hipJoint,1.4);assert.equal(h.view.study.thighLength,1);}
+  const [k]=PHS.resolve(m,hosted[1].view.study);close(k.construction.joints.hip.r,.23*du*1.4);}
+ // Inputs that are not shared stay each study's own, and nothing is shared outside a lesson that hosts the studies together.
+ const own=F.hostedViews('legs',view({kneeJoint:1.3},{crotchExtent:.5}));assert.equal(own[0].view.study.kneeJoint,1.3);assert.equal(own[1].view.study.crotchExtent,.5);assert.equal(Object.hasOwn(own[1].view.study,'kneeJoint'),false);
+ assert.deepEqual(plain(SP.host([{id:'a',parameters:[{key:'x',default:1}],supplied:{x:2}}])),[{x:2}]);
+ // Each study evaluated on its own still takes its own values.
+ close(PHS.resolve(m,{hipJoint:.6})[0].construction.joints.hip.r,.23*du*.6);close(F.studies('legs')[0].resolve(m,{hipJoint:1.4})[0].construction.joints.hip.r,.23*du*1.4);
+ // At the defaults the hip joint is drawn once per side, not once per study; the leg study's knee and ankle are unchanged.
+ const svg=F.render('legs',3,L,G.defaults,view({},{}));assert.equal(hips(svg).length,2);assert.equal((svg.match(/<circle data-joint=/g)||[]).length,6);
+ // The pelvis study alone in a view (as when rendered for itself) still draws its hip joints.
+ const alone=PHS.render({...{C:{blue:'b',teal:'t',ink:'i',magenta:'m',gold:'g'}},fmt:v=>Number(v.toFixed(5)),pt:p=>`${p.x} ${p.y}`,grp:(id,c)=>`<g data-layer="${id}">${c}</g>`,shape:()=>'',joint:(id,j)=>`<circle data-joint="${id}" r="${j.r}"/>`},m,3,{derivedJoints:true},{study:{}});assert.equal((alone.match(/data-joint="hip"/g)||[]).length,2);});

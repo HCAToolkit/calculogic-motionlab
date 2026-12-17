@@ -11,12 +11,12 @@ const LimbStudyResults=(()=>{
  // is where a genuine solver failure is written. A valid exterior without an inner crease is drawn like any other. `draw` is the
  // lesson renderer's palette and SVG helpers.
  function render(draw,limb,resolve,note,step,L,view){
-  const {C,fmt,pt,grp,shape}=draw,segmentMark=CandidatePresentation.pieceMark;
+  const {C,fmt,pt,grp,shape,joint}=draw,segmentMark=CandidatePresentation.pieceMark;
   // The derived study is opt-in: with none of its layers visible, nothing is resolved.
   if(!layers.some(n=>L[n]))return '';
   const {construction:k,relations:r}=resolve();let g='';
   // The joints the study actually uses, which follow the study's joint-radius inputs; the original Joint references are unchanged.
-  if(L.derivedJoints)g+=grp('derivedJoints',Object.entries(k.joints).map(([id,j])=>`<circle data-joint="${id}" cx="${fmt(j.c.x)}" cy="${fmt(j.c.y)}" r="${fmt(j.r)}" fill="none" stroke="${C.blue}" stroke-width=".025" stroke-dasharray=".06 .04"/>`).join(''));
+  if(L.derivedJoints){const marks=Object.entries(k.joints).map(([id,j])=>joint(id,j)).join('');if(marks)g+=grp('derivedJoints',marks);}
   if(step>=2&&L.seated)g+=grp('seated',limb.chain.regions.map(x=>shape(k.masses[x.name])).join(''));
   if(step<3)return g;
   if(r.problems.length){if(L.exterior)g+=grp('exterior',r.problems.map((text,i)=>`<text x="${fmt(note.x)}" y="${fmt(note.y+i*.22)}" font-size=".16" fill="${C.magenta}">${text}</text>`).join(''));return g;}

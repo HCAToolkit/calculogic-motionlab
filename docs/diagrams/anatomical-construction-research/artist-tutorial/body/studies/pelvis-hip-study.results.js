@@ -10,12 +10,13 @@ const PelvisHipStudy=(()=>{
  const layers=['derivedJoints','hipMasses','attachments','attachmentTangents','intersections','retained','exterior','candidates','unresolved'];
  const layerNames={derivedJoints:'Derived joint references (study radii)',hipMasses:'Study masses (pelvis, buttock and thigh)',attachments:'Attachment points and references',attachmentTangents:'Attachment tangents and transition control',intersections:'Intersections and shared boundaries',retained:'Retained boundary arcs',exterior:'Derived exterior contour',candidates:'Candidates for comparison (resolved, not selected)',unresolved:'Unresolved candidates'};
  function render(draw,m,step,L,view){
-  const {C,fmt,grp,shape}=draw,CP=CandidatePresentation,candidateColour={transition:C.teal,mass:C.blue,combination:C.magenta};
+  const {C,fmt,grp,shape,joint}=draw,CP=CandidatePresentation,candidateColour={transition:C.teal,mass:C.blue,combination:C.magenta};
   // Opt-in like the other studies: with none of its layers visible, nothing is resolved. It needs the thighs (step 3).
   if(step<3||!layers.some(n=>L[n]))return '';
   const hypothesis=view.hypothesis||'neutral',study=view.study,sides=m.sides.map(l=>{const r=N.resolve(m,l,{study});return {...r,selection:N.select(r.relations,hypothesis)};});
   const each=fn=>sides.map(fn).join(''),g=[];
-  if(L.derivedJoints)g.push(grp('derivedJoints',each(({construction:k})=>`<circle data-joint="hip" cx="${fmt(k.joints.hip.c.x)}" cy="${fmt(k.joints.hip.c.y)}" r="${fmt(k.joints.hip.r)}" fill="none" stroke="${C.blue}" stroke-width=".025" stroke-dasharray=".06 .04"/>`)));
+  // The hip joint is the shared hip's: hosted after the leg study, which draws it, it is not drawn again.
+  if(L.derivedJoints){const marks=each(({construction:k})=>joint('hip',k.joints.hip));if(marks)g.push(grp('derivedJoints',marks));}
   // The pelvic mass is shared by both sides and drawn once.
   if(L.hipMasses)g.push(grp('hipMasses',`<g data-mass="pelvis">${shape(sides[0].construction.masses.pelvis,C.teal,'stroke-dasharray=".09 .05"')}</g>`+each(({construction:k})=>`<g data-mass="buttock">${shape(k.masses.buttock,C.blue,'stroke-dasharray=".09 .05"')}</g><g data-mass="thigh">${shape(k.masses.thigh)}</g>`)));
   const used=({relations:r})=>[...(hypothesis==='neutral'?Object.values(r.candidates):[r.candidates[hypothesis]]),r.crotch];
