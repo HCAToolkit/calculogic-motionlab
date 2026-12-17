@@ -109,6 +109,51 @@ The bridge accepts connections only from the app's page in your browser. It does
 - **Replay clip…:** pick a clip folder. Its frames run through perception again with their original timestamps. No frames are dropped, and tracking state resets first, so every replay sees the same input.
 - **Delegate:** GPU is faster. CPU is more repeatable between replays.
 
+## Performance troubleshooting
+
+Use this if recording or tracking becomes noticeably slower than usual, for example when the status line shows frames left out of a clip, or the fingers in Warudo update less smoothly. Do it **before** restarting the computer or closing applications, because those steps erase the conditions you need to record. The evidence is compared with the healthy and degraded [performance baseline records](docs/ARCHITECTURE.md#performance-baseline-records-proposed-structure) in `docs/ARCHITECTURE.md`.
+
+**1. Before changing anything, note what you see.** Is MotionLab visible, covered by another window, minimized, or in a background tab? What are the symptoms? Tracking that stops while the page isn't visible is a known limitation (see "Known limits of this slice"), and it is a separate problem from slow recording, so keep the two apart.
+
+**2. Record a short clip.** Bring MotionLab into view with its tab active, but change nothing else: leave the other applications, tabs, and camera and inference settings as they are. Then record for 20–30 seconds (**Record clip…**). The clip's `manifest.json` already records the configuration and each frame's timings.
+- Note whether bringing MotionLab into view restored normal performance.
+- If MotionLab stalls and can't make a useful recording, keep whatever it saved, and note what happened. Stopping a stalled recording still saves the frames that arrived, and a recording that ends on a write failure is kept as a partial clip that replays. Then go on with the steps below.
+
+**3. Write down the conditions:**
+- the number of open browser tabs;
+- whether Warudo, OBS and the VMC bridge (`npm run bridge`) are running, and whether OBS is recording or streaming;
+- whether MotionLab stayed visible while recording;
+- anything else you notice, for example the computer being slow to open folders.
+
+For each, say whether you checked it or are estimating. Write "unknown" for anything you don't know rather than guessing.
+
+**4. Record the MotionLab version.** In the MotionLab folder, run this without pulling or switching branches first. It shows the revision currently checked out, which is normally the version running in the browser:
+
+```powershell
+git rev-parse HEAD
+```
+
+It doesn't prove what the browser is running if the files had local changes or the checkout changed after `npm run dev` started. If either may have happened, write that the running version is uncertain.
+
+**5. Take a system snapshot.** In Windows PowerShell, run this. It only reads information and changes nothing:
+
+```powershell
+$os = Get-CimInstance Win32_OperatingSystem
+Get-Date
+(New-TimeSpan -Start $os.LastBootUpTime -End (Get-Date)).ToString()
+$os | Select-Object TotalVisibleMemorySize, FreePhysicalMemory
+Get-Process |
+    Sort-Object WorkingSet64 -Descending |
+    Select-Object -First 15 ProcessName,
+        @{Name="RAM_MB";Expression={[math]::Round($_.WorkingSet64 / 1MB, 1)}}
+```
+
+It prints the date and time, how long the computer has been running since its last restart, total and free memory in KB, and the 15 processes using the most memory. Process working sets overlap, so their sum isn't exclusive memory use.
+
+**6. Check Task Manager** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Esc</kbd>), on the **Performance** tab. Write down the CPU, memory, disk and GPU utilization, and the GPU's dedicated memory in use. On the **Processes** tab, sort by CPU, then by GPU, and note the top few.
+
+**7. Keep the evidence local.** The clip, the PowerShell output and any screenshots stay on your computer: clips contain camera frames and landmark data, and the system output names your processes and may include your user name. Share them for analysis only as you choose. Only reviewed, non-identifying measurements go into the repository, each marked as recorded, derived, reported, estimate or unknown (see the [performance baseline records](docs/ARCHITECTURE.md#performance-baseline-records-proposed-structure)).
+
 ## Clip format (v2)
 
 ```
