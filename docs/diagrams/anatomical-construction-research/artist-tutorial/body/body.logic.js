@@ -37,6 +37,11 @@ const BodyGeometry = (()=>{
  }
  function armStudy(p=defaults){const m=build(p),standing=m.sides[1],shoulder=P(.55,0),elbow=add(shoulder,mul(P(-.87,2.65),p.basis==='original'?p.armLength*p.upperArmLength:standing.upper.length/Math.hypot(.87,2.65))),wrist=add(elbow,mul(P(1.82,1.11),p.basis==='original'?p.armLength*p.forearmLength:standing.fore.length/Math.hypot(1.82,1.11)));return {shoulder,elbow,wrist,upper:segment(shoulder,elbow),fore:segment(elbow,wrist)};}
  function masses(l,p){const m=build(p);return {shoulder:oval(l.upper,-.18,.38,.42*p.arm*m.scaleUnit),forearm:oval(l.fore,-.13,.55,.32*p.forearm*m.scaleUnit),thigh:oval(l.femur,-.10,1.10,m.thighRadius*p.thigh),calf:oval(l.shin,-.10,.57,m.calfRadius*p.calf)};}
+ // The buttock mass of one side (s = -1 or 1): an ellipse in the lesson's drawing form (centre, rx, ry and an angle in degrees,
+ // as SVG rotates it). One definition for the lesson's buttock guide and the pelvis-and-hip study (#51), moved verbatim from the
+ // guide's drawing: it follows the nominal pelvic half-width and the pelvis height (the detail-scaled pelvic form in the
+ // proportional bases), scaled by Buttock mass.
+ function buttock(m,s){const w=m.pelvisHalf,y=m.pelvisY,g=m.p.glute;return {center:P(s*w*.54,y+.19*(m.reference?.detailScale?m.pelvisShapeScale:m.p.pelvisHeight)),rx:w*.52*g,ry:.86*g*(m.reference?.detailScale?m.pelvisShapeScale:m.p.pelvisHeight),angle:-s*17};}
  // Shared outline anchors are independent of which construction layers are displayed.
  function outlineAnchors(m,l){const p=m.p,s=l.s;return {shoulderTop:l.upper.at(-.12),underarm:l.upper.at(.32,-s*.29*p.arm*m.detailUnit),hipSide:P(s*Math.max(m.pelvisHalf,l.hip.x*s+.20*p.thigh*m.detailUnit),m.pelvisY+.04*m.pelvisShapeScale),waistSide:P(s*m.waistRX*1.14,m.waistY),groin:P(s*(m.groinHalf??.13*m.detailUnit),m.crotchY)};}
  // Local planar outline stations. Endpoints are supplied by the owning attachment geometry.
@@ -56,6 +61,6 @@ const BodyGeometry = (()=>{
   const curves=[];for(let i=0;i<3;i++){const d=seg.length*(t[i+1]-t[i]);const k=Math.min(.43,.26*softness);curves.push({c1:add(points[i],mul(seg.u,d*k)),c2:add(points[i+1],mul(seg.u,-d*k)),end:points[i+1]});}
   return {start,curves,full:points[1],taper:points[2]};
  }
- return {a,H,defaults,unitDomain,P,segment,oval,headFrame,bodyUnit,build,armStudy,masses,outlineAnchors,contourStations};
+ return {a,H,defaults,unitDomain,P,segment,oval,headFrame,bodyUnit,build,armStudy,masses,buttock,outlineAnchors,contourStations};
 })();
 if(typeof module!=='undefined')module.exports=BodyGeometry;

@@ -517,3 +517,7 @@ test('the leg study resolves again when only the detail unit changes, as for a m
  // Saved characters keep their legacy detail sizes through detailReference: only the detail unit differs between these two builds.
  assert.notEqual(a.detailUnit,b.detailUnit);for(const k of ['detailScale','kneeRadius','ankleRadius','thighRadius','calfRadius'])assert.equal(a[k],b[k],k);for(let i=0;i<2;i++)for(const k of ['hip','knee','ankle'])assert.deepEqual(a.sides[i][k],b.sides[i][k]);
  for(const m of [a,b,a])for(const l of m.sides)close(Leg.resolve(l,m,{}).construction.joints.hip.r,.23*m.detailUnit);});
+test('the buttock mass has one definition, which the lesson draws',()=>{
+ for(const basis of ['original','classical','superChibi'])for(const glute of [.75,1,1.25]){const m=G.build({...G.defaults,basis,glute}),svg=F.render('legs',2,{glutes:true},m.p);
+  for(const s of [-1,1]){const b=G.buttock(m,s);assert.equal(b.angle,-s*17);close(b.rx,m.pelvisHalf*.52*glute);assert.ok(svg.includes(`cx="${b.center.x}" cy="${b.center.y}" rx="${b.rx}" ry="${b.ry}"`),`${basis} ${glute} ${s}`);}}
+ assert.doesNotMatch(readFileSync(new URL('body.results.js',import.meta.url),'utf8'),/\*17|w\*\.54/,'the drawing holds no copy of the buttock geometry');});
