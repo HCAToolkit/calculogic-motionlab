@@ -3,38 +3,19 @@
  * (arm-construction.logic.js, leg-construction.logic.js) own what the chain means: joint and mass identities, dimensions,
  * study inputs and labels. This module knows none of them and holds no anatomical assumption.
  * Construction principle: a mass built over a joint is anchored by its proximal tip to the joint's proximal boundary,
- * on the segment axis, and extends distally along that axis. Width and length never move the tip. Containment of the
- * joint is reported, not enforced.
+ * on the segment axis, and extends distally along that axis (construction-shape.logic.js owns this rule and the single-form
+ * primitives; planar-vector.logic.js the vector arithmetic). Containment of the joint is reported, not enforced.
  * Stages: construct (joints and anchored masses), relate (belt outlines, crossings, contacts, intersections, corners and
  * candidate segments) and select (which candidates are drawn for an explicit planar overlap order at the middle joint).
  * A resolved exterior with no crease (outlines that do not cross, or a straight chain) is a valid result; `problems` holds
  * only genuine failures, such as an exterior trace that does not close. A region whose one form contains the others has
  * that form's whole boundary as its outline. */
 const LimbConstruction=(()=>{
- const P=(x,y)=>({x,y}),sub=(p,q)=>P(p.x-q.x,p.y-q.y),add=(p,q)=>P(p.x+q.x,p.y+q.y),mul=(p,s)=>P(p.x*s,p.y*s),dot=(p,q)=>p.x*q.x+p.y*q.y,cross=(p,q)=>p.x*q.y-p.y*q.x,norm=p=>Math.hypot(p.x,p.y),unit=p=>mul(p,1/norm(p));
- const TAU=2*Math.PI,wrap=t=>((t%TAU)+TAU)%TAU,dir=phi=>P(Math.cos(phi),Math.sin(phi));
-
- // A shape has semi-axis a along unit axis u and b along unit normal n: point(t) = c + u·a·cos t + n·b·sin t.
- // A joint circle is the same shape with a = b = r.
- const point=(e,t)=>add(e.c,add(mul(e.u,e.a*Math.cos(t)),mul(e.n,e.b*Math.sin(t))));
- const velocity=(e,t)=>add(mul(e.u,-e.a*Math.sin(t)),mul(e.n,e.b*Math.cos(t)));
- const param=(e,p)=>{const d=sub(p,e.c);return wrap(Math.atan2(dot(d,e.n)/e.b,dot(d,e.u)/e.a));};
- const level=(e,p)=>{const d=sub(p,e.c),x=dot(d,e.u)/e.a,y=dot(d,e.n)/e.b;return x*x+y*y;}; // <1 inside, 1 on the boundary
- const support=(e,m)=>{const mu=dot(m,e.u),mn=dot(m,e.n),k=Math.hypot(e.a*mu,e.b*mn);return {h:dot(e.c,m)+k,at:add(e.c,add(mul(e.u,e.a*e.a*mu/k),mul(e.n,e.b*e.b*mn/k)))};};
- const contains=(outer,inner,tol=1e-9)=>Array.from({length:180},(_,i)=>point(inner,i/180*TAU)).every(p=>level(outer,p)<=1+tol);
- // Points where the boundary of the first shape (a joint circle or any other shape) crosses the second shape's boundary.
- function boundaryCrossings(circle,e){const out=[],N=720,f=t=>level(e,point(circle,t))-1;for(let i=0;i<N;i++){let lo=i/N*TAU,hi=(i+1)/N*TAU,flo=f(lo);if(!(flo*f(hi)<0))continue;for(let k=0;k<60;k++){const mid=(lo+hi)/2,fm=f(mid);if(flo*fm<=0)hi=mid;else{lo=mid;flo=fm;}}const at=point(circle,(lo+hi)/2);if(!out.some(q=>norm(sub(q,at))<1e-7))out.push(at);}return out;}
+ const {P,sub,add,mul,dot,cross,norm,unit,TAU,wrap,dir}=PlanarVector;
+ const {support,jointShape,anchored,seat}=ConstructionShape;
+ const {pieceAt,pieceDir,subPiece,reversed,arcBetween,closedContourTurns}=ConstructionPath;
 
  // 1. Construction.
- // A joint is a circle of radius r at c, given the segment's frame so its parameters run like the masses'.
- const jointShape=(c,r,seg)=>({c,u:seg.u,n:seg.n,a:r,b:r,r});
- function anchored(seg,joint,length,b){const tip=sub(joint.c,mul(seg.u,joint.r)),a=length/2;return {c:add(tip,mul(seg.u,a)),u:seg.u,n:seg.n,a,b,tip,length};}
- // Smallest half-width at which an anchored mass contains its joint. With the tip shared, the joint fits exactly when
- // a ≥ r and b² ≥ a·r (the mass's tip is at least as round as the joint); null when no width can, because the mass is too short.
- const containmentHalfWidth=(mass,joint)=>mass.a>=joint.r?Math.sqrt(mass.a*joint.r):null;
- // How an anchored mass sits on its joint: its half-width against the minimum containing one, which of the three relationships holds,
- // and where the boundaries cross away from the shared tip.
- function seat(m,j){const min=containmentHalfWidth(m,j),contained=min!==null&&m.b>=min,within=!contained&&contains(j,m);return {halfWidth:m.b,containmentHalfWidth:min,contains:contained,relationship:contained?'mass contains joint':within?'mass within joint':'boundaries intersect',crossings:boundaryCrossings(j,m).filter(at=>norm(sub(at,m.tip))>1e-6)};}
  // spec: {segments:[proximal, distal], joints:[{id,c,r}×3], regions:[{name,massId,length,halfWidth}×2]}. Joint 0 lies on the
  // proximal segment, joints 1 and 2 on the distal one; region i's mass is anchored on joint i along segment i.
  function construct(spec){
@@ -49,13 +30,6 @@ const LimbConstruction=(()=>{
   const c=cross(s0.u,s1.u),turn=Math.abs(c)<1e-12?0:Math.sign(c),bend=turn?Math.atan2(c,dot(s0.u,s1.u))*180/Math.PI:dot(s0.u,s1.u)<0?180:0,toward=u=>mul(P(-u.y,u.x),turn);
   return {joints,masses,seating,bend,inner:turn?{[spec.regions[0].name]:toward(s0.u),[spec.regions[1].name]:toward(s1.u)}:null};
  }
-
- // Pieces are lines or arcs on a shape (t0 and signed sweep). Each can be evaluated, split and reversed.
- const pieceAt=(q,s)=>q.kind==='line'?add(q.from,mul(sub(q.to,q.from),s)):point(q.shape,q.t0+s*q.sweep);
- const pieceDir=(q,s)=>q.kind==='line'?unit(sub(q.to,q.from)):unit(mul(velocity(q.shape,q.t0+s*q.sweep),Math.sign(q.sweep)));
- const subPiece=(q,s0,s1)=>q.kind==='line'?{...q,from:pieceAt(q,s0),to:pieceAt(q,s1)}:{...q,t0:q.t0+s0*q.sweep,sweep:(s1-s0)*q.sweep,from:pieceAt(q,s0),to:pieceAt(q,s1)};
- const reversed=q=>q.kind==='line'?{...q,from:q.to,to:q.from}:{...q,t0:q.t0+q.sweep,sweep:-q.sweep,from:q.to,to:q.from};
- const arcBetween=(shape,from,to)=>{const t0=param(shape,from),t1=param(shape,to),ccw=cross(shape.u,shape.n)>0;let d=ccw?wrap(t1-t0):-wrap(t0-t1);if(Math.abs(d)>TAU-1e-9)d=0;return {t0,sweep:d};};
 
  // The belt outline of a region: the boundary of the convex hull of its shapes, as retained boundary arcs joined by
  // common tangents ("a belt around pulleys"), traversed counter-clockwise in the plane's own orientation.
@@ -132,7 +106,7 @@ const LimbConstruction=(()=>{
   const crossings=trace.switches.filter(w=>w.kind==='crossing');
   const ids={},exterior=trace.exterior.map(q=>{ids[q.id]=(ids[q.id]||0)+1;return {...q,id:ids[q.id]>1?`${q.id}#${ids[q.id]}`:q.id,source:q.id,role:'exterior',shared:!!q.shared};});
   // Corners: the turn between consecutive exterior pieces. Belt joins and shared arcs are smooth; a crossing turns sharply.
-  const corners=exterior.map((q,i)=>{const next=exterior[(i+1)%exterior.length],a=pieceDir(q,1),b=pieceDir(next,0);return {at:q.to,between:[q.id,next.id],turn:Math.atan2(cross(a,b),dot(a,b))*180/Math.PI};});
+  const corners=closedContourTurns(exterior);
   const outlines=[`${g0.title} outline`,`${g1.title} outline`];
   // A resolved exterior without a crease is a valid construction, not a failure: the outlines may not cross at all (for
   // example, both retain the middle joint's arc on each side), or the chain may be straight, with no inner side to crease.
@@ -161,9 +135,6 @@ const LimbConstruction=(()=>{
   const exterior=r.segments.filter(s=>s.role==='exterior'),crease=r.segments.filter(s=>s.role!=='exterior');
   return order==='neutral'?{order,exterior,interior:[],unresolved:crease}:{order,exterior,interior:crease.filter(s=>s.role===order),unresolved:[]};
  }
- // A small cache of resolved constructions, so a visibility change (overlap order, layers) reuses one instead of rebuilding.
- function cache(size){const entries=[];return (key,make)=>{const hit=entries.find(e=>e.key===key);if(hit)return hit.value;const value=make();entries.unshift({key,value});entries.length=Math.min(entries.length,size);return value;};}
- // The single-form primitives are exported for regional studies that are not a two-segment chain (the neck-to-shoulder study).
- return {point,param,level,support,contains,containmentHalfWidth,jointShape,anchored,seat,boundaryCrossings,beltHull,signedDistance,pieceAt,pieceDir,construct,relate,select,cache};
+ return {beltHull,signedDistance,construct,relate,select};
 })();
 if(typeof module!=='undefined')module.exports=LimbConstruction;

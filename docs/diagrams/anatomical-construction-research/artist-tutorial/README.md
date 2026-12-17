@@ -83,8 +83,15 @@ Every mass constructed over a joint is anchored by its proximal tip to the joint
 
 ### Ownership and stages
 
-The geometry is split between a shared limb construction and the regional definition that uses it:
-- `body/limb-construction.logic.js` (`LimbConstruction`) owns the two-segment limb geometry: anchoring, containment, belt outlines, the traced exterior, crossings, crease candidates, corners and selection. A chain is three joints on two segments, with one mass anchored on each of the first two joints. It knows no joint or mass by name and holds no anatomical assumption.
+The geometry is split between shared construction modules and the regional definition that uses them:
+- `body/planar-vector.logic.js` (`PlanarVector`) owns planar vector arithmetic, and `body/resolution-cache.logic.js` (`ResolutionCache`) owns reuse of a resolved construction; the caller owns the cache key.
+- `body/construction-shape.logic.js` (`ConstructionShape`) owns single-form primitives: evaluating a shape, its boundary level, support, containment and boundary crossings, and the anchoring and seating rule (a mass anchored by its proximal tip on its joint's proximal boundary, containment reported, not enforced). It knows no chain, body part or study.
+- `body/construction-path.logic.js` (`ConstructionPath`) owns pieces and paths: lines, arcs on a shape and conics, their exact directions, exact cutting and reversing, lengths and trimming along the curve (numerical approximations: a 64-segment polyline and bisection on it), and turns at joins, kept as two operations (an open path's interior joins; a closed contour's joins including the last back to the first). Each kind of piece implements its own evaluation, direction, cutting and reversal; every operation that takes pieces, including those that read only their ends (`gaps`, `real`, trimming by nothing), refuses a piece of any other kind. A conic is cut exactly, by the blossom of its homogeneous control points, and put back in standard form: the cut starts and ends where the original is at the two cut positions and follows the same curve, but its own parameter is not a linear rescaling of the original's, as it is for lines and arcs.
+- `body/study-parameter.contracts.js` (`StudyParameterContract`) owns the shape a study input is defined by, `{key, default, domain, control}`, and derives the study's defaults, validation and panel controls from an ordered list of definitions. The domain (positive, the unit interval, or non-negative) is where an input is valid; the control's range is presentation only, so in-domain values beyond a slider resolve. Inputs are checked in definition order, and an input a study does not define is not read. The definitions are enforced, not only described: each list is declared through `define`, which refuses unknown or missing fields, empty or duplicate keys, an unknown domain, a default outside its domain or its control's range, and a control whose bounds or step are not finite, whose step does not fit its range, or whose range leaves the domain (the domain may be wider; values beyond the slider stay valid). The definitions are `body/shoulder-construction.knowledge.js` (the shared shoulder's `shoulderJoint` and `upperLength`), `body/arm-study.knowledge.js`, `body/leg-study.knowledge.js` and `body/neck-shoulder-study.knowledge.js`.
+- The transition operation: `body/transition-operation.logic.js` (`TransitionOperation`) holds the tangent corner and the tangent fillet (a conic from one point to another along given directions, its control point at the tangents' corner, its weight the curvature, with the straight chord and a limitation code where the tangents do not meet). `body/transition-operation.contracts.js` (`TransitionOperationContract`) keeps four parts of an operation apart: the **configuration** an instance sets (each input's meaning, domain, default presentation range and consumer: the region, which interprets it to choose the execution inputs, or the execution, which receives it unchanged), the **execution** inputs the implementation is called with (geometry: points and directions; metadata: identity and relationship; and the configuration inputs it consumes), the **result** fields and the **limitations**. It validates an operation's definition, an instance (its fields, a default and label per configuration input, and a presentation that only narrows the contract's), a call and a result against the definition it is given. For the tangent fillet, the extent is configured and interpreted by the region, and the curvature is configured and passed to the operation; the implementation refuses any other input, the extent included, and a curvature outside its domain. Domains are judged at the execution boundary by the same rule as in study validation (`StudyParameterContract.domainRefusal`), which the implementation supplies to the contract's check, so the contracts still depend on nothing. `body/transition-operations.knowledge.js` (`TransitionOperationCatalog`) is the static, ordered catalog: `tangentFillet` with references to its contract and implementation. It is checked where it is defined: its entries, each contract's structure, and each configuration input's domain and presentation range under the study parameter contract. The neck study's three instances (`transition`, `neckJunction`, `shoulderJunction` in `body/neck-shoulder-study.knowledge.js`) are resolved through it; their parameters, domains and controls derive from the instance and the contract, and each runs the operation with its own inputs. The fillet reads only endpoints, directions and curvature: the transition's extent is a share of its tangent rails, a junction's a share of the neighbouring boundaries, and the region decides which.
+- Candidates: `body/construction-candidate.logic.js` (`ConstructionCandidate`) assembles a candidate from its pieces (ends meet, no piece inside another form, turns, validity) and holds the selection rule: a chosen resolved candidate is the contour, a chosen unresolved one is unresolved, and neutral offers the resolved candidates for comparison; selection never changes validity. `body/construction-candidate.results.js` (`CandidatePresentation`) draws pieces (exact lines and arcs; conics as polylines through evaluated points), a selection's states, markers and control polygons, and words a candidate's state. The neck study consumes both; the limb studies' own selection is unchanged (see the known discrepancy below), and they draw their pieces through `CandidatePresentation`.
+- Hosting: each lesson lists the studies it hosts, by study identity (`BodyLessonStudies` in `body/catalog.knowledge.js`), so the catalog loads without the studies' modules; `BodyFigures.studies(lesson)` in `body/body.results.js` resolves the identities when a lesson is drawn and refuses one that no study defines. A study is defined by its own modules: its text and inputs (`body/*-study.knowledge.js`) and its presentation (`body/limb-study.results.js` for `ArmStudy` and `LegStudy`, `body/neck-shoulder-study.results.js` for `NeckShoulderStudy`), which give its view choice, how it resolves against the body build, its report, its layers and their names, and its drawing. `body/body.results.js` draws a lesson's own forms and then each hosted study; `body/body.build.js` routes the panel's state (each study's view choice and inputs, kept by study) and holds no study-specific configuration or wording. The panel shows one block per hosted study, so a lesson can host more than one; each lesson hosts one today.
+- `body/limb-construction.logic.js` (`LimbConstruction`) owns the two-segment limb geometry: the chain's construction from those primitives, belt outlines, the traced exterior, crossings, crease candidates, corners and selection. A chain is three joints on two segments, with one mass anchored on each of the first two joints. It knows no joint or mass by name and holds no anatomical assumption.
 - `body/shoulder-construction.logic.js` (`ShoulderConstruction`) owns the shoulder joint's radius and the shoulder mass's dimensions. The arm study and the neck-to-shoulder study both take the shoulder from it, each on its own references, so the shoulder is defined once and neither study depends on the other's solver.
 - `body/arm-construction.logic.js` (`ArmConstruction`) owns the arm: its joints (shoulder, elbow, wrist), masses (shoulder, forearm), their dimensions, the study's research inputs and the overlap orders. It describes the arm as a chain and calls the shared construction.
 - `body/leg-construction.logic.js` (`LegConstruction`) owns the leg in the same way: hip, knee and ankle; thigh and calf masses; their dimensions, inputs and overlap orders. Nothing in it is derived from the arm's dimensions or anatomy.
@@ -106,7 +113,7 @@ The stages are:
 
 ### Rendering and inputs
 
-- **Rendering.** `body/body.results.js` draws exactly what the logic derives, as exact SVG lines and elliptical arcs. Each piece of geometry is its own layer: derived joint references (the joint circles the study uses, which follow its joint-radius inputs; the original Joint references are unchanged for comparison), anchored masses, common tangents, contact points and tips, intersections and shared boundaries, retained boundary arcs, the exterior contour, and the interior (crease) contour. Segments carry `data-segment` and `data-relationship`.
+- **Rendering.** `body/limb-study.results.js` draws exactly what the logic derives, as exact SVG lines and elliptical arcs. Each piece of geometry is its own layer: derived joint references (the joint circles the study uses, which follow its joint-radius inputs; the original Joint references are unchanged for comparison), anchored masses, common tangents, contact points and tips, intersections and shared boundaries, retained boundary arcs, the exterior contour, and the interior (crease) contour. Segments carry `data-segment` and `data-relationship`.
 - **Research inputs.** The **Derived study** panel holds these inputs, which are view state and are not saved with the character:
   - overlap order;
   - shoulder and elbow joint radius;
@@ -168,7 +175,7 @@ An opt-in study in the Central body forms lesson that builds the outline from th
 - **Limitation of a construction.** Where the two tangents do not meet ahead of the transition, this construction (a conic tangent to both) cannot connect the boundaries there. The status says so and adds that another kind of curve is not ruled out. It is a limitation of this construction, not a proof that no tangent curve exists.
 - **Overlap and containment.** The shoulder mass's containment of its joint is reported as in the arm study. Every candidate piece is checked against the forms it is not drawn on: a piece that passes inside another form makes its candidate unresolved.
 
-**Stages.** `body/neck-shoulder-construction.logic.js` (`NeckShoulderConstruction`) keeps the limb studies' stages without the two-segment chain. It uses the shared primitives (`LimbConstruction`'s shape evaluation, anchoring, seating and boundary crossings) and the shared shoulder:
+**Stages.** `body/neck-shoulder-construction.logic.js` (`NeckShoulderConstruction`) keeps the limb studies' stages without the two-segment chain. It uses the shared primitives (`ConstructionShape`'s shape evaluation, anchoring, seating and boundary crossings; `ConstructionPath`'s pieces, lengths, trimming and open-path turns) and the shared shoulder:
 1. **Construction** (`construct`): references and masses for one side.
 2. **Relationships** (`relate`): for each hypothesis, its candidate pieces, attachments, tangents and corners, crossings, the turn at every join, the measured lengths, and every relationship that does not resolve. Whether a candidate resolves is decided here.
 3. **Selection** (`select`): selection never changes whether a candidate resolved.
@@ -386,6 +393,121 @@ Locking and unlocking change no geometry by themselves. Locking stores the curre
 
 **Consumer evidence.** The table separates five things: what a control owns, what responds to it through defined construction relationships, what it sets jointly with other properties, where it acts on a different property from the one it is meant to own, and where its effect is merely not visible. Only the fourth is an ownership discrepancy. A check that treated every effect beyond a control's own layer as a violation would flag intended construction relationships. This is consumer evidence for Calculogic's semantic ownership conventions (AGENTS.md section 2). No registry or validation framework is added here.
 
+### Construction operation model (#51, target architecture)
+
+**Status: the foundation is implemented; the pelvis-and-hip study is planned.** This records the organization of the construction studies' shared operations and study definitions. The foundation pull request established it with the existing studies as consumers, with no change in behavior; the modules are described with the current implementation above. The pelvis-and-hip study (#51, slice 3) follows as a second regional consumer.
+
+**Why.** The studies reuse mathematics (`limb-construction.logic.js`, `shoulder-construction.logic.js`), but an operation's definition is not yet separated from its uses. An audit of `main` at 9d419b5 found:
+- **Duplicated definitions.**
+  - The vector helpers are defined in both `limb-construction` and `neck-shoulder-construction`.
+  - The turn between two adjacent pieces is computed in both.
+  - The neck module re-implements piece evaluation and sub-pieces to add the conic.
+  - Each of the 17 study inputs of the arm, leg and neck studies is defined three times: its default (`studyDefaults`), its validity rule (hand-coded in each `construct`) and its label, range and step (`*StudyControls` in `catalog.knowledge.js`).
+- **Implicit operations.**
+  - The tangent fillet (rails, extent, curvature, limitation) is one operation with three neck instances: the transition and the two combination junctions. Each instance's inputs are wired by hand.
+  - The candidate shape and its selection rule exist only inside the neck module.
+- **Responsibilities in the wrong owner.**
+  - `limb-construction` mixes general shape mathematics with the two-segment limb chain, so the neck study imports a limb module for non-limb geometry.
+  - `body.build.js` holds study configuration and study-specific report text beside lesson orchestration.
+  - `body.results.js` holds candidate rendering that is not specific to the neck.
+  - `catalog.knowledge.js` holds every study's inputs and wording beside the lessons.
+
+**Responsibilities.** Each is a separate owner; none is a catch-all.
+
+| Responsibility | Owner | Owns | Does not own |
+|---|---|---|---|
+| Vectors | `planar-vector.logic.js` | Planar vector arithmetic | Shapes, paths |
+| Shapes | `construction-shape.logic.js` | Ellipse and joint shapes: points, parameters, levels, support, crossings, anchoring, seating, signed distance | Caching, limb chains |
+| Paths | `construction-path.logic.js` | Line, arc and conic pieces: evaluation, exact direction, exact sub-pieces, approximated length and trimming; the turn between two adjacent pieces; join turns along an **open path** and around a **closed contour**, two distinct operations over the same primitive | Which pieces a region keeps |
+| Resolution cache | `resolution-cache.logic.js` | The bounded memo of a study's last resolved constructions | Geometry |
+| Limb chain | `limb-construction.logic.js` (reduced) | The two-segment limb construction: belt hull, union trace, overlap selection | General shape or path mathematics |
+| Operation implementation | `transition-operation.logic.js` | The tangent corner and the tangent fillet: geometry plus a limitation code | Anatomical text, spans, attachments |
+| Operation contract | `transition-operation.contracts.js` | Each operation's **configuration** (input meaning, **mathematical domain** (extent [0, 1]; curvature ≥ 0), default presentation range, and whether the region or the execution consumes it), its **execution** inputs (geometry and metadata), its result fields and limitations; validation of an operation definition, an instance, a call and a result against a definition the caller supplies | Instance values or labels; looking operations up |
+| Operation catalog | `transition-operations.knowledge.js` | A small, static, ordered collection: each operation's stable identity (`tangentFillet`) with references to its contract and implementation; resolving an identity to its entry | Implementations, contracts, instances |
+| Study parameters | `study-parameter.contracts.js` | The parameter-definition shape (key, default, domain, presentation control) and the derivation of defaults, validation and panel controls from definitions | Any particular study's parameters |
+| Candidate semantics | `construction-candidate.logic.js` | Candidate assembly (ends meet, pieces inside other forms, joins, validity) and the selection rule: a chosen resolved candidate is the contour, neutral offers resolved candidates for comparison, and selection never changes validity | Which candidates a region builds |
+| Candidate presentation | `construction-candidate.results.js` | Drawing pieces and candidate states (contour, retained, comparison, unresolved), crossings and control polygons; the shared state wording | Regional forms and markers |
+| Shared forms | `shoulder-construction.logic.js` with `shoulder-construction.knowledge.js`; later `hip-construction.*` | The form's geometry and its own parameter definitions (shoulder joint radius, shoulder mass length) | A study's other inputs |
+| Regional construction | `neck-shoulder-construction.logic.js`; later `pelvis-hip-construction.logic.js` | References, masses, attachment definitions, available boundary spans (such as the trapezius midpoint rule), dependencies, which candidates exist, the anatomical interpretation of results and limitations | Reusable mathematics |
+| Regional definitions | `neck-shoulder-study.knowledge.js`, `arm-study.knowledge.js`, `leg-study.knowledge.js` | Operation instances, the study's other parameter definitions, hypothesis names and panel text | Mathematics |
+| Regional presentation | `neck-shoulder-study.results.js`, `limb-study.results.js` | Regional forms and markers; the study's report | Shared candidate drawing |
+| Lesson hosting | `catalog.knowledge.js` | Which studies a lesson hosts, and the lessons' own text | Study definitions |
+| Orchestration | `body.build.js` | Mounting the lesson, routing changes, persistence, the panel | Study-specific configuration or wording |
+
+The files stay in `body/`, with no new folder, for now. Their semantic names group them by responsibility (`construction-*`, `transition-operation*`, `*-study.*`). The flat layout is an incremental decision, not a constraint: the generators, test loaders and validator baseline address files by path, and that is a reason to move them together in a commit of its own, not a reason to keep them flat. Once the modules are extracted, the natural groupings are reassessed (for example shared construction mathematics, operations, and regional studies), and a move is proposed where a grouping holds.
+
+Reassessment after the extraction (PR #63). Three groupings hold, each with a one-way dependency on the one before it:
+
+- **Shared construction mathematics** (no anatomy, no wording): `planar-vector.logic.js`, `construction-shape.logic.js`, `construction-path.logic.js`, `resolution-cache.logic.js`, `construction-candidate.logic.js` and `construction-candidate.results.js`, with `study-parameter.contracts.js` for the inputs.
+- **Operations**: `transition-operation.contracts.js`, `transition-operation.logic.js` and `transition-operations.knowledge.js`. They depend on the mathematics and hold no anatomy.
+- **Regional studies**: the limb, arm, leg, shoulder and neck-to-shoulder `*-construction.logic.js` modules, with their `*-study.knowledge.js` and `*-study.results.js` owners and `shoulder-construction.knowledge.js`.
+
+The lesson and page files (`body.*`, `catalog.knowledge.js`, `proportions.logic.js`, `profile.logic.js`, `template.html`, `generate.mjs`, `body.test.mjs`) stay at `body/`. The proposed move is to `body/construction/`, `body/operations/` and `body/studies/`, as a rename-only change of its own, with every loader list and the validator baseline updated together. It is deferred: it is not part of #63. As the review recommends, it follows #63 and comes before the pelvis-and-hip study, so the next region is added into the settled structure.
+
+**Operation, instance and relationship.** Each is a different responsibility:
+- **Operation:** defined once in the catalog, by a stable identity, a contract and one implementation.
+- **Instance:** a configured use of an operation with its own identity in its region, such as `neckJunction` in the neck study. It owns its default values, labels and parameter bindings. The binding derives each parameter key deterministically from the instance key and the input name: `neckJunction` + `extent` → `neckJunctionExtent`. That preserves every existing key (`transitionExtent`, `neckJunctionCurvature`, …).
+- **Relationship:** the region decides which forms an instance connects, where its attachments are and which boundary span it may use, then interprets its result. For example, the neck relates the two junctions through the trapezius midpoint rule. That rule stays regional; it is not a property of the fillet.
+- **Extent is interpreted by the region.** The contract defines extent as the share of the span the region makes available (0 keeps the corner, 1 the whole span); the fillet's mathematics reads only endpoints, directions and curvature. The neck uses two interpretations and both stay: the transition hypothesis's extent is a share of its tangent rails, from their corner back to the attachments; each combination junction's extent is a share of the neighbouring boundaries, up to the span the region allows it. Neither is imposed on the other or on a later region.
+
+**Instances are consumed, not described.** The region resolves each instance through the catalog. Its parameter definitions, defaults, validation and panel controls all come from the instance definition and the operation contract, and the region executes the operation through the catalog reference. No hand-wired copy of an instance's inputs may exist beside its definition.
+
+**Domain and presentation stay distinct.** An input's mathematical domain belongs to the operation contract; its slider range is presentation. Curvature is valid for any value ≥ 0, and its slider shows 0–3. Validation uses the domain, never the slider range. An instance may narrow its presentation range; it never changes the domain.
+
+**Behavior preserved.** The foundation changes no output. The evidence goes beyond the legacy lessons:
+- The lessons' 800-render snapshot stays identical to `main`.
+- The active studies (arm, legs, central) render identically with every study layer on, for every basis and every overlap order or hypothesis.
+- Their resolved constructions, selections and panel reports are identical for default inputs, non-default instance values, in-domain inputs outside the slider ranges (such as curvature 5 or a scale of 2.5) and unresolved constructions (such as shoulder attachment 1 or a trapezius half-width of 1.2). Each single invalid input is refused with the same message. Inputs the panel cannot produce are the only exception: several invalid inputs at once report the first in definition order, a non-finite trapezius half-width reads "must be a positive number", and an input a study does not define is ignored instead of validated.
+- The neck study's candidates stay identical in resolution and pieces.
+- The limb studies' overlap-order behavior is unchanged, including the known discrepancy below.
+
+**Known discrepancy, recorded for later correction.** The limb studies' neutral overlap order labels both crease candidates "unresolved" whether or not they resolve. The neck study's selection-versus-validity correction (#62, R3) did not extend to the limbs. The foundation keeps this behavior unchanged, and its correction belongs to a later limb change.
+
+**Dependency direction.**
+- Contracts depend on nothing. A contract validates against definitions supplied to it; it never looks up the catalog that references it, so catalog resolution and contract validation point one way.
+- Logic depends on logic and contracts.
+- The catalog references contracts and implementations.
+- Results depend on logic.
+- `body.build.js` orchestrates.
+- No study depends on another study's solver.
+
+**Structural completion criteria.** These sit alongside each pull request's functional criteria. Behavioral and dependency tests are the evidence; source checks only supplement them.
+1. Each mathematical operation has one implementation, consumed from its owning module by every study that uses it.
+2. Operation identities are unique in the catalog. Instance identities are unique within their region, and parameter keys are unique within a study.
+3. Every instance reference resolves to a catalog operation, and every default satisfies its input's domain.
+4. Presentation ranges are distinct from validity domains. Validation accepts in-domain values outside the slider range.
+5. Instances share no mutable parameter state: changing one instance's input changes no other instance's input or result beyond its declared relationships.
+6. Each study input has one definition, from which its default, validation and control derive.
+7. Each shared form has one definition, consumed by every renderer and study.
+8. Regional relationships do not leak into reusable mathematics: shared modules hold no anatomical names or span rules.
+9. Candidate validity and selection are defined once and consumed by each region with candidates.
+10. `body.build.js` holds no study-specific configuration or report text.
+11. Existing behavior is preserved: the 800-render snapshot, the neck study's candidates and the limb studies' behavior.
+
+**Delivery.** Two pull requests, each with one purpose; every extraction is its own commit.
+- **Foundation (no behavior change).** The existing studies are the consumers.
+  1. This documentation.
+  2. Vectors, shapes and the resolution cache moved out of `limb-construction`, as moves only. `ArmConstruction`'s pass-through re-exports of shape primitives are removed and their consumers repointed.
+  3. Paths, consumed by the limb and neck modules.
+  4. Study parameter contracts, with the arm, leg, shoulder and neck definitions.
+  5. The operation contract, implementation and catalog, consumed by the neck's three instances.
+  6. Candidate semantics and presentation, consumed by the neck.
+  7. Study reports and regional rendering moved into their `*-study.results.js` owners, and lesson hosting into `catalog.knowledge.js`.
+
+  The panel can show more than one study per lesson, though each lesson still hosts one.
+- **Pelvis and hip (#51, slice 3).** Everything planned for that slice, consuming the foundation:
+  - `HipConstruction`, owning the shared hip-joint and thigh-length definitions that both leg studies use;
+  - the leg cache key's missing `detailUnit`, fixed with a test;
+  - the buttock geometry moved verbatim into `BodyGeometry`;
+  - the study itself.
+
+  The pelvis may revise a shared operation only under the neck equivalence check.
+
+**Consumer evidence for Calculogic** (AGENTS.md section 2; it does not redefine the conventions):
+- The naming convention lists `registry` as an optional future role. MotionLab's operation catalog uses established roles by responsibility instead: `knowledge` for the static definition collection, `contracts` for input and output agreements, `logic` for the implementation.
+- Operation, instance and relationship act here as semantic units outside UI configurations. This extends the reach the conventions currently describe mainly through configurations and shells.
+- `contracts` is used for parameter-definition contracts in a non-UI construction domain.
+
 ### Slices
 
 | Slice | Existing basis and next refinement | Completion checkpoint |
@@ -395,7 +517,7 @@ Locking and unlocking change no geometry by themselves. Locking stores the curre
 | Thorax and waist | Tangent central forms; refine positions of fullness, taper and regional transitions | Inspectable contours around unchanged masses |
 | Pelvis and buttocks | Heart-shaped reference, paired masses and hip joints; refine groin and outer thigh attachment | Smooth, connected pelvic transition |
 | Thighs, knees and calves | Joint-relative ovals and new regional station controls — implemented, review and refine default curves. Construction-derived leg study (#35) beside it: thigh and calf masses anchored on the hip and knee, specialized geometry in `body/leg-construction.logic.js` over the shared `body/limb-construction.logic.js` | Width and distribution adjustments with fixed joints; derived leg tests for straight, nearly straight, bent, mirrored and opposite bends; saved characters unchanged |
-| Upper arm and forearm (first, #35) | Masses anchored on their joints (shared proximal tip); outline derived from boundary arcs, common tangents and intersections beside the existing outline; inspectable construction layers; overlap order selects inner lines; specialized geometry in `body/arm-construction.logic.js`, SVG in `body.results.js` | Tests for the shared tip, tangency, resizing, reported containment and crease selection; saved characters unchanged |
+| Upper arm and forearm (first, #35) | Masses anchored on their joints (shared proximal tip); outline derived from boundary arcs, common tangents and intersections beside the existing outline; inspectable construction layers; overlap order selects inner lines; specialized geometry in `body/arm-construction.logic.js`, SVG in `body/limb-study.results.js` | Tests for the shared tip, tangency, resizing, reported containment and crease selection; saved characters unchanged |
 | Hands and feet | Current placeholders; develop their own construction lessons | Reusable regional forms |
 | Combined form checkpoint | Shared head/body parameters, construction and contour layers | Character reference with save/export and region-level controls |
 | Basic planar posing | Attach and rotate forms in the drawing plane; maintain lengths and identity | Combined planar posing experiment |
