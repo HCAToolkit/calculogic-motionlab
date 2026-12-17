@@ -4,6 +4,8 @@
 
 **Status: illustrative research / experimental artist tool.** Open `index.html` after extracting. Head and body lessons are mounted inside one self-contained offline page. The head and body geometry from the previous research previews are the basis. The original `../gallery.html` and its figures remain unchanged.
 
+**Reference drawings.** The owner's own construction drawings are in [`reference-drawings/`](reference-drawings/README.md). They settle which forms the construction has and how they relate; a form in the construction traces to one of them or to a recorded owner decision. They are not published on the site.
+
 ## Shared construction and live profile
 
 - `head/head.logic.js` owns V4 dimensions, outline and candidate neck-root references. `head/head.results.js` renders the same head in the head lesson or as an SVG group in the body lesson. Feature and ear visibility are local display choices; the body preserves those parameters even when hiding features.
