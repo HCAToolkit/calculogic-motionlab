@@ -652,6 +652,46 @@ This is the reduced-workload recording that investigation B asked for, made afte
 
 E8 shows that the current recorder can keep up under these conditions without changes. It doesn't attribute the slow encodes of E1–E7 to GPU contention, extended uptime or any other single cause, and it is no reason to replace the encoder.
 
+
+### E9–E11: workload comparisons (17 December 2026)
+
+These recordings add Warudo and OBS back one at a time, as investigation B planned. They were recorded in the order E9, E11, E10, without a restart between them. Like E1–E8, they are exploratory evidence, not D6 validation recordings. Derived statistics only.
+
+**Configuration (recorded in each manifest):** the same as E1–E8: 640×360, Holistic GPU with a verified model hash, JPEG 0.92, clip v2.
+
+**Conditions:**
+- **Reported:** each test was named by its condition: E9 MotionLab with Warudo (OBS closed), E11 with Warudo and OBS, E10 with OBS (Warudo closed). The owner reported 18 browser tabs at the time of the system snapshot below, taken after the tests. The owner also observed a slight lag in the operating system when opening folders. That is a subjective observation and isn't attributed to anything.
+- **Requested, not confirmed:**
+  - MotionLab visible throughout;
+  - OBS recording, not just open, in E11 and E10;
+  - the VMC bridge running with Warudo receiving;
+  - `main` pulled before starting. The clips don't record the revision.
+
+**Observed** (from each manifest and `raw-observations.jsonl`; every saved frame has its image and observation line):
+
+| Clip | Workload | Span | Saved (per s) | Camera per s | Recorder skips | Source misses | Inference median | Encoding stage median (p95, max) | Encodes over 600 ms | Peak pending | Largest arrival gap | Status |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| E8 | MotionLab alone | 37.3 s | 561 (15.0) | 15.1 | 0 | 1 | 33 ms | 5.9 ms (9.9, 61.6) | 0 % | 3 of 20 | 134 ms | complete |
+| E9 | with Warudo | 35.2 s | 507 (14.4) | 14.9 | 0 | 19 | 42 ms | 7.2 ms (55.9, 85.0) | 0 % | 4 of 20 | 217 ms | complete |
+| E11 | with Warudo and OBS | 40.0 s | 545 (13.6) | 14.9 | 0 | 52 | 45 ms | 8.0 ms (56.7, 124.0) | 0 % | 4 of 20 | 201 ms | complete |
+| E10 | with OBS | 31.7 s | 474 (14.9) | 14.9 | 0 | 0 | 35 ms | 5.1 ms (11.9, 57.4) | 0 % | 3 of 20 | 267 ms | complete |
+
+- **The recorder kept up in all three.** It made no skips, queue wait was at most 0.1 ms, nothing was abandoned, and every clip is complete. The slow mode of E1–E7 (an encoding stage of about 1.2 s) didn't occur.
+- **There were no delivery stops.** The longest gap between arrivals was 267 ms (E10).
+- **Inference and source misses were higher in the clips with Warudo.** Inference medians were 42–45 ms against 33–35 ms, and source misses 19–52 against 0–1. The encoding stage's p95 was also higher (56–57 ms against 10–12 ms). This is one clip per condition, so it is an association, not an established effect.
+- **The camera delivered about 15 frames per second in every clip,** as in E8 and December, not the 24–30 of E1–E7.
+
+**System snapshot (operator-run, read-only system query, taken after the tests, not during them):**
+- uptime 2 h 40 min, so the computer had been restarted again since E8;
+- physical memory 31.1 GiB, of which 10.4 GiB was free;
+- the largest working sets were the browser's processes (about 5.9 GiB over the 11 listed) and OBS (0.7 GiB). Summed working sets are not exclusive memory use.
+
+**What E9–E11 change in the hypotheses.** Running Warudo and OBS, together or apart, didn't reproduce the slow encoding stage, and neither did about 18 tabs. That weakens workload or tab count *alone* as the explanation for E1–E7. Two differences remain between every healthy record (E8–E11) and the degraded one (E1–E7), and they are confounded with each other:
+- about three days of uptime against hours;
+- a camera rate of 24–30 against about 15 frames per second.
+
+Neither is established, and neither is accumulated memory or graphics state. A memory snapshot exists only for a healthy session.
+
 ## Perception benchmark diagnostics
 
 Roadmap item 6. Method and cases: issue #15. This section describes the measurement boundaries and who owns each measurement. Results go under field observations once measured; none exist yet.
@@ -1219,7 +1259,7 @@ Details settled during implementation:
 
 ## Proposal: performance investigations before formal filter validation
 
-Classification: Draft proposal, pending independent review and the owner's adoption. Nothing here is implemented or authorized for implementation. It records the owner's priority, proposes how the investigations are scoped, and describes current behavior where the investigations depend on it. It selects no runtime, changes no repository structure and sets no thresholds. Evidence: "Field observations: exploratory recordings during the first live-filter test (December 2026)".
+Classification: Adopted. The owner adopted this proposal on #59 at `6c76e56`, after its independent review. Adoption authorizes the investigation boundaries, the freshness responsibilities and dependency inventory, the baseline records, and validation readiness kept apart from investigation priority. It authorizes no implementation: nothing here is implemented, and implementation work needs its own proposal. It records the owner's priority, proposes how the investigations are scoped, and describes current behavior where the investigations depend on it. It selects no runtime, changes no repository structure and sets no thresholds. Evidence: "Field observations: exploratory recordings during the first live-filter test (December 2026)".
 
 **Owner's priority:** background execution reliability first, then recorder throughput, then storage reliability, all before the formal filter validation (staged path step 3 of "Live hand filtering, off by default").
 
@@ -1327,14 +1367,10 @@ The investigation is about removing the dependency on page presentation:
 
 ### B. Recorder throughput (proposed questions)
 
-1. **Reduced-workload baseline, collected as E8.** With Warudo and OBS closed and MotionLab visible, the encoding stage returned to December's level (median 5.9 ms), and the recorder kept up at 15 frames per second. The computer had also been restarted, fewer tabs were open, and both the camera rate and the inference time were lower. So E8 doesn't isolate the cause, and it is no reason to replace the encoder.
-2. **Next, pending, not collected:** add the applications back one at a time, without restarting, with MotionLab visible so that recorder throughput isn't mixed with the known visibility limitation:
-   - MotionLab with Warudo;
-   - MotionLab with OBS;
-   - MotionLab with Warudo and OBS.
-
-   Each recording is kept as a baseline record (see "Performance baseline records" below). Uptime is not simulated: if performance degrades over days of ordinary use without a workload change, a recording made then is compared with E8.
-3. **If encoding is slow again under a known condition,** measure where the encoding stage waits.
+1. **Reduced-workload baseline, collected as E8.** With Warudo and OBS closed (MotionLab's visibility was requested, not confirmed), the encoding stage returned to December's level (median 5.9 ms), and the recorder kept up at 15 frames per second. The computer had also been restarted, fewer tabs were open, and both the camera rate and the inference time were lower. So E8 doesn't isolate the cause, and it is no reason to replace the encoder.
+2. **Workload comparisons, collected as E9–E11.** Warudo, OBS and both were added back one at a time, without restarting. The recorder kept up in all three, so workload alone didn't reproduce the slowdown (see "E9–E11: workload comparisons").
+3. **Next, collected as it occurs, not simulated:** if the slowdown recurs during ordinary use, make a short recording before restarting and capture the same system snapshot: uptime, free memory and the largest processes, and if possible the CPU, disk, GPU and GPU memory load. Compare both with the healthy records.
+4. **If encoding is slow again under a known condition,** measure where the encoding stage waits.
 
 Changes to encoding fall into two architectural categories:
 
@@ -1372,26 +1408,26 @@ Performance problems can be intermittent and can depend on the environment. So h
 
 **Current records:**
 
-| Field | E1–E7 (degraded; E6 shown where clips differ) | E8 (healthy, reduced workload) |
-|---|---|---|
-| Date (manifest, UTC) | 14 December 2026 *(recorded)* | 15 December 2026 *(recorded)* |
-| Hardware, operating system, browser version | the owner's Windows streaming setup *(reported)*; details *unknown* | the same *(reported)*; details *unknown* |
-| Uptime | about three days; about 71–72 h at shutdown *(estimate)* | recently restarted *(reported)*; duration *unknown* |
-| CPU, GPU and memory load | *unknown* | *unknown* |
-| Browser tabs | 16–18 *(estimate)* | 13 *(reported)* |
-| Warudo, OBS | running *(reported)*; OBS recording state *unknown* | closed *(reported)* |
-| MotionLab visibility | E6 visible throughout; E7 varied *(reported)* | visible throughout was requested, not confirmed; no delivery stops *(derived)* |
-| VMC bridge | *unknown* (the session was a Warudo test) | *unknown*: not starting it was requested, not confirmed |
-| MotionLab revision | *unknown*: the session tested #57's filter sets, so #57 or later | *unknown*: pulling `main` was requested, not confirmed; the clip doesn't record it |
-| Configuration | December configuration *(recorded)* | the same *(recorded)* |
-| Camera rate | 24–30 per s (E6 24.7) *(derived)* | 15.1 per s *(derived)* |
-| Saved rate | 2.6–6.6 per s (E6 3.8) *(derived)* | 15.0 per s *(derived)* |
-| Recorder skips; source misses | E6 264; 196 *(recorded)* | 0; 1 *(recorded)* |
-| Peak pending frames | 20 of 20 *(recorded)* | 3 of 20 *(recorded)* |
-| Inference median | 52–59 ms (E6 58 ms) *(derived)* | 33 ms *(derived)* |
-| Encoding stage median | bimodal: 79–90 ms in three clips, 1,158–1,208 ms in four (E6 1,184 ms) *(derived)* | 5.9 ms *(derived)* |
-| Delivery stops | two in E7 (14.9 s, 9.6 s) *(derived)* | none; largest interval between saved frames 144 ms *(derived)* |
-| Status | complete, except E3 and E4: partial (`InvalidStateError` on `close-image`) *(recorded)* | complete *(recorded)* |
+| Field | E1–E7 (degraded; E6 shown where clips differ) | E8 (healthy, reduced workload) | E9, E11, E10 (healthy; with Warudo / both / with OBS) |
+|---|---|---|---|
+| Date (manifest, UTC) | 14 December 2026 *(recorded)* | 15 December 2026 *(recorded)* | 17 December 2026 *(recorded)* |
+| Hardware, operating system, browser version | the owner's Windows streaming setup *(reported)*; details *unknown* | the same *(reported)*; details *unknown* | the same *(reported)*; details *unknown* |
+| Uptime | about three days; about 71–72 h at shutdown *(estimate)* | recently restarted *(reported)*; duration *unknown* | at most 2 h 40 min: the snapshot after the tests *(reported, operator-run system query)* |
+| CPU, GPU and memory load | *unknown* | *unknown* | CPU and GPU *unknown*; 10.4 of 31.1 GiB free after the tests *(reported, operator-run system query)* |
+| Browser tabs | 16–18 *(estimate)* | 13 *(reported)* | 18 at the snapshot after the tests *(reported)*; during the recordings not reported separately |
+| Warudo, OBS | running *(reported)*; OBS recording state *unknown* | closed *(reported)* | per test, as named *(reported)*; OBS recording requested, not confirmed |
+| MotionLab visibility | E6 visible throughout; E7 varied *(reported)* | visible throughout was requested, not confirmed; no delivery stops *(derived)* | visible throughout was requested, not confirmed; no delivery stops *(derived)* |
+| VMC bridge | *unknown* (the session was a Warudo test) | *unknown*: not starting it was requested, not confirmed | *unknown*: running with Warudo was requested, not confirmed |
+| MotionLab revision | *unknown*: the session tested #57's filter sets, so #57 or later | *unknown*: pulling `main` was requested, not confirmed; the clip doesn't record it | *unknown*: pulling `main` was requested, not confirmed; the clips don't record it |
+| Configuration | December configuration *(recorded)* | the same *(recorded)* | the same *(recorded)* |
+| Camera rate | 24–30 per s (E6 24.7) *(derived)* | 15.1 per s *(derived)* | 14.9 per s each *(derived)* |
+| Saved rate | 2.6–6.6 per s (E6 3.8) *(derived)* | 15.0 per s *(derived)* | 14.4 / 13.6 / 14.9 per s *(derived)* |
+| Recorder skips; source misses | E6 264; 196 *(recorded)* | 0; 1 *(recorded)* | 0; 19 / 52 / 0 *(recorded)* |
+| Peak pending frames | 20 of 20 *(recorded)* | 3 of 20 *(recorded)* | 4 / 4 / 3 of 20 *(recorded)* |
+| Inference median | 52–59 ms (E6 58 ms) *(derived)* | 33 ms *(derived)* | 42 / 45 / 35 ms *(derived)* |
+| Encoding stage median | bimodal: 79–90 ms in three clips, 1,158–1,208 ms in four (E6 1,184 ms) *(derived)* | 5.9 ms *(derived)* | 7.2 / 8.0 / 5.1 ms *(derived)* |
+| Delivery stops | two in E7 (14.9 s, 9.6 s) *(derived)* | none; largest interval between saved frames 144 ms *(derived)* | none; largest arrival gap 217 / 201 / 267 ms *(derived)* |
+| Status | complete, except E3 and E4: partial (`InvalidStateError` on `close-image`) *(recorded)* | complete *(recorded)* | complete *(recorded)* |
 
 **Where the records live (recommendation, not done here).** As records accumulate, they would make `docs/ARCHITECTURE.md` unnecessarily large. A dedicated performance evidence document would hold:
 - the records;
@@ -1429,7 +1465,7 @@ This proposal does not authorize:
 - production filter defaults;
 - filter parameter work.
 
-The exploratory clips E1–E8 stay exploratory. None is a D6 validation recording.
+The exploratory clips E1–E11 stay exploratory. None is a D6 validation recording.
 
 ## Deferred on purpose
 
