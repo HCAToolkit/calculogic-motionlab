@@ -139,6 +139,14 @@ describe("trialReport", () => {
     expect(report.trackProcessorBufferSize).toBe("default");
   });
 
+  it("carries the termination evidence into the report", () => {
+    const { trial } = trialWith("covered", 40_000);
+    const termination = { observedBy: "ended-event", track: "presentation-clone", path: null, acquiredTrackState: "live" } as const;
+    trial.end(30_000, "path-ended", null, undefined, termination);
+    const report = trialReport(trial.record, X1_TRIAL_PLAN);
+    expect(report).toMatchObject({ endedBy: "path-ended", termination });
+  });
+
   it("marks phases cut short by a stop as incomplete", () => {
     const { trial } = trialWith("covered", 40_000);
     trial.end(30_000, "stopped", null);

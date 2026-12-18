@@ -1,7 +1,17 @@
 import { CameraFrameSource, negotiatedSettings } from "../capture/cameraFrameSource";
 import type { SessionTimer } from "./perception-benchmark.logic";
 import { type CreateTrackProcessor, TrackFrameProbe } from "./track-frame-probe.logic";
-import { TrackDeliveryTrial, type PageVisibility, type TrialCondition, type TrialEnd, type TrialPaths, type TrialRecord } from "./track-delivery-trial.logic";
+import {
+  TrackDeliveryTrial,
+  type DeliveryPath,
+  type PageVisibility,
+  type TrialCondition,
+  type TrialEnd,
+  type TrialPaths,
+  type TrialRecord,
+  type TrialTermination,
+  type TrialTrackRole,
+} from "./track-delivery-trial.logic";
 
 /**
  * One trial of experiment X1 from camera start to release
@@ -39,13 +49,13 @@ export interface TrackDeliveryMedia {
   visibility(): PageVisibility;
 }
 
-type Ending = { by: TrialEnd; error?: string };
+type Ending = { by: TrialEnd; error?: string; termination?: TrialTermination };
 
 export class TrackDeliveryRun {
   readonly trial: TrackDeliveryTrial;
   /** Every track this trial acquired or cloned. Released by the run itself. */
   private tracks: MediaStreamTrack[] = [];
-  /** The acquired video track. Only the run's release stops it, so its end is the camera's. */
+  /** The acquired video track. Only the run's release stops it, so its ended state is evidence that the camera ended. */
   private original: MediaStreamTrack | null = null;
   private stopTrackListeners: (() => void)[] = [];
   private camera: CameraFrameSource | null = null;
@@ -98,7 +108,7 @@ export class TrackDeliveryRun {
     else void this.acquire();
 
     const end = await ended;
-    this.trial.end(this.now(), end.by, this.probe?.counters() ?? null, end.error);
+    this.trial.end(this.now(), end.by, this.probe?.counters() ?? null, end.error, end.termination);
     this.release();
     this.onChange();
     return this.trial.record;
@@ -128,7 +138,7 @@ export class TrackDeliveryRun {
         audio: false,
         video: { width: { ideal: width }, height: { ideal: height }, frameRate: { ideal: frameRate } },
       });
-      stream.getTracks().forEach((track) => this.own(track));
+      stream.getTracks().forEach((track) => this.own(track, "acquired"));
       if (this.pendingEnd) {
         this.release();
         return;
@@ -147,7 +157,7 @@ export class TrackDeliveryRun {
   }
 
   private startPaths(original: MediaStreamTrack): void {
-    const presentationStream = this.media.streamOf([this.own(original.clone())]);
+    const presentationStream = this.media.streamOf([this.own(original.clone(), "presentation-clone")]);
     const camera = new CameraFrameSource({}, {
       getUserMedia: async () => presentationStream,
       createVideo: () => this.media.createVideo(),
@@ -155,6 +165,7 @@ export class TrackDeliveryRun {
     });
     this.camera = camera;
     this.watch(
+      "presentation",
       camera.run((frame) => {
         this.trial.addArrival("presentation", {
           arrivalMs: frame.timing.arrivalMs,
@@ -167,41 +178,51 @@ export class TrackDeliveryRun {
 
     const create = this.media.createTrackProcessor;
     if (create && this.paths === "both") {
-      const probe = new TrackFrameProbe(this.own(original.clone()), create, () => this.now());
+      const probe = new TrackFrameProbe(this.own(original.clone(), "reader-clone"), create, () => this.now());
       this.probe = probe;
-      this.watch(probe.run((arrival) => this.trial.addArrival("track", arrival)));
+      this.watch("track", probe.run((arrival) => this.trial.addArrival("track", arrival)));
     }
   }
 
   /**
    * Keeps a track for release and listens for its end. `stop()` doesn't fire
-   * "ended", so an "ended" event means the camera itself ended (unplugged,
-   * taken by another application, or revoked), not this trial's release.
+   * "ended", so the event means the track ended without this trial stopping
+   * it. Which track ended, and the acquired track's state, are the evidence;
+   * the physical cause isn't inferred.
    */
-  private own(track: MediaStreamTrack): MediaStreamTrack {
+  private own(track: MediaStreamTrack, role: TrialTrackRole): MediaStreamTrack {
     this.tracks.push(track);
-    const onEnded = () => this.end("camera-ended");
+    const onEnded = () => this.terminated({ observedBy: "ended-event", track: role, path: null, acquiredTrackState: this.acquiredTrackState() });
     track.addEventListener("ended", onEnded);
     this.stopTrackListeners.push(() => track.removeEventListener("ended", onEnded));
     return track;
   }
 
   /**
-   * A path that ends by itself ends the trial: as "camera-ended" when the
-   * acquired track has ended (a path's end can arrive before the "ended"
-   * event), otherwise as "path-ended". The paths' own clones aren't consulted:
-   * each path stops its clone when it ends. A path that fails fails it. A path that stops delivering
-   * without ending is a stall, and the trial goes on measuring it.
+   * A path whose run ends by itself is a termination. The paths' clones aren't
+   * consulted: each path stops its own clone when it ends. A path that fails
+   * fails the trial. A path that stops delivering without ending is a stall,
+   * and the trial goes on measuring it.
    */
-  private watch(path: Promise<void>): void {
-    path.then(
-      () => this.end(this.cameraEnded() ? "camera-ended" : "path-ended"),
+  private watch(path: DeliveryPath, run: Promise<void>): void {
+    run.then(
+      () => this.terminated({ observedBy: "path-end", track: null, path, acquiredTrackState: this.acquiredTrackState() }),
       (error: unknown) => this.end("failed", error),
     );
   }
 
-  private cameraEnded(): boolean {
-    return this.original?.readyState === "ended";
+  /**
+   * One classification for events and path ends: "camera-ended" only when the
+   * acquired track has ended; otherwise "path-ended" (one path's track or run
+   * ended while the acquired track is live).
+   */
+  private terminated(termination: TrialTermination): void {
+    this.end(termination.acquiredTrackState === "ended" ? "camera-ended" : "path-ended", undefined, termination);
+  }
+
+  /** "live" also before acquisition. Read before cleanup, which stops it. */
+  private acquiredTrackState(): "live" | "ended" {
+    return this.original?.readyState === "ended" ? "ended" : "live";
   }
 
   private enter(phase: "before" | "condition" | "after"): void {
@@ -217,10 +238,10 @@ export class TrackDeliveryRun {
     this.timers.push(this.media.timer.setTimeout(callback, ms));
   }
 
-  private end(by: TrialEnd, error?: unknown): void {
+  private end(by: TrialEnd, error?: unknown, termination?: TrialTermination): void {
     if (this.pendingEnd) return;
     const message = error === undefined ? undefined : error instanceof Error ? error.message : String(error);
-    this.pendingEnd = message === undefined ? { by } : { by, error: message };
+    this.pendingEnd = { by, ...(message !== undefined ? { error: message } : {}), ...(termination ? { termination } : {}) };
     // Release at once, before the bookkeeping, so nothing keeps running behind a finished trial.
     this.release();
     this.finish?.(this.pendingEnd);

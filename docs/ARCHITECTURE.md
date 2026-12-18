@@ -1533,10 +1533,12 @@ These durations are protocol settings, not acceptance thresholds. The page never
 
 **Lifecycle.** `TrackDeliveryRun` owns the camera for one trial: it acquires the stream, starts both paths, sequences the phases and releases everything.
 - **It owns every track.** It keeps the acquired track and each clone it makes, and its release stops all of them itself: the timers, both paths (cancelling the track reader), then every track. Release never waits for a path's own startup. A presentation path still waiting on `video.play()` when the trial ends finds its clone already stopped, and starts no delivery once playback resolves.
-- **When it releases:** when the trial completes, when the operator presses Stop (also while the camera prompt is open; a stream granted afterwards is stopped on arrival), when the camera ends, when a path ends or fails, when the page is hidden for good (`pagehide`), and when the panel unmounts. Starting a trial while one runs is refused.
-- **A camera that ends and a stall are different results:**
-  - The run listens for `ended` on every track it owns. `stop()` doesn't fire that event, so it means the camera itself ended: unplugged, taken by another application, or revoked. The trial ends as `camera-ended`, also when only the presentation path runs, whose callbacks would otherwise just stop. A path whose read ends before the event is dispatched is classified by the acquired track's state, which only the run's own release can end.
-  - A path ending while the camera is live ends the trial as `path-ended`.
+- **When it releases:** when the trial completes, when the operator presses Stop (also while the camera prompt is open; a stream granted afterwards is stopped on arrival), when a track or path ends, when a path fails, when the page is hidden for good (`pagehide`), and when the panel unmounts. Starting a trial while one runs is refused.
+- **Track termination and a stall are different results.** The run gives each owned track a role (`acquired`, `presentation-clone`, `reader-clone`) and listens for `ended` on all of them. `stop()` doesn't fire that event, so an event means a track ended without the trial stopping it. A path whose run ends by itself is the other kind of termination. Both are classified the same way, by the acquired track's state, which only the run's own release can end:
+  - `camera-ended`: the acquired track had ended, whichever event or path end was observed first;
+  - `path-ended`: one path's clone or run ended while the acquired track was still live. With the track reader unavailable, this is what keeps the presentation clone's end apart from the camera's, where its callbacks would otherwise just stop.
+
+  The report's `termination` keeps the evidence: what was observed (`ended-event` or `path-end`), which track or path, and the acquired track's state, read before cleanup stops it. The physical cause (unplugging, another application, revoked permission) isn't inferred from the event.
   - A path that stops delivering without ending is a stall. The trial goes on and measures it as silence.
 
 **Ownership.** Everything experiment-specific lives in the files below, apart from the production pipeline. The production code it reuses is unchanged, apart from exporting the negotiated-settings reader.

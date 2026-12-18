@@ -60,14 +60,36 @@ export interface VisibilityChange {
  * How a trial ended:
  * - "completed": its after phase elapsed;
  * - "stopped": the operator stopped it, or the page was closed;
- * - "camera-ended": a camera track ended without the trial stopping it (unplugged, taken or revoked);
- * - "path-ended": a path ended by itself while its tracks were still live;
+ * - "camera-ended": the acquired camera track had ended (`readyState` "ended")
+ *   when the trial observed a termination, without the trial stopping it;
+ * - "path-ended": a path ended, or one path's own track ended, while the
+ *   acquired track was still live;
  * - "failed": the camera or a path failed.
  *
- * A path that stops delivering without ending is a stall, not an end: the
- * trial keeps measuring it as silence.
+ * Only the track's state is evidence; the physical cause (unplugging, another
+ * application, revoked permission) isn't inferred. A path that stops
+ * delivering without ending is a stall, not an end: the trial keeps
+ * measuring it as silence. `TrialTermination` keeps the evidence.
  */
 export type TrialEnd = "completed" | "stopped" | "camera-ended" | "path-ended" | "failed";
+
+/** The trial's tracks: the one acquired from the camera, and each path's clone of it. */
+export type TrialTrackRole = "acquired" | "presentation-clone" | "reader-clone";
+
+/**
+ * What the trial observed when it ended by "camera-ended" or "path-ended",
+ * captured before its own cleanup stopped anything.
+ */
+export interface TrialTermination {
+  /** "ended-event": a track's "ended" event. "path-end": a path's run ended by itself. */
+  readonly observedBy: "ended-event" | "path-end";
+  /** The track whose event was observed; null for a path end. */
+  readonly track: TrialTrackRole | null;
+  /** The path whose run ended; null for an event. */
+  readonly path: DeliveryPath | null;
+  /** The acquired track's `readyState` at that moment, before cleanup. */
+  readonly acquiredTrackState: "live" | "ended";
+}
 
 export interface TrialRecord {
   readonly condition: TrialCondition;
@@ -75,6 +97,8 @@ export interface TrialRecord {
   readonly endedAtMs: number | null;
   readonly endedBy: TrialEnd | null;
   readonly error: string | null;
+  /** The evidence for "camera-ended" and "path-ended"; null for any other end. */
+  readonly termination: TrialTermination | null;
   readonly paths: TrialPaths;
   /** "unavailable": the page has no `MediaStreamTrackProcessor`. "excluded": the presentation-only control. */
   readonly trackPath: "available" | "unavailable" | "excluded";
@@ -107,6 +131,7 @@ export class TrackDeliveryTrial {
   private endedAtMs: number | null = null;
   private endedBy: TrialEnd | null = null;
   private error: string | null = null;
+  private termination: TrialTermination | null = null;
   private lastVisibility: PageVisibility;
 
   constructor(private readonly start: TrialStart) {
@@ -153,8 +178,9 @@ export class TrackDeliveryTrial {
     if (!this.ended && this.operatorReturnMs === null) this.operatorReturnMs = atMs;
   }
 
-  end(atMs: number, endedBy: TrialEnd, trackCounters: ProcessorCounters | null, error?: string): void {
+  end(atMs: number, endedBy: TrialEnd, trackCounters: ProcessorCounters | null, error?: string, termination?: TrialTermination): void {
     if (this.ended) return;
+    this.termination = termination ?? null;
     this.closePhase(atMs, trackCounters);
     this.endedAtMs = atMs;
     this.endedBy = endedBy;
@@ -168,6 +194,7 @@ export class TrackDeliveryTrial {
       endedAtMs: this.endedAtMs,
       endedBy: this.endedBy,
       error: this.error,
+      termination: this.termination,
       paths: this.start.paths,
       trackPath: this.start.trackPath,
       requested: this.start.requested,

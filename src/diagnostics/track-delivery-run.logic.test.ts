@@ -311,41 +311,77 @@ describe("TrackDeliveryRun", () => {
       return { s, run, result };
     }
 
-    it("ends as camera-ended when the camera ends during the condition, and releases everything", async () => {
+    it("ends as camera-ended when the acquired track ends during the condition, and releases everything", async () => {
       const { s, result } = await inCondition();
       s.timer.advance(30_000);
-      s.original.all.forEach((t) => t.endExternally());
+      s.original.endExternally();
       const record = await result;
       expect(record.endedBy).toBe("camera-ended");
+      expect(record.termination).toEqual({ observedBy: "ended-event", track: "acquired", path: null, acquiredTrackState: "ended" });
       expect(record.phases.at(-1)).toMatchObject({ name: "condition", endMs: 30_000 });
-      expect(s.original.stop).toHaveBeenCalled();
+      expect(s.original.all.every((t) => t.readyState === "ended")).toBe(true);
       expect(s.timer.pending).toBe(0);
     });
 
-    it("ends as camera-ended without the track reader, where the presentation path would only go silent", async () => {
-      const { s, result } = await inCondition({ trackPath: false });
-      s.timer.advance(30_000);
-      // Only the presentation clone ends; its callbacks simply stop.
+    it("is camera-ended when a clone's event arrives first but the acquired track has already ended", async () => {
+      const { s, result } = await inCondition();
+      // The camera ended; the clone's event is dispatched before the acquired track's.
+      s.original.readyState = "ended";
       s.original.clones[0]!.endExternally();
       const record = await result;
       expect(record.endedBy).toBe("camera-ended");
-      expect(record.trackPath).toBe("unavailable");
+      expect(record.termination).toEqual({ observedBy: "ended-event", track: "presentation-clone", path: null, acquiredTrackState: "ended" });
     });
 
-    it("classifies a path that ends after its track ended, without an event, as camera-ended", async () => {
+    it("without the track reader, a presentation clone ending while the acquired track is live is path-ended, not a camera end", async () => {
+      const { s, result } = await inCondition({ trackPath: false });
+      s.timer.advance(30_000);
+      s.original.clones[0]!.endExternally();
+      const record = await result;
+      expect(record.endedBy).toBe("path-ended");
+      expect(record.trackPath).toBe("unavailable");
+      // The acquired track was live before cleanup; cleanup then stopped it.
+      expect(record.termination).toEqual({ observedBy: "ended-event", track: "presentation-clone", path: null, acquiredTrackState: "live" });
+      expect(s.original.stop).toHaveBeenCalled();
+    });
+
+    it("without the track reader, the acquired track ending is camera-ended, where the presentation path would only go silent", async () => {
+      const { s, result } = await inCondition({ trackPath: false });
+      s.original.endExternally();
+      const record = await result;
+      expect(record.endedBy).toBe("camera-ended");
+      expect(record.termination?.track).toBe("acquired");
+    });
+
+    it("a reader clone ending while the acquired track is live is path-ended", async () => {
       const { s, result } = await inCondition();
-      // The camera has ended (the acquired track is ended) but its event hasn't been dispatched yet.
+      s.original.clones[1]!.endExternally();
+      const record = await result;
+      expect(record.endedBy).toBe("path-ended");
+      expect(record.termination).toEqual({ observedBy: "ended-event", track: "reader-clone", path: null, acquiredTrackState: "live" });
+    });
+
+    it("a path end after the acquired track ended, before any event, is camera-ended", async () => {
+      const { s, result } = await inCondition();
       s.original.readyState = "ended";
       s.endTrackStream();
       const record = await result;
       expect(record.endedBy).toBe("camera-ended");
+      expect(record.termination).toEqual({ observedBy: "path-end", track: null, path: "track", acquiredTrackState: "ended" });
     });
 
-    it("classifies a path that ends while the camera is live as path-ended, though the path stopped its own clone", async () => {
+    it("a path end while the acquired track is live is path-ended, though the path stopped its own clone", async () => {
       const { s, result } = await inCondition();
       s.endTrackStream();
       const record = await result;
       expect(record.endedBy).toBe("path-ended");
+      expect(record.termination).toEqual({ observedBy: "path-end", track: null, path: "track", acquiredTrackState: "live" });
+    });
+
+    it("records no termination for a stop", async () => {
+      const { run, result } = await inCondition();
+      run.stop();
+      expect((await result).termination).toBeNull();
     });
 
     it("keeps measuring a stall: no frames for a long time doesn't end the trial", async () => {

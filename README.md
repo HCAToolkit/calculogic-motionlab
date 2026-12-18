@@ -172,7 +172,7 @@ A development-only page that compares two ways of reading the camera while the p
    - **Minimized window:** minimize the browser window, then restore it.
    - **Covered window:** put another application over the browser window so the page can't be seen at all, for example a maximized File Explorer. Don't minimize the browser. Then bring the browser back to the front.
 5. Back on the page, press **I'm back**. The page records 15 s more, then stops the camera by itself. The camera light should go off.
-6. Repeat steps 3–5 for each of the four conditions. **Stop** ends a trial at any time and releases the camera. If the camera is unplugged or another application takes it, the trial ends by itself and the report says so.
+6. Repeat steps 3–5 for each of the four conditions. **Stop** ends a trial at any time and releases the camera. If the camera stops, the trial ends by itself, and the report says which camera track ended. It doesn't say why.
 7. Only if the **background tab**, **minimized** or **covered** trial shows the video path still delivering frames, where the app normally stops: run that condition again with **Presentation only (control)** ticked. This checks that the second camera reader isn't changing the browser's behavior. Otherwise leave it unticked.
 8. Press **Copy report** and paste it where you share results. It covers every trial since the page was opened. Reloading the page discards them.
 

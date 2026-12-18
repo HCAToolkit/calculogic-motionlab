@@ -2,7 +2,17 @@ import type { NegotiatedVideoSettings } from "../capture/capturedFrame";
 import { distribution, type Distribution } from "./distribution.logic";
 import type { TrialPlan } from "./track-delivery-run.logic";
 import type { ProcessorCounters } from "./track-frame-probe.logic";
-import type { DeliveryPath, PageVisibility, PathArrival, TrialCondition, TrialEnd, TrialPaths, TrialPhaseName, TrialRecord } from "./track-delivery-trial.logic";
+import type {
+  DeliveryPath,
+  PageVisibility,
+  PathArrival,
+  TrialCondition,
+  TrialEnd,
+  TrialPaths,
+  TrialPhaseName,
+  TrialRecord,
+  TrialTermination,
+} from "./track-delivery-trial.logic";
 
 /**
  * Experiment X1's summaries and report (docs/ARCHITECTURE.md, "X1 experiment
@@ -165,6 +175,8 @@ export interface TrialReport {
   readonly condition: TrialCondition;
   readonly endedBy: TrialEnd | null;
   readonly error: string | null;
+  /** What was observed for "camera-ended" or "path-ended" (the trial ended then); null otherwise. */
+  readonly termination: TrialTermination | null;
   readonly durationMs: number | null;
   readonly paths: TrialPaths;
   readonly trackPath: TrialRecord["trackPath"];
@@ -317,6 +329,7 @@ export function trialReport(record: TrialRecord, plan: TrialPlan): TrialReport {
     condition: record.condition,
     endedBy: record.endedBy,
     error: record.error,
+    termination: record.termination,
     durationMs: record.endedAtMs === null ? null : round(record.endedAtMs - record.startedAtMs),
     paths: record.paths,
     trackPath: record.trackPath,
