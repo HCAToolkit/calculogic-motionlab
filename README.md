@@ -178,6 +178,31 @@ A development-only page that compares two ways of reading the camera while the p
 
 The report lists the browser version, the camera's negotiated resolution and frame rate, and for each path and phase the frame count, rate, gaps between frames, silences and recovery. It doesn't include the camera's name or device identifiers.
 
+## Experiment X5: background timers
+
+A development-only page that measures how regularly a 250 ms timer runs while the browser window is minimized, with no WebSocket, with an idle WebSocket, and with a WebSocket sending messages. A separate monitor process timestamps the connection and the messages on its own clock. It's experiment X5 of the background-execution investigation in `docs/ARCHITECTURE.md` ("X5 experiment page"). It uses no camera, runs no model and sends nothing to VMC. Its report has counts and timings only.
+
+Allow about 30 minutes: three trials of about 10 minutes each.
+
+**Before you start**
+- Close MotionLab's main page. Leave the bridge, Warudo and OBS as they usually are, and write down which are running.
+- Use Chrome or Edge on Windows. Don't change their settings for the test (for example Edge's efficiency mode or sleeping tabs); write in the note if you know they're on.
+- Make sure the computer won't sleep or lock during the next 30 minutes, and don't play sound in the experiment's window.
+
+**Steps**
+1. Open two PowerShell windows in the MotionLab folder. In the first, run `npm run x5:monitor` and leave it open. It prints a line when the page connects. In the second, run `npm run dev`.
+2. Open `http://localhost:5173/background-timer.html` in a **new browser window** that has only this tab, not maximized.
+3. In **Note**, write the revision (from `git rev-parse HEAD`), which applications are running, and anything unusual. Don't write anything that identifies you.
+4. Choose a condition and press **Start trial**. Keep the page visible until it says **Now**. That takes about 35 s.
+5. When the page says **Now**, read the **restore time** it shows, then minimize the browser window straight away. Leave it minimized until your taskbar clock shows the restore time, about 8 minutes later. Don't open the window early.
+6. Restore the window and press **I'm back**. The page records 30 s more, then ends the trial by itself.
+7. Repeat steps 4–6 for each of the three conditions: **No WebSocket**, **WebSocket, idle**, **WebSocket, sending messages**. **Stop** ends a trial at any time.
+8. Press **Copy report** and paste it where you share results. It covers every trial since the page was opened, including the monitor's records. Reloading the page discards them. Then stop the monitor with <kbd>Ctrl</kbd>+<kbd>C</kbd>.
+
+If a socket trial says it couldn't connect, check that the monitor's window is still open, then start the trial again.
+
+The report lists the browser version and, for each trial, the timer's ticks and gaps per phase and while minimized, visibility changes, connection events, message round trips, and what the monitor received. It contains no identifiers.
+
 ## Clip format (v2)
 
 ```
