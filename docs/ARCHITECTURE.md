@@ -1495,7 +1495,7 @@ None of them measures the visibility limitation again for its own sake. Each com
 
 #### X1 experiment page (development-only)
 
-Classification: implemented as a development-only page for experiment X1, which the owner authorized on its own after this investigation was adopted. It has not been run on the owner's hardware, and no result exists yet. X2–X5, runtime selection and any production integration remain unauthorized.
+Classification: implemented as a development-only page for experiment X1, which the owner authorized on its own after this investigation was adopted. The owner ran it once on Windows on 18 December 2026; the measured results are in "X1 results" below. X2–X5, runtime selection and any production integration remain unauthorized.
 
 **Question.** In the same browser page, reading the same camera, does direct track acquisition (O1, `MediaStreamTrackProcessor` on the page) keep delivering frames in conditions where video-presentation callbacks stop?
 
@@ -1557,6 +1557,63 @@ These durations are protocol settings, not acceptance thresholds. The page never
 **Simultaneous readers.** Reading the camera both ways at once is what makes the comparison controlled, but the track reader's presence might itself change how the browser schedules the page or delivers media. If both paths keep delivering while hidden, that doesn't by itself show that the presentation limitation is gone under normal MotionLab conditions. The page therefore has a **presentation-only control**: the same trial without a track reader (`paths: "presentation-only"`, track path reported as `excluded`). It is conditional. Run it only if the comparison doesn't reproduce the known stall of the presentation path. A stall that appears in the control but not in the comparison would point to the reader's influence.
 
 **What X1 settles and what it doesn't.** If the track path keeps delivering where the presentation path stops, removing the presentation dependency is a promising smaller path. It doesn't show that inference or output would keep running (X3, X5). If the track path stops too, that is evidence for further runtime separation. Either way, the result covers one browser, one camera and one machine.
+
+#### X1 results (Windows, 18 December 2026)
+
+Classification: measured field results, derived from the report the owner copied from the page. Only derived statistics are recorded here; the report itself is not committed.
+
+**Conditions.**
+- Browser: Microsoft Edge 159 (Chromium 159), user agent reporting Windows NT 10.0. One camera and one machine. The camera model is not recorded.
+- Revision: **unknown.** The operator's note was empty, so the report doesn't confirm that the page ran at the reviewed head. The other applications running (bridge, Warudo, OBS) are also **unknown.**
+- Camera settings, identical in all five trials: requested 1280×720 at 30 fps; negotiated 640×360 at 30 fps, `resizeMode` `none`.
+- Five trials, all `endedBy: completed`, with no error and no track termination. Four compare both paths; the fifth is the presentation-only control for the background tab. The presentation timeline was `capture-only` in every trial: every presentation frame had a `captureTime`, and every track frame had a timestamp.
+- The hidden spans lasted longer than the suggested 40 s, and differed between trials. Rates below are computed over each trial's own measured spans, not over the planned durations.
+
+**Delivery while hidden** (from `hiddenSpans`; the visible trial is its 40.0 s condition phase):
+
+| Trial | Paths | Span | Presentation frames | Presentation longest silence | Track frames | Track rate | Track longest silence |
+|---|---|---|---|---|---|---|---|
+| Visible and active | both | 40.0 s visible | 602 | 96 ms | 602 | 15.0 fps | 81 ms |
+| Background tab | both | 60.1 s hidden | 47 | 45.4 s | 897 | 14.9 fps | 209 ms |
+| Minimized window | both | 74.8 s hidden | 0 | 74.8 s (whole span) | 1,121 | 15.0 fps | 208 ms |
+| Covered window | both | 82.6 s hidden | 0 | 82.6 s (whole span) | 1,227 | 14.9 fps | 208 ms |
+| Background tab, control | presentation only | 47.2 s hidden | 0 | 47.2 s (whole span) | not run | — | — |
+
+**Continuous measured span** (before phase to trial end, warm-up excluded), longest silence per path:
+
+| Trial | Presentation | Track |
+|---|---|---|
+| Visible and active | 130 ms | 128 ms |
+| Background tab | 45.46 s | 209 ms |
+| Minimized window | 74.83 s | 208 ms |
+| Covered window | 82.60 s | 208 ms |
+| Background tab, control | 47.26 s | — |
+
+Each long presentation silence lies inside one condition phase; none crosses into the after phase.
+
+**Confirmed observations.**
+- **The track path kept delivering in every hidden condition**, at the same rate as when visible (14.9–15.0 fps, median interval 64 ms, p95 80 ms in every phase).
+- **The presentation path stopped.** It delivered no frame for the whole hidden span of the minimized trial, the covered trial and the control. In the background-tab comparison trial it delivered 47 frames in three bursts of about one second each, the first 45.4 s after the page became hidden; otherwise it was silent.
+- **A covered window was reported as hidden.** In the covered trial, `document.visibilityState` changed to `hidden` and back, so recovery was measured from visibility, not from "I'm back". All three hidden-condition trials and the control have visibility as their recovery basis.
+- **Both paths resumed at once on return.** The presentation path's first frame came 0.2–0.3 ms after visibility returned in the comparison trials and 13.8 ms in the control; the track path's next frame came 7.6–42 ms after it, within one frame interval.
+- **The track path's longest gaps are in the source timestamps too.** In every track summary, the longest arrival interval matches the longest source interval to within about 1 ms. While hidden, a few gaps of about 192–209 ms occurred; the median and p95 did not change. Such gaps aren't specific to hiding: the background-tab trial's after phase, with the page visible, had one of 208 ms, which the presentation path saw at the same moment (204 ms). Otherwise the visible phases' longest track gap was 128 ms.
+- **Almost nothing was discarded.** The processor reported one discarded frame in total, in the background-tab comparison trial, and none in the other three.
+- **Delivery was about 15 fps on both paths in every visible phase**, although the negotiated frame rate was 30.
+
+**Interpretation** (inferred, not measured).
+- On this setup, camera acquisition doesn't depend on video presentation: the camera kept producing frames, and a reader that doesn't need the page to present video received them while the page was hidden. The presentation path's dependency on visibility, recorded in the earlier field observation, is reproduced here in all three hidden conditions.
+- Removing the presentation dependency behind the frame-source boundary is therefore a promising smaller path, as "What X1 settles" anticipated. It doesn't show that inference, motion reconstruction, recording or VMC output would keep running while hidden. That needs X3 and X5, which are not authorized.
+- Because the longest track gaps appear in the frames' own timestamps, the reader was not late for those frames: no frame was timestamped in between. X1 can't tell whether the camera skipped them or the browser dropped them before the processor.
+
+**Unresolved.**
+- **The background-tab bursts.** The control delivered nothing while hidden, and the comparison trial delivered 47 frames. That suggests the track reader might influence the presentation path, but it doesn't establish it:
+  - the comparison's first burst came 45.4 s into the hidden span, and the control's hidden span ended at 47.2 s, so the control was barely long enough to show a burst at a similar time;
+  - the minimized and covered trials also ran both readers, and their presentation paths delivered nothing for 74.8 s and 82.6 s;
+  - what the operator did during the hidden span (for example, interacting with the tab strip) wasn't recorded, so operator activity isn't excluded.
+- **Longer hidden spans.** The longest hidden span was 82.6 s. Whether the track path keeps delivering after a page has been hidden for several minutes is not measured.
+- **The frame rate.** Why delivery was about 15 fps with 30 fps negotiated is unknown (for example, camera exposure in the lighting at the time). It was the same on both paths, so it doesn't affect the comparison.
+- **The negotiated resolution.** 640×360 was negotiated where 1280×720 was requested. Why is unknown; the camera may have been in use by another application, which the empty note can't confirm or exclude.
+- **The running revision and environment** are unknown, as above.
 
 **Not authorized here:**
 - runtime selection;
