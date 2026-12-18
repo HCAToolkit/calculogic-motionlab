@@ -15,6 +15,7 @@
     "check": "npm run typecheck && npm test",
     "bridge": "tsx bridge/vmcBridge.ts",
     "diagnose:motion-quality": "tsx scripts/offline-motion-quality.host.ts",
+    "x5:monitor": "tsx scripts/background-timer-monitor.host.ts",
     "validate:naming": "calculogic-validate-naming --scope=repo",
     "validate:tree": "calculogic-validate-tree --scope=repo"
   },
