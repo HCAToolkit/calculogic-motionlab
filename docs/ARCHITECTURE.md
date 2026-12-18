@@ -1515,7 +1515,7 @@ These durations are protocol settings, not acceptance thresholds. The page never
 
 **Measurements, per path and phase** (the common measurement protocol above):
 - frame count and delivery rate;
-- arrival intervals and source intervals, each as median, p95 and maximum, using the shared `distribution` statistics. Presentation-path source times are the callback's `captureTime` where the browser reports it, otherwise its media time. Track-path source times are `VideoFrame.timestamp`. Each path's source clock is used only within that path;
+- arrival intervals and source intervals, each as median, p95 and maximum, using the shared `distribution` statistics. Presentation-path source times are the production source's timeline (`timestampMs`: from the callback's `captureTime` where the browser reports it, otherwise from callback arrival), and the report states which basis it had. Track-path source times are `VideoFrame.timestamp`. Each path's source clock is used only within that path;
 - **silences**, the stretches without a frame: the leading silence (from the phase start to its first frame), the trailing silence (from its last frame to the phase end), the longest silence of any kind, and the five longest with their offsets. A phase with no frame at all is reported as an absence, with one silence the length of the phase, so it can't be mistaken for sparse delivery;
 - **recovery**: the time from the return to each path's first frame after it. The return is the last change of `document.visibilityState` to `visible` during the condition, or "I'm back" when the page saw none (as can happen with a covered window). Its basis is reported.
 
@@ -1523,7 +1523,7 @@ These durations are protocol settings, not acceptance thresholds. The page never
 - every `visibilitychange` with its time, plus the frames and longest silence of each path during each hidden span, kept separate from the operator's condition;
 - the negotiated settings of the track, without device identifiers (through the shared settings reader of `CameraFrameSource`);
 - the track processor's `discardedFrames` and `totalFrames` at each phase end, where the browser has them (Chrome 150 and later [BCD]); otherwise "not available";
-- the browser's user agent and the page's revision note.
+- the browser's user agent and the operator's note (the revision and the applications running).
 
 **Lifecycle.** `TrackDeliveryRun` owns the camera for one trial: it acquires the stream, starts both paths, sequences the phases and releases everything. Release stops each path (cancelling the track reader and stopping its clone), then stops the original track. It runs when the trial completes, when the operator presses Stop, when a path or the camera fails, when the page is hidden for good (`pagehide`), and when the panel unmounts. Starting a trial while one runs is refused.
 
