@@ -30,7 +30,7 @@ Digital drawings, exported from the owner's drawing application:
 | `square-to-head-construction-sequence.png` | Step-by-step sequence from a square, through its diagonals, midlines and nested diamonds, to a circle, a smaller square and a jaw circle, labelled "That looks familiar!". |
 | `barrel-grid.png` | A grid: a barrel-sided upper block over a straight-sided lower block, both subdivided by a blue grid. |
 
-Sketchbook photographs. Some were photographed sideways; turn `sphere-rotation-notes.jpg`, `head-proportion-pages.jpg` and `square-circle-diamond-sketch.jpg` 90° clockwise to read them. Camera metadata was removed before they were added; the image data is unchanged.
+Sketchbook photographs. Some were photographed sideways; turn `head-in-diamond-grid.jpg`, `sphere-rotation-notes.jpg`, `head-proportion-pages.jpg` and `square-circle-diamond-sketch.jpg` 90° clockwise to read them. Camera metadata was removed before they were added; the image data is unchanged.
 
 | File | Shows |
 |---|---|
