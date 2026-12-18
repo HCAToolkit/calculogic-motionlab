@@ -1,4 +1,5 @@
 import type { NegotiatedVideoSettings } from "../capture/capturedFrame";
+import { intervals, silencesOf, type Silence } from "./delivery-silences.logic";
 import { distribution, type Distribution } from "./distribution.logic";
 import type { TrialPlan } from "./track-delivery-run.logic";
 import type { ProcessorCounters } from "./track-frame-probe.logic";
@@ -17,18 +18,13 @@ import type {
 /**
  * Experiment X1's summaries and report (docs/ARCHITECTURE.md, "X1 experiment
  * page"). Descriptive only: no threshold, no pass or fail. Offsets are from
- * the trial's start (camera start), in ms.
+ * the trial's start (camera start), in ms. Silences follow
+ * delivery-silences.logic.ts, shared with X5.
  */
 
-const round = (value: number) => Math.round(value * 10) / 10;
+export type { Silence };
 
-/** A stretch without a frame on one path, inside one window. */
-export interface Silence {
-  /** "whole-window": no frame at all, an absence rather than sparse delivery. */
-  readonly kind: "leading" | "between" | "trailing" | "whole-window";
-  readonly startOffsetMs: number;
-  readonly durationMs: number;
-}
+const round = (value: number) => Math.round(value * 10) / 10;
 
 /** A silence of the continuous measured span, with every phase it overlaps, so a gap across a phase boundary stays one gap. */
 export interface SpanningSilence extends Silence {
@@ -62,24 +58,6 @@ export interface PathWindowSummary {
 /** The arrivals of [startMs, endMs). */
 function within(arrivals: readonly PathArrival[], startMs: number, endMs: number): PathArrival[] {
   return arrivals.filter((a) => a.arrivalMs >= startMs && a.arrivalMs < endMs);
-}
-
-/** Every silence of a window, in time order. `originMs` is the trial start, for offsets. */
-export function silencesOf(arrivalTimes: readonly number[], startMs: number, endMs: number, originMs: number): Silence[] {
-  const offset = (ms: number) => round(ms - originMs);
-  if (arrivalTimes.length === 0) return [{ kind: "whole-window", startOffsetMs: offset(startMs), durationMs: round(endMs - startMs) }];
-  const silences: Silence[] = [{ kind: "leading", startOffsetMs: offset(startMs), durationMs: round(arrivalTimes[0]! - startMs) }];
-  for (let i = 1; i < arrivalTimes.length; i++) {
-    silences.push({ kind: "between", startOffsetMs: offset(arrivalTimes[i - 1]!), durationMs: round(arrivalTimes[i]! - arrivalTimes[i - 1]!) });
-  }
-  silences.push({ kind: "trailing", startOffsetMs: offset(arrivalTimes.at(-1)!), durationMs: round(endMs - arrivalTimes.at(-1)!) });
-  return silences;
-}
-
-function intervals(values: readonly number[]): number[] {
-  const out: number[] = [];
-  for (let i = 1; i < values.length; i++) out.push(values[i]! - values[i - 1]!);
-  return out;
 }
 
 /** Source intervals between consecutive frames that both have a source time. */
