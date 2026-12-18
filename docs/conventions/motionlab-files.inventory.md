@@ -215,6 +215,12 @@ All 20 tests are `allowed-special-case` today and follow their subject. If the s
 | `src/ui/perception-benchmark-panel.build.tsx` | Benchmark session controls in the main app; copies the report | `build` | Session lifecycle belongs to `PerceptionApp` |
 | `src/ui/camera-delivery-panel.build.tsx` | Benchmark case A0: runs the camera with a counting consumer, no perception | `build` | Development page |
 | `src/camera-delivery.host.tsx` | Mounts the development-only camera-delivery page | `host` | Entry of `camera-delivery.html`, which `npm run dev` serves; not in the production build |
+| `src/diagnostics/track-frame-probe.logic.ts` | Experiment X1's track path: reads a camera track with `MediaStreamTrackProcessor`, closes each frame at once, reports arrivals and processor counters, and releases its track | `logic` | Experiment-only; not used by the production pipeline |
+| `src/diagnostics/track-delivery-run.logic.ts` | One X1 trial's lifecycle: acquires the camera, runs the presentation and track paths, sequences the phases, releases everything | `logic` | Experiment-only |
+| `src/diagnostics/track-delivery-trial.logic.ts` | One X1 trial's record: phases, arrivals per path, visibility changes and the return | `logic` | Owns no measurement |
+| `src/diagnostics/track-delivery-trial.results.ts` | Trial record → per-phase summaries (silences, recovery, hidden spans) and the copyable report | `results` | |
+| `src/ui/track-delivery-panel.build.tsx` | X1 page controls and condition prompts; copies the report | `build` | Development page; the trial lifecycle belongs to `track-delivery-run.logic.ts` |
+| `src/track-delivery.host.tsx` | Mounts the development-only X1 page | `host` | Entry of `track-delivery.html`, which `npm run dev` serves; not in the production build |
 
 ## Placement findings
 

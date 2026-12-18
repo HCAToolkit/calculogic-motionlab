@@ -1493,6 +1493,55 @@ Each is a development-only page or shell on the owner's Windows setup. It runs n
 
 None of them measures the visibility limitation again for its own sake. Each compares acquisition, scheduling or execution paths under the same conditions.
 
+#### X1 experiment page (development-only)
+
+Classification: implemented as a development-only page for experiment X1, which the owner authorized on its own after this investigation was adopted. It has not been run on the owner's hardware, and no result exists yet. X2–X5, runtime selection and any production integration remain unauthorized.
+
+**Question.** In the same browser page, reading the same camera, does direct track acquisition (O1, `MediaStreamTrackProcessor` on the page) keep delivering frames in conditions where video-presentation callbacks stop?
+
+**Equivalent conditions.** One camera stream per trial. Each path reads its own clone of the stream's video track, so both read the same camera at the same negotiated settings, and stopping one path can't end the other.
+- **Presentation path:** the production `CameraFrameSource`, unchanged, given the clone through its injectable media. Frames therefore arrive exactly as they do in the app: through `requestVideoFrameCallback` on a video element that isn't in the page.
+- **Track path:** a `MediaStreamTrackProcessor` created on the page with the default buffer size (none is requested), its readable stream read in a loop. Each `VideoFrame` is closed as soon as its timestamp is read, before anything else is done with it. Feature-detected: where the constructor doesn't exist, the path is reported as unavailable and the trial runs the presentation path alone.
+
+No model runs, nothing is drawn, and no frame, image, landmark or clip is kept or saved.
+
+**Trial sequence.** The operator runs one trial per condition: visible and active, background tab, minimized window, and window covered by another application.
+1. **Warm-up**, 5 s from the camera starting, excluded from every phase.
+2. **Before**, 15 s with the page visible.
+3. **Condition.** The page names the action, and the operator takes it (switches tabs, minimizes the window, or covers it) and holds it about 40 s, then returns and presses "I'm back". For the visible condition nothing changes, and the phase ends after 40 s by itself. The phase's boundaries are the operator's: they include the seconds before the action and after the return.
+4. **After**, 15 s with the page visible. Then the trial stops both paths and releases the camera.
+
+These durations are protocol settings, not acceptance thresholds. The page never decides whether a path passed.
+
+**Measurements, per path and phase** (the common measurement protocol above):
+- frame count and delivery rate;
+- arrival intervals and source intervals, each as median, p95 and maximum, using the shared `distribution` statistics. Presentation-path source times are the callback's `captureTime` where the browser reports it, otherwise its media time. Track-path source times are `VideoFrame.timestamp`. Each path's source clock is used only within that path;
+- **silences**, the stretches without a frame: the leading silence (from the phase start to its first frame), the trailing silence (from its last frame to the phase end), the longest silence of any kind, and the five longest with their offsets. A phase with no frame at all is reported as an absence, with one silence the length of the phase, so it can't be mistaken for sparse delivery;
+- **recovery**: the time from the return to each path's first frame after it. The return is the last change of `document.visibilityState` to `visible` during the condition, or "I'm back" when the page saw none (as can happen with a covered window). Its basis is reported.
+
+**Per trial:**
+- every `visibilitychange` with its time, plus the frames and longest silence of each path during each hidden span, kept separate from the operator's condition;
+- the negotiated settings of the track, without device identifiers (through the shared settings reader of `CameraFrameSource`);
+- the track processor's `discardedFrames` and `totalFrames` at each phase end, where the browser has them (Chrome 150 and later [BCD]); otherwise "not available";
+- the browser's user agent and the page's revision note.
+
+**Lifecycle.** `TrackDeliveryRun` owns the camera for one trial: it acquires the stream, starts both paths, sequences the phases and releases everything. Release stops each path (cancelling the track reader and stopping its clone), then stops the original track. It runs when the trial completes, when the operator presses Stop, when a path or the camera fails, when the page is hidden for good (`pagehide`), and when the panel unmounts. Starting a trial while one runs is refused.
+
+**Ownership.** Everything experiment-specific lives in the files below, apart from the production pipeline. The production code it reuses is unchanged, apart from exporting the negotiated-settings reader.
+
+| Responsibility | Owner |
+|---|---|
+| Presentation-path acquisition | `capture/cameraFrameSource.ts` (production, reused unchanged) |
+| Track-path acquisition: feature detection, read loop, closing frames, processor counters, release | `diagnostics/track-frame-probe.logic.ts` |
+| One trial's lifecycle: camera, both paths, phase sequence, cleanup | `diagnostics/track-delivery-run.logic.ts` |
+| One trial's record: phases, arrivals, visibility changes, the return | `diagnostics/track-delivery-trial.logic.ts` |
+| Summaries (silences, recovery, hidden spans) and the report | `diagnostics/track-delivery-trial.results.ts`, with `diagnostics/distribution.logic.ts` |
+| Controls, condition prompts, copying the report | `ui/track-delivery-panel.build.tsx`, mounted by `track-delivery.host.tsx` from `track-delivery.html` |
+
+**Report.** "Copy report" copies one JSON document with every trial run since the page was opened. It contains derived values only: conditions, counts, timings, visibility changes, negotiated settings, processor counters, the user agent and the operator's free-text note. It has no device identifiers or images. The owner's Windows steps are in `README.md`, "Experiment X1: camera track delivery".
+
+**What X1 settles and what it doesn't.** If the track path keeps delivering where the presentation path stops, removing the presentation dependency is a promising smaller path. It doesn't show that inference or output would keep running (X3, X5). If the track path stops too, that is evidence for further runtime separation. Either way, the result covers one browser, one camera and one machine.
+
 **Not authorized here:**
 - runtime selection;
 - experiments or implementation;
