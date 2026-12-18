@@ -154,6 +154,30 @@ It prints the date and time, how long the computer has been running since its la
 
 **7. Keep the evidence local.** The clip, the PowerShell output and any screenshots stay on your computer: clips contain camera frames and landmark data, and the system output names your processes and may include your user name. Share them for analysis only as you choose. Only reviewed, non-identifying measurements go into the repository, each marked as recorded, derived, reported, estimate or unknown (see the [performance baseline records](docs/ARCHITECTURE.md#performance-baseline-records-proposed-structure)).
 
+## Experiment X1: camera track delivery
+
+A development-only page that compares two ways of reading the camera while the page is visible, in a background tab, minimized, and covered by another window. It's experiment X1 of the background-execution investigation in `docs/ARCHITECTURE.md` ("X1 experiment page"). It runs no model and saves nothing: no images, landmarks or clips. Its report has counts and timings only.
+
+**Before you start**
+- Close MotionLab's main page and anything else using the camera, so only this page uses it. Leave the bridge, Warudo and OBS as they usually are, and write down which are running.
+- Use Chrome or Edge on Windows.
+
+**Steps**
+1. In the MotionLab folder, run `npm run dev`. Then open `http://localhost:5173/track-delivery.html` in a **new browser window** that has only this tab, not maximized, so you can minimize it or cover it.
+2. In **Note**, write the revision (from `git rev-parse HEAD`), which applications are running, and anything unusual. Don't write anything that identifies you.
+3. Choose a condition and press **Start trial**. Allow the camera when asked. Keep the page visible until it says **Now**. That takes about 20 s.
+4. When the page says **Now**, do what it asks and hold it for about 40 s. A phone timer helps.
+   - **Visible and active:** do nothing. The page continues by itself after 40 s.
+   - **Background tab:** open a new tab in the same window (<kbd>Ctrl</kbd>+<kbd>T</kbd>) and stay on it. Then come back to the experiment's tab.
+   - **Minimized window:** minimize the browser window, then restore it.
+   - **Covered window:** put another application over the browser window so the page can't be seen at all, for example a maximized File Explorer. Don't minimize the browser. Then bring the browser back to the front.
+5. Back on the page, press **I'm back**. The page records 15 s more, then stops the camera by itself. The camera light should go off.
+6. Repeat steps 3–5 for each of the four conditions. **Stop** ends a trial at any time and releases the camera. If the camera stops, the trial ends by itself, and the report says which camera track ended. It doesn't say why.
+7. Only if the **background tab**, **minimized** or **covered** trial shows the video path still delivering frames, where the app normally stops: run that condition again with **Presentation only (control)** ticked. This checks that the second camera reader isn't changing the browser's behavior. Otherwise leave it unticked.
+8. Press **Copy report** and paste it where you share results. It covers every trial since the page was opened. Reloading the page discards them.
+
+The report lists the browser version, the camera's negotiated resolution and frame rate, and for each path and phase the frame count, rate, gaps between frames, silences and recovery. It doesn't include the camera's name or device identifiers.
+
 ## Clip format (v2)
 
 ```

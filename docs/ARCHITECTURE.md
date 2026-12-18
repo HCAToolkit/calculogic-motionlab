@@ -1495,6 +1495,128 @@ Each is a development-only page or shell on the owner's Windows setup. It runs n
 
 None of them measures the visibility limitation again for its own sake. Each compares acquisition, scheduling or execution paths under the same conditions.
 
+#### X1 experiment page (development-only)
+
+Classification: implemented as a development-only page for experiment X1, which the owner authorized on its own after this investigation was adopted. The owner ran it once on Windows on 18 December 2026; the measured results are in "X1 results" below. X2–X5, runtime selection and any production integration remain unauthorized.
+
+**Question.** In the same browser page, reading the same camera, does direct track acquisition (O1, `MediaStreamTrackProcessor` on the page) keep delivering frames in conditions where video-presentation callbacks stop?
+
+**Equivalent conditions.** One camera stream per trial. Each path reads its own clone of the stream's video track, so both read the same camera at the same negotiated settings, and stopping one path can't end the other.
+- **Presentation path:** the production `CameraFrameSource`, unchanged, given the clone through its injectable media. Frames therefore arrive exactly as they do in the app: through `requestVideoFrameCallback` on a video element that isn't in the page.
+- **Track path:** a `MediaStreamTrackProcessor` created on the page with the default buffer size (none is requested), its readable stream read in a loop. Each `VideoFrame` is closed as soon as its timestamp is read, before anything else is done with it. Feature-detected: where the constructor doesn't exist, the path is reported as unavailable and the trial runs the presentation path alone.
+
+No model runs, nothing is drawn, and no frame, image, landmark or clip is kept or saved.
+
+**Trial sequence.** The operator runs one trial per condition: visible and active, background tab, minimized window, and window covered by another application.
+1. **Warm-up**, 5 s from the camera starting, excluded from every phase.
+2. **Before**, 15 s with the page visible.
+3. **Condition.** The page names the action, and the operator takes it (switches tabs, minimizes the window, or covers it) and holds it about 40 s, then returns and presses "I'm back". For the visible condition nothing changes, and the phase ends after 40 s by itself. The phase's boundaries are the operator's: they include the seconds before the action and after the return.
+4. **After**, 15 s with the page visible. Then the trial stops both paths and releases the camera.
+
+These durations are protocol settings, not acceptance thresholds. The page never decides whether a path passed.
+
+**Measurements, per path and phase** (the common measurement protocol above):
+- frame count and delivery rate;
+- arrival intervals and source intervals, each as median, p95 and maximum, using the shared `distribution` statistics. Source times are only the frames' own:
+  - presentation path: the callback's `captureTime`;
+  - track path: `VideoFrame.timestamp`.
+
+  A source interval is computed only between consecutive frames that both have a source time. The report counts frames with and without one. Each path's source clock is used only within that path;
+- **presentation timeline provenance.** The production source's timeline (`timestampMs`) falls back to arrival times when a capture time is missing, and adjusts values to keep them strictly increasing. X1 doesn't measure intervals on that timeline. It records each frame's basis, and the report says whether capture times, arrival fallback or both made up the measured frames (`capture-only`, `arrival-fallback-only`, `mixed` or `no-frames`). A synthesized timeline interval is never reported as a camera capture interval;
+- **silences**, the stretches without a frame: the leading silence (from the phase start to its first frame), the trailing silence (from its last frame to the phase end), the longest silence of any kind, and the five longest with their offsets. A phase with no frame at all is reported as an absence, with one silence the length of the phase, so it can't be mistaken for sparse delivery;
+- **continuous measured span.** The phases split a gap at their boundaries, so the report also summarizes the whole measured span as one window, from the before phase's start to the trial's end, with warm-up excluded. Its silences name every phase they overlap, so an interruption that crosses from the condition into the after phase is reported once, at its full length;
+- **recovery**: the time from the return to each path's first frame after it. The return is the last change of `document.visibilityState` to `visible` during the condition, or "I'm back" when the page saw none (as can happen with a covered window). Its basis is reported.
+
+**Per trial:**
+- every `visibilitychange` with its time, plus the frames and longest silence of each path during each hidden span, kept separate from the operator's condition;
+- the negotiated settings of the track, without device identifiers (through the shared settings reader of `CameraFrameSource`);
+- the track processor's `discardedFrames` and `totalFrames` at each phase end, where the browser has them (Chrome 150 and later [BCD]); otherwise "not available";
+- the browser's user agent and the operator's note (the revision and the applications running).
+
+**Lifecycle.** `TrackDeliveryRun` owns the camera for one trial: it acquires the stream, starts both paths, sequences the phases and releases everything.
+- **It owns every track.** It keeps the acquired track and each clone it makes, and its release stops all of them itself: the timers, both paths (cancelling the track reader), then every track. Release never waits for a path's own startup. A presentation path still waiting on `video.play()` when the trial ends finds its clone already stopped, and starts no delivery once playback resolves.
+- **When it releases:** when the trial completes, when the operator presses Stop (also while the camera prompt is open; a stream granted afterwards is stopped on arrival), when a track or path ends, when a path fails, when the page is hidden for good (`pagehide`), and when the panel unmounts. Starting a trial while one runs is refused.
+- **Track termination and a stall are different results.** The run gives each owned track a role (`acquired`, `presentation-clone`, `reader-clone`) and listens for `ended` on all of them. `stop()` doesn't fire that event, so an event means a track ended without the trial stopping it. A path whose run ends by itself is the other kind of termination. Both are classified the same way, by the acquired track's state, which only the run's own release can end:
+  - `camera-ended`: the acquired track had ended, whichever event or path end was observed first;
+  - `path-ended`: one path's clone or run ended while the acquired track was still live. With the track reader unavailable, this is what keeps the presentation clone's end apart from the camera's, where its callbacks would otherwise just stop.
+
+  The report's `termination` keeps the evidence: what was observed (`ended-event` or `path-end`), which track or path, and the acquired track's state, read before cleanup stops it. The physical cause (unplugging, another application, revoked permission) isn't inferred from the event.
+  - A path that stops delivering without ending is a stall. The trial goes on and measures it as silence.
+
+**Ownership.** Everything experiment-specific lives in the files below, apart from the production pipeline. The production code it reuses is unchanged, apart from exporting the negotiated-settings reader.
+
+| Responsibility | Owner |
+|---|---|
+| Presentation-path acquisition | `capture/cameraFrameSource.ts` (production, reused unchanged) |
+| Track-path acquisition: feature detection, read loop, closing frames, processor counters, release | `diagnostics/track-frame-probe.logic.ts` |
+| One trial's lifecycle: camera, both paths, phase sequence, cleanup | `diagnostics/track-delivery-run.logic.ts` |
+| One trial's record: phases, arrivals, visibility changes, the return | `diagnostics/track-delivery-trial.logic.ts` |
+| Summaries (per-phase and continuous silences, timestamp provenance, recovery, hidden spans) and the report | `diagnostics/track-delivery-trial.results.ts`, with `diagnostics/distribution.logic.ts` |
+| Controls, condition prompts, copying the report | `ui/track-delivery-panel.build.tsx`, mounted by `track-delivery.host.tsx` from `track-delivery.html` |
+
+**Report.** "Copy report" copies one JSON document with every trial run since the page was opened. It contains derived values only: conditions, counts, timings, visibility changes, negotiated settings, processor counters, the user agent and the operator's free-text note. It has no device identifiers or images. The owner's Windows steps are in `README.md`, "Experiment X1: camera track delivery".
+
+**Simultaneous readers.** Reading the camera both ways at once is what makes the comparison controlled, but the track reader's presence might itself change how the browser schedules the page or delivers media. If both paths keep delivering while hidden, that doesn't by itself show that the presentation limitation is gone under normal MotionLab conditions. The page therefore has a **presentation-only control**: the same trial without a track reader (`paths: "presentation-only"`, track path reported as `excluded`). It is conditional. Run it only if the comparison doesn't reproduce the known stall of the presentation path. A stall that appears in the control but not in the comparison would point to the reader's influence.
+
+**What X1 settles and what it doesn't.** If the track path keeps delivering where the presentation path stops, removing the presentation dependency is a promising smaller path. It doesn't show that inference or output would keep running (X3, X5). If the track path stops too, that is evidence for further runtime separation. Either way, the result covers one browser, one camera and one machine.
+
+#### X1 results (Windows, 18 December 2026)
+
+Classification: measured field results, derived from the report the owner copied from the page. Only derived statistics are recorded here; the report itself is not committed.
+
+**Conditions.**
+- Browser: Microsoft Edge 159 (Chromium 159), user agent reporting Windows NT 10.0. One camera and one machine. The camera model is not recorded.
+- Revision: **unknown.** The operator's note was empty, so the report doesn't confirm that the page ran at the reviewed head. The other applications running (bridge, Warudo, OBS) are also **unknown.**
+- Camera settings, identical in all five trials: requested 1280×720 at 30 fps; negotiated 640×360 at 30 fps, `resizeMode` `none`.
+- Five trials, all `endedBy: completed`, with no error and no track termination. Four compare both paths; the fifth is the presentation-only control for the background tab. The presentation timeline was `capture-only` in every trial: every presentation frame had a `captureTime`, and every track frame had a timestamp.
+- The hidden spans lasted longer than the suggested 40 s, and differed between trials. Rates below are computed over each trial's own measured spans, not over the planned durations.
+
+**Delivery while hidden** (from `hiddenSpans`; the visible trial is its 40.0 s condition phase):
+
+| Trial | Paths | Span | Presentation frames | Presentation longest silence | Track frames | Track rate | Track longest silence |
+|---|---|---|---|---|---|---|---|
+| Visible and active | both | 40.0 s visible | 602 | 96 ms | 602 | 15.0 fps | 81 ms |
+| Background tab | both | 60.1 s hidden | 47 | 45.4 s | 897 | 14.9 fps | 209 ms |
+| Minimized window | both | 74.8 s hidden | 0 | 74.8 s (whole span) | 1,121 | 15.0 fps | 208 ms |
+| Covered window | both | 82.6 s hidden | 0 | 82.6 s (whole span) | 1,227 | 14.9 fps | 208 ms |
+| Background tab, control | presentation only | 47.2 s hidden | 0 | 47.2 s (whole span) | not run | — | — |
+
+**Continuous measured span** (before phase to trial end, warm-up excluded), longest silence per path:
+
+| Trial | Presentation | Track |
+|---|---|---|
+| Visible and active | 130 ms | 128 ms |
+| Background tab | 45.46 s | 209 ms |
+| Minimized window | 74.83 s | 208 ms |
+| Covered window | 82.60 s | 208 ms |
+| Background tab, control | 47.26 s | — |
+
+Each long presentation silence lies inside one condition phase; none crosses into the after phase.
+
+**Confirmed observations.**
+- **The track path kept delivering in every hidden condition**, at the same rate as when visible (14.9–15.0 fps, median interval 64 ms, p95 80 ms in every phase).
+- **The presentation path stopped.** It delivered no frame for the whole hidden span of the minimized trial, the covered trial and the control. In the background-tab comparison trial it delivered 47 frames in three bursts of about one second each, the first 45.4 s after the page became hidden; otherwise it was silent.
+- **A covered window was reported as hidden.** In the covered trial, `document.visibilityState` changed to `hidden` and back, so recovery was measured from visibility, not from "I'm back". All three hidden-condition trials and the control have visibility as their recovery basis.
+- **On return, the presentation path resumed at once.** Its first frame came 0.2–0.3 ms after visibility returned in the comparison trials, and 13.8 ms after it in the control. The track path had kept delivering throughout, so it had nothing to resume: its next frame came 7.6–42 ms after visibility returned, within one frame interval.
+- **The track path's large hidden-period gaps are in the source timestamps too.** While hidden, a few gaps of about 192–209 ms occurred; the median and p95 did not change. For the longest of them, the arrival and source maxima of the continuous measured span agree to within about 1 ms (209.1 and 208.1 ms in the background-tab trial, 207.9 and 208.1 ms minimized, 207.9 and 208.0 ms covered). The agreement doesn't hold for every summary: in the minimized trial's after phase, the longest arrival interval was 86.9 ms and the longest source interval 80.4 ms. Such gaps aren't specific to hiding: the background-tab trial's after phase, with the page visible, had one of 208 ms, which the presentation path saw at the same moment (204 ms). Otherwise the visible phases' longest track gap was 128 ms.
+- **Almost nothing was discarded.** The processor reported one discarded frame in total, in the background-tab comparison trial, and none in the other three.
+- **Delivery was about 15 fps on both paths in every visible phase**, although the negotiated frame rate was 30.
+
+**Interpretation** (inferred, not measured).
+- On this setup, camera acquisition doesn't depend on video presentation: the camera kept producing frames, and a reader that doesn't need the page to present video received them while the page was hidden. The presentation path's dependency on visibility, recorded in the earlier field observation, is reproduced here in all three hidden conditions.
+- Removing the presentation dependency behind the frame-source boundary is therefore a promising smaller path, as "What X1 settles" anticipated. It doesn't show that inference, motion reconstruction, recording or VMC output would keep running while hidden. That needs X3 and X5, which are not authorized.
+- Because the large hidden-period gaps also appear in the frames' own timestamps, they are mostly gaps in the frames the processor received, not delays in reading them. Matching maxima support this but don't prove it: X1 doesn't pair each arrival gap with its source interval, so some reader scheduling delay isn't excluded. Nor can X1 tell whether the camera skipped the missing frames or the browser dropped them before the processor.
+
+**Unresolved.**
+- **The background-tab bursts.** The control delivered nothing while hidden, and the comparison trial delivered 47 frames. That suggests the track reader might influence the presentation path, but it doesn't establish it:
+  - the comparison's first burst came 45.4 s into the hidden span, and the control's hidden span ended at 47.2 s, so the control was barely long enough to show a burst at a similar time;
+  - the minimized and covered trials also ran both readers, and their presentation paths delivered nothing for 74.8 s and 82.6 s;
+  - what the operator did during the hidden span (for example, interacting with the tab strip) wasn't recorded, so operator activity isn't excluded.
+- **Longer hidden spans.** The longest hidden span was 82.6 s. Whether the track path keeps delivering after a page has been hidden for several minutes is not measured.
+- **The frame rate.** Why delivery was about 15 fps with 30 fps negotiated is unknown (for example, camera exposure in the lighting at the time). It was the same on both paths, so it doesn't affect the comparison.
+- **The negotiated resolution.** 640×360 was negotiated where 1280×720 was requested. Why is unknown; the camera may have been in use by another application, which the empty note can't confirm or exclude.
+- **The running revision and environment** are unknown, as above.
+
 **Not authorized here:**
 - runtime selection;
 - experiments or implementation;

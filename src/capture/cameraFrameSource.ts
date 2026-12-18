@@ -190,7 +190,7 @@ export class CameraFrameSource implements FrameSource {
 }
 
 /** The negotiated settings of the stream's video track, without device or group identifiers. */
-function negotiatedSettings(stream: MediaStream): NegotiatedVideoSettings | null {
+export function negotiatedSettings(stream: MediaStream): NegotiatedVideoSettings | null {
   const track = stream.getVideoTracks?.()[0];
   if (!track?.getSettings) return null;
   const { width, height, frameRate, aspectRatio, resizeMode } = track.getSettings() as MediaTrackSettings & { resizeMode?: string };
