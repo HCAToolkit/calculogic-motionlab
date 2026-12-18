@@ -6,10 +6,15 @@ import type { PageVisibility } from "./track-delivery-trial.logic";
 
 class FakeVideo {
   srcObject: unknown = null;
+  /** Replace to hold playback startup open. */
+  playGate: Promise<void> = Promise.resolve();
   private callbacks = new Map<number, VideoFrameRequestCallback>();
   private nextId = 1;
   play() {
-    return Promise.resolve();
+    return this.playGate;
+  }
+  get pendingCallbacks() {
+    return this.callbacks.size;
   }
   requestVideoFrameCallback(cb: VideoFrameRequestCallback) {
     const id = this.nextId++;
@@ -19,35 +24,57 @@ class FakeVideo {
   cancelVideoFrameCallback(id: number) {
     this.callbacks.delete(id);
   }
-  present(presentedFrames: number) {
+  present(presentedFrames: number, captureTime?: number) {
     const [id, cb] = [...this.callbacks][0] ?? [];
     if (!cb || id === undefined) return false;
     this.callbacks.delete(id);
-    cb(0, { width: 1280, height: 720, presentedFrames, mediaTime: presentedFrames / 30, expectedDisplayTime: 0, presentationTime: 0 } as VideoFrameCallbackMetadata);
+    cb(0, {
+      width: 1280,
+      height: 720,
+      presentedFrames,
+      mediaTime: presentedFrames / 30,
+      expectedDisplayTime: 0,
+      presentationTime: 0,
+      ...(captureTime !== undefined ? { captureTime } : {}),
+    } as VideoFrameCallbackMetadata);
     return true;
   }
 }
 
-interface FakeTrack {
-  stop: ReturnType<typeof vi.fn>;
-  clone(): FakeTrack;
-  getSettings(): MediaTrackSettings;
-  clones: FakeTrack[];
+/** A track whose stop() ends it silently, as in browsers; `endExternally` is the camera ending (fires "ended"). */
+class FakeTrack {
+  readyState: MediaStreamTrackState = "live";
+  readonly clones: FakeTrack[] = [];
+  private listeners = new Set<() => void>();
+  readonly stop = vi.fn(() => {
+    this.readyState = "ended";
+  });
+  clone(): FakeTrack {
+    const c = new FakeTrack();
+    this.clones.push(c);
+    return c;
+  }
+  getSettings(): MediaTrackSettings {
+    return { width: 1280, height: 720, frameRate: 30, deviceId: "secret-device", groupId: "secret-group" };
+  }
+  addEventListener(_type: "ended", listener: () => void) {
+    this.listeners.add(listener);
+  }
+  removeEventListener(_type: "ended", listener: () => void) {
+    this.listeners.delete(listener);
+  }
+  endExternally() {
+    if (this.readyState === "ended") return;
+    this.readyState = "ended";
+    this.listeners.forEach((l) => l());
+  }
+  /** This track and every clone, recursively. */
+  get all(): FakeTrack[] {
+    return [this, ...this.clones.flatMap((c) => c.all)];
+  }
 }
 
-function fakeTrack(): FakeTrack {
-  const track: FakeTrack = {
-    stop: vi.fn(),
-    clones: [],
-    clone: () => {
-      const c = fakeTrack();
-      track.clones.push(c);
-      return c;
-    },
-    getSettings: () => ({ width: 1280, height: 720, frameRate: 30, deviceId: "secret-device", groupId: "secret-group" }),
-  };
-  return track;
-}
+const fakeTrack = () => new FakeTrack();
 
 function setup(options: { trackPath?: boolean } = {}) {
   const timer = new ManualSessionTimer();
@@ -77,6 +104,8 @@ function setup(options: { trackPath?: boolean } = {}) {
   };
   let presented = 0;
   return {
+    /** Closes the track reader's stream, as when its track ends. */
+    endTrackStream: () => controller?.close(),
     timer,
     media,
     original,
@@ -85,8 +114,8 @@ function setup(options: { trackPath?: boolean } = {}) {
     deny: (e: unknown) => userMedia.reject(e),
     setVisibility: (v: PageVisibility) => (visibility = v),
     /** One frame on each available path at the current time. */
-    async frame(paths: { presentation?: boolean; track?: boolean } = { presentation: true, track: true }) {
-      if (paths.presentation) video.present(++presented);
+    async frame(paths: { presentation?: boolean; track?: boolean; captureTime?: number } = { presentation: true, track: true }) {
+      if (paths.presentation) video.present(++presented, paths.captureTime);
       if (paths.track && controller) {
         const index = closed.length;
         controller.enqueue({ timestamp: timer.now() * 1000, close: () => closed.push(index) });
@@ -134,7 +163,8 @@ describe("TrackDeliveryRun", () => {
     expect(record.operatorReturnMs).toBe(31_000);
     expect(record.visibilityChanges.map((c) => c.state)).toEqual(["hidden", "visible"]);
     expect(record.negotiated).toEqual({ width: 1280, height: 720, frameRate: 30 });
-    expect(record.presentationTimeline).toBe("callback-arrival");
+    // No capture time from this fake: no source time, and the arrival fallback recorded as provenance.
+    expect(record.arrivals.presentation.every((a) => a.sourceMs === null && a.timelineBasis === "callback-arrival")).toBe(true);
     // The original and both clones are stopped.
     expect(s.original.stop).toHaveBeenCalled();
     expect(s.original.clones).toHaveLength(2);
@@ -226,5 +256,140 @@ describe("TrackDeliveryRun", () => {
     const record = await run.run();
     expect(record.endedBy).toBe("stopped");
     expect(s.media.getUserMedia).not.toHaveBeenCalled();
+  });
+
+  describe("release during partial initialization (X1-R1)", () => {
+    it("stop while video.play() is pending releases every track at once, and a late play() starts nothing", async () => {
+      const s = setup();
+      const play = deferred<void>();
+      s.video.playGate = play.promise;
+      const run = new TrackDeliveryRun("covered", s.media);
+      const result = run.run();
+      s.grant();
+      await flush();
+      expect(s.original.all.filter((t) => t.readyState === "live")).toHaveLength(3);
+
+      run.stop();
+      const record = await result;
+      expect(record.endedBy).toBe("stopped");
+      expect(s.original.all.every((t) => t.readyState === "ended")).toBe(true);
+
+      play.resolve();
+      await flush();
+      expect(s.video.pendingCallbacks).toBe(0);
+      expect(record.arrivals.presentation).toHaveLength(0);
+      expect(s.timer.pending).toBe(0);
+    });
+
+    it("a play() that rejects after Stop changes nothing", async () => {
+      const s = setup();
+      const play = deferred<void>();
+      s.video.playGate = play.promise;
+      const run = new TrackDeliveryRun("visible", s.media);
+      const result = run.run();
+      s.grant();
+      await flush();
+      run.stop();
+      const record = await result;
+      play.reject(new Error("play interrupted"));
+      await flush();
+      expect(record.endedBy).toBe("stopped");
+      expect(record.error).toBeNull();
+    });
+  });
+
+  describe("camera termination (X1-R2)", () => {
+    async function inCondition(options: { trackPath?: boolean } = {}) {
+      const s = setup(options);
+      const run = new TrackDeliveryRun("minimized", s.media);
+      const result = run.run();
+      s.grant();
+      await flush();
+      s.timer.advance(X1_TRIAL_PLAN.warmUpMs);
+      s.timer.advance(X1_TRIAL_PLAN.warmUpMs + X1_TRIAL_PLAN.beforeMs);
+      expect(run.trial.phase).toBe("condition");
+      return { s, run, result };
+    }
+
+    it("ends as camera-ended when the camera ends during the condition, and releases everything", async () => {
+      const { s, result } = await inCondition();
+      s.timer.advance(30_000);
+      s.original.all.forEach((t) => t.endExternally());
+      const record = await result;
+      expect(record.endedBy).toBe("camera-ended");
+      expect(record.phases.at(-1)).toMatchObject({ name: "condition", endMs: 30_000 });
+      expect(s.original.stop).toHaveBeenCalled();
+      expect(s.timer.pending).toBe(0);
+    });
+
+    it("ends as camera-ended without the track reader, where the presentation path would only go silent", async () => {
+      const { s, result } = await inCondition({ trackPath: false });
+      s.timer.advance(30_000);
+      // Only the presentation clone ends; its callbacks simply stop.
+      s.original.clones[0]!.endExternally();
+      const record = await result;
+      expect(record.endedBy).toBe("camera-ended");
+      expect(record.trackPath).toBe("unavailable");
+    });
+
+    it("classifies a path that ends after its track ended, without an event, as camera-ended", async () => {
+      const { s, result } = await inCondition();
+      // The camera has ended (the acquired track is ended) but its event hasn't been dispatched yet.
+      s.original.readyState = "ended";
+      s.endTrackStream();
+      const record = await result;
+      expect(record.endedBy).toBe("camera-ended");
+    });
+
+    it("classifies a path that ends while the camera is live as path-ended, though the path stopped its own clone", async () => {
+      const { s, result } = await inCondition();
+      s.endTrackStream();
+      const record = await result;
+      expect(record.endedBy).toBe("path-ended");
+    });
+
+    it("keeps measuring a stall: no frames for a long time doesn't end the trial", async () => {
+      const { s, run } = await inCondition();
+      s.timer.advance(600_000);
+      await flush();
+      expect(run.trial.ended).toBe(false);
+      expect(run.trial.phase).toBe("condition");
+      run.stop();
+    });
+  });
+
+  it("keeps the camera's capture time as the source time, and records the timeline's basis per frame (X1-R3)", async () => {
+    const s = setup();
+    const run = new TrackDeliveryRun("visible", s.media);
+    const result = run.run();
+    s.grant();
+    await flush();
+    s.timer.advance(100);
+    await s.frame({ presentation: true, captureTime: 90 });
+    s.timer.advance(133);
+    await s.frame({ presentation: true });
+    run.stop();
+    const record = await result;
+    expect(record.arrivals.presentation).toEqual([
+      { arrivalMs: 100, sourceMs: 90, timelineBasis: "source-capture" },
+      // Capture time missing: no source time, though the production timeline continued from arrival.
+      { arrivalMs: 133, sourceMs: null, timelineBasis: "callback-arrival" },
+    ]);
+  });
+
+  it("the presentation-only control reads one clone and no track processor (X1-R5)", async () => {
+    const s = setup();
+    const run = new TrackDeliveryRun("background-tab", s.media, X1_TRIAL_PLAN, undefined, "presentation-only");
+    const result = run.run();
+    s.grant();
+    await flush();
+    await s.frame();
+    run.stop();
+    const record = await result;
+    expect(record.paths).toBe("presentation-only");
+    expect(record.trackPath).toBe("excluded");
+    expect(s.original.clones).toHaveLength(1);
+    expect(record.arrivals.track).toHaveLength(0);
+    expect(s.original.all.every((t) => t.readyState === "ended")).toBe(true);
   });
 });

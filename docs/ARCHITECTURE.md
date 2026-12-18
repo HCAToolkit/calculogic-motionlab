@@ -1515,8 +1515,14 @@ These durations are protocol settings, not acceptance thresholds. The page never
 
 **Measurements, per path and phase** (the common measurement protocol above):
 - frame count and delivery rate;
-- arrival intervals and source intervals, each as median, p95 and maximum, using the shared `distribution` statistics. Presentation-path source times are the production source's timeline (`timestampMs`: from the callback's `captureTime` where the browser reports it, otherwise from callback arrival), and the report states which basis it had. Track-path source times are `VideoFrame.timestamp`. Each path's source clock is used only within that path;
+- arrival intervals and source intervals, each as median, p95 and maximum, using the shared `distribution` statistics. Source times are only the frames' own:
+  - presentation path: the callback's `captureTime`;
+  - track path: `VideoFrame.timestamp`.
+
+  A source interval is computed only between consecutive frames that both have a source time. The report counts frames with and without one. Each path's source clock is used only within that path;
+- **presentation timeline provenance.** The production source's timeline (`timestampMs`) falls back to arrival times when a capture time is missing, and adjusts values to keep them strictly increasing. X1 doesn't measure intervals on that timeline. It records each frame's basis, and the report says whether capture times, arrival fallback or both made up the measured frames (`capture-only`, `arrival-fallback-only`, `mixed` or `no-frames`). A synthesized timeline interval is never reported as a camera capture interval;
 - **silences**, the stretches without a frame: the leading silence (from the phase start to its first frame), the trailing silence (from its last frame to the phase end), the longest silence of any kind, and the five longest with their offsets. A phase with no frame at all is reported as an absence, with one silence the length of the phase, so it can't be mistaken for sparse delivery;
+- **continuous measured span.** The phases split a gap at their boundaries, so the report also summarizes the whole measured span as one window, from the before phase's start to the trial's end, with warm-up excluded. Its silences name every phase they overlap, so an interruption that crosses from the condition into the after phase is reported once, at its full length;
 - **recovery**: the time from the return to each path's first frame after it. The return is the last change of `document.visibilityState` to `visible` during the condition, or "I'm back" when the page saw none (as can happen with a covered window). Its basis is reported.
 
 **Per trial:**
@@ -1525,7 +1531,13 @@ These durations are protocol settings, not acceptance thresholds. The page never
 - the track processor's `discardedFrames` and `totalFrames` at each phase end, where the browser has them (Chrome 150 and later [BCD]); otherwise "not available";
 - the browser's user agent and the operator's note (the revision and the applications running).
 
-**Lifecycle.** `TrackDeliveryRun` owns the camera for one trial: it acquires the stream, starts both paths, sequences the phases and releases everything. Release stops each path (cancelling the track reader and stopping its clone), then stops the original track. It runs when the trial completes, when the operator presses Stop, when a path or the camera fails, when the page is hidden for good (`pagehide`), and when the panel unmounts. Starting a trial while one runs is refused.
+**Lifecycle.** `TrackDeliveryRun` owns the camera for one trial: it acquires the stream, starts both paths, sequences the phases and releases everything.
+- **It owns every track.** It keeps the acquired track and each clone it makes, and its release stops all of them itself: the timers, both paths (cancelling the track reader), then every track. Release never waits for a path's own startup. A presentation path still waiting on `video.play()` when the trial ends finds its clone already stopped, and starts no delivery once playback resolves.
+- **When it releases:** when the trial completes, when the operator presses Stop (also while the camera prompt is open; a stream granted afterwards is stopped on arrival), when the camera ends, when a path ends or fails, when the page is hidden for good (`pagehide`), and when the panel unmounts. Starting a trial while one runs is refused.
+- **A camera that ends and a stall are different results:**
+  - The run listens for `ended` on every track it owns. `stop()` doesn't fire that event, so it means the camera itself ended: unplugged, taken by another application, or revoked. The trial ends as `camera-ended`, also when only the presentation path runs, whose callbacks would otherwise just stop. A path whose read ends before the event is dispatched is classified by the acquired track's state, which only the run's own release can end.
+  - A path ending while the camera is live ends the trial as `path-ended`.
+  - A path that stops delivering without ending is a stall. The trial goes on and measures it as silence.
 
 **Ownership.** Everything experiment-specific lives in the files below, apart from the production pipeline. The production code it reuses is unchanged, apart from exporting the negotiated-settings reader.
 
@@ -1535,10 +1547,12 @@ These durations are protocol settings, not acceptance thresholds. The page never
 | Track-path acquisition: feature detection, read loop, closing frames, processor counters, release | `diagnostics/track-frame-probe.logic.ts` |
 | One trial's lifecycle: camera, both paths, phase sequence, cleanup | `diagnostics/track-delivery-run.logic.ts` |
 | One trial's record: phases, arrivals, visibility changes, the return | `diagnostics/track-delivery-trial.logic.ts` |
-| Summaries (silences, recovery, hidden spans) and the report | `diagnostics/track-delivery-trial.results.ts`, with `diagnostics/distribution.logic.ts` |
+| Summaries (per-phase and continuous silences, timestamp provenance, recovery, hidden spans) and the report | `diagnostics/track-delivery-trial.results.ts`, with `diagnostics/distribution.logic.ts` |
 | Controls, condition prompts, copying the report | `ui/track-delivery-panel.build.tsx`, mounted by `track-delivery.host.tsx` from `track-delivery.html` |
 
 **Report.** "Copy report" copies one JSON document with every trial run since the page was opened. It contains derived values only: conditions, counts, timings, visibility changes, negotiated settings, processor counters, the user agent and the operator's free-text note. It has no device identifiers or images. The owner's Windows steps are in `README.md`, "Experiment X1: camera track delivery".
+
+**Simultaneous readers.** Reading the camera both ways at once is what makes the comparison controlled, but the track reader's presence might itself change how the browser schedules the page or delivers media. If both paths keep delivering while hidden, that doesn't by itself show that the presentation limitation is gone under normal MotionLab conditions. The page therefore has a **presentation-only control**: the same trial without a track reader (`paths: "presentation-only"`, track path reported as `excluded`). It is conditional. Run it only if the comparison doesn't reproduce the known stall of the presentation path. A stall that appears in the control but not in the comparison would point to the reader's influence.
 
 **What X1 settles and what it doesn't.** If the track path keeps delivering where the presentation path stops, removing the presentation dependency is a promising smaller path. It doesn't show that inference or output would keep running (X3, X5). If the track path stops too, that is evidence for further runtime separation. Either way, the result covers one browser, one camera and one machine.
 

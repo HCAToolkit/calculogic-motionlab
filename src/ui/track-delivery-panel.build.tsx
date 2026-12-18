@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { browserCameraMedia } from "../capture/cameraFrameSource";
 import { browserSessionTimer } from "../diagnostics/perception-benchmark.logic";
 import { TrackDeliveryRun, X1_TRIAL_PLAN, type TrackDeliveryMedia } from "../diagnostics/track-delivery-run.logic";
-import { TRIAL_CONDITIONS, type TrialCondition, type TrialRecord } from "../diagnostics/track-delivery-trial.logic";
+import { TRIAL_CONDITIONS, type TrialCondition, type TrialPaths, type TrialRecord } from "../diagnostics/track-delivery-trial.logic";
 import { trialReport, x1Report } from "../diagnostics/track-delivery-trial.results";
 import { browserTrackProcessorFactory } from "../diagnostics/track-frame-probe.logic";
 
@@ -44,6 +44,7 @@ const ms = (value: number | null | undefined) => (value === null || value === un
 export function TrackDeliveryPanel() {
   const [condition, setCondition] = useState<TrialCondition>("visible");
   const [note, setNote] = useState("");
+  const [paths, setPaths] = useState<TrialPaths>("both");
   const [records, setRecords] = useState<TrialRecord[]>([]);
   const [status, setStatus] = useState("No trial yet.");
   const [, setTick] = useState(0);
@@ -74,7 +75,7 @@ export function TrackDeliveryPanel() {
 
   const start = async () => {
     if (current.current) return;
-    const run = new TrackDeliveryRun(condition, browserMedia(), X1_TRIAL_PLAN, () => setTick((t) => t + 1));
+    const run = new TrackDeliveryRun(condition, browserMedia(), X1_TRIAL_PLAN, () => setTick((t) => t + 1), paths);
     current.current = run;
     setCopied(false);
     setStatus("Starting the camera…");
@@ -120,6 +121,10 @@ export function TrackDeliveryPanel() {
             ))}
           </select>
         </label>
+        <label title="The control without a track reader. Use it only if the comparison doesn't reproduce the known stall (README).">
+          <input type="checkbox" checked={paths === "presentation-only"} disabled={running} onChange={(e) => setPaths(e.target.checked ? "presentation-only" : "both")} />
+          Presentation only (control)
+        </label>
         <label>
           Note <input value={note} size={40} placeholder="revision, running applications" onChange={(e) => setNote(e.target.value)} />
         </label>
@@ -141,7 +146,7 @@ export function TrackDeliveryPanel() {
           <p style={{ fontSize: 20 }}>{prompt}</p>
           <p>
             {CONDITION_LABELS[run.condition]}, phase {phase ?? "starting"}: presentation {run.trial.framesOn("presentation")} frames
-            {trackAvailable ? `, track ${run.trial.framesOn("track")} frames` : ""}.
+            {run.trial.record.trackPath === "available" ? `, track ${run.trial.framesOn("track")} frames` : ""}.
           </p>
         </>
       ) : (
@@ -158,7 +163,7 @@ function TrialTable({ records }: { records: readonly TrialRecord[] }) {
     <table style={{ borderCollapse: "collapse", marginTop: 12 }}>
       <thead>
         <tr>
-          {["Condition", "Ended", "Path", "Before: fps", "Condition: fps", "Condition: longest silence", "After: fps", "Recovery"].map((h) => (
+          {["Condition", "Paths", "Ended", "Path", "Before: fps", "Condition: fps", "Longest silence (continuous)", "After: fps", "Recovery"].map((h) => (
             <th key={h} style={{ textAlign: "left", padding: "2px 10px" }}>
               {h}
             </th>
@@ -172,21 +177,22 @@ function TrialTable({ records }: { records: readonly TrialRecord[] }) {
           return (["presentation", "track"] as const).map((path) => {
             const summary = (name: string) => (path === "presentation" ? phase(name)?.presentation : phase(name)?.track);
             const recovery = path === "presentation" ? report.recovery.presentationMs : report.recovery.trackMs;
-            const unavailable = path === "track" && report.trackPath === "unavailable";
+            const unavailable = path === "track" && report.trackPath !== "available";
             return (
               <tr key={`${i}-${path}`}>
                 <td style={{ padding: "2px 10px" }}>{path === "presentation" ? CONDITION_LABELS[record.condition] : ""}</td>
+                <td style={{ padding: "2px 10px" }}>{path === "presentation" ? report.paths : ""}</td>
                 <td style={{ padding: "2px 10px" }}>{path === "presentation" ? report.endedBy : ""}</td>
                 <td style={{ padding: "2px 10px" }}>{path}</td>
                 {unavailable ? (
                   <td colSpan={5} style={{ padding: "2px 10px" }}>
-                    unavailable
+                    {report.trackPath}
                   </td>
                 ) : (
                   <>
                     <td style={{ padding: "2px 10px" }}>{summary("before")?.ratePerS ?? "–"}</td>
                     <td style={{ padding: "2px 10px" }}>{summary("condition")?.ratePerS ?? "–"}</td>
-                    <td style={{ padding: "2px 10px" }}>{ms(summary("condition")?.longestSilenceMs)}</td>
+                    <td style={{ padding: "2px 10px" }}>{ms((path === "presentation" ? report.measured?.presentation : report.measured?.track)?.longestSilenceMs)}</td>
                     <td style={{ padding: "2px 10px" }}>{summary("after")?.ratePerS ?? "–"}</td>
                     <td style={{ padding: "2px 10px" }}>{report.recovery.basis === "none" ? "–" : ms(recovery)}</td>
                   </>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { X1_TRIAL_PLAN } from "./track-delivery-run.logic";
 import { TrackDeliveryTrial, type TrialCondition } from "./track-delivery-trial.logic";
-import { hiddenSpansOf, recoveryOf, silencesOf, summarizeWindow, trialReport, x1Report } from "./track-delivery-trial.results";
+import { hiddenSpansOf, measuredSpanOf, presentationTimelineOf, recoveryOf, silencesOf, summarizeWindow, trialReport, x1Report } from "./track-delivery-trial.results";
 
 const at = (...times: number[]) => times.map((arrivalMs) => ({ arrivalMs, sourceMs: arrivalMs + 1000 }));
 
@@ -43,6 +43,7 @@ describe("summarizeWindow", () => {
     expect(summary.arrivalIntervalMs).toMatchObject({ count: 2, max: 40 });
     // Only consecutive frames that both have a source time.
     expect(summary.sourceIntervalMs).toMatchObject({ count: 1, max: 33 });
+    expect(summary).toMatchObject({ framesWithSourceTime: 2, framesWithoutSourceTime: 1 });
   });
 
   it("keeps the five longest silences, longest first", () => {
@@ -56,6 +57,7 @@ function trialWith(condition: TrialCondition, conditionMs: number, initial: "vis
   const trial = new TrackDeliveryTrial({
     condition,
     startedAtMs: 0,
+    paths: "both",
     trackPath: "available",
     initialVisibility: initial,
     requested: { width: 1280, height: 720, frameRate: 30 },
@@ -157,5 +159,69 @@ describe("x1Report", () => {
     expect(report.trials).toHaveLength(1);
     const text = JSON.stringify(report);
     expect(text).not.toMatch(/deviceId|groupId|label/);
+  });
+});
+
+describe("continuous measured span (X1-R4)", () => {
+  it("keeps a gap that crosses the condition-to-after boundary as one silence, with both phases", () => {
+    const { trial, t } = trialWith("minimized", 40_000);
+    // Delivery stops 10 s before the return and resumes 5 s into the after phase.
+    for (let at = t.before; at <= t.after - 10_000; at += 1_000) trial.addArrival("presentation", { arrivalMs: at, sourceMs: null });
+    trial.addArrival("presentation", { arrivalMs: t.after + 5_000, sourceMs: null });
+    trial.noteOperatorReturn(t.after);
+    trial.beginPhase("after", t.after, null);
+    trial.end(t.end, "completed", null);
+
+    const report = trialReport(trial.record, X1_TRIAL_PLAN);
+    // The phases see two pieces of it.
+    expect(report.phases.find((p) => p.name === "condition")!.presentation.trailingSilenceMs).toBe(10_000);
+    expect(report.phases.find((p) => p.name === "after")!.presentation.leadingSilenceMs).toBe(5_000);
+    // The continuous span sees one 15 s gap, across both phases.
+    const measured = measuredSpanOf(trial.record)!;
+    expect(measured).toMatchObject({ startOffsetMs: t.before, durationMs: t.end - t.before });
+    expect(measured.presentation.longestSilences[0]).toEqual({
+      kind: "between",
+      startOffsetMs: t.after - 10_000,
+      durationMs: 15_000,
+      phases: ["condition", "after"],
+    });
+    expect(report.measured).toEqual(measured);
+  });
+
+  it("excludes warm-up, and is absent before the before phase starts", () => {
+    const { trial } = trialWith("visible", 40_000);
+    trial.addArrival("track", { arrivalMs: 1_000, sourceMs: null });
+    trial.end(30_000, "stopped", null);
+    expect(measuredSpanOf(trial.record)!.track!.frames).toBe(0);
+
+    const early = new TrackDeliveryTrial({
+      condition: "visible",
+      startedAtMs: 0,
+      paths: "both",
+      trackPath: "available",
+      initialVisibility: "visible",
+      requested: { width: 1280, height: 720, frameRate: 30 },
+    });
+    early.beginPhase("warm-up", 0, null);
+    early.end(2_000, "stopped", null);
+    expect(measuredSpanOf(early.record)).toBeNull();
+  });
+});
+
+describe("presentation timeline provenance (X1-R3)", () => {
+  it("reports capture-only, arrival-fallback-only, mixed or no frames over the measured span", () => {
+    const { trial, t } = trialWith("visible", 40_000);
+    const frame = (at: number, basis: "source-capture" | "callback-arrival") =>
+      trial.addArrival("presentation", { arrivalMs: at, sourceMs: basis === "source-capture" ? at - 5 : null, timelineBasis: basis });
+    frame(t.before + 10, "source-capture");
+    frame(t.before + 60, "source-capture");
+    const record = () => trial.record;
+    expect(presentationTimelineOf(record(), t.before, t.end)).toEqual({ captureBasisFrames: 2, arrivalFallbackFrames: 0, provenance: "capture-only" });
+    frame(t.before + 110, "callback-arrival");
+    expect(presentationTimelineOf(record(), t.before, t.end).provenance).toBe("mixed");
+    expect(presentationTimelineOf(record(), t.before + 100, t.end).provenance).toBe("arrival-fallback-only");
+    expect(presentationTimelineOf(record(), t.end, t.end + 1).provenance).toBe("no-frames");
+    // Source intervals use only consecutive frames that both have a capture time: one interval, never the fallback.
+    expect(summarizeWindow(record().arrivals.presentation, t.before, t.end, 0).sourceIntervalMs).toMatchObject({ count: 1, max: 50 });
   });
 });

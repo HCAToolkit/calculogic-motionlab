@@ -25,9 +25,22 @@ export type PageVisibility = "visible" | "hidden";
 
 export interface PathArrival {
   readonly arrivalMs: number;
-  /** The path's source timeline, if it has one; comparable only within the path. */
+  /**
+   * The frame's own source time, measured, never synthesized: the camera's
+   * capture time on the presentation path, `VideoFrame.timestamp` on the
+   * track path. Null when the frame has none. Comparable only within a path.
+   */
   readonly sourceMs: number | null;
+  /**
+   * Presentation path only: the basis of the production source's timeline for
+   * this frame (capture time, or arrival fallback when the capture time was
+   * missing). Kept as provenance; that timeline isn't used for intervals.
+   */
+  readonly timelineBasis?: TimestampBasis;
 }
+
+/** "both": the comparison. "presentation-only": the control without a track reader. */
+export type TrialPaths = "both" | "presentation-only";
 
 export interface PhaseSpan {
   readonly name: TrialPhaseName;
@@ -47,10 +60,14 @@ export interface VisibilityChange {
  * How a trial ended:
  * - "completed": its after phase elapsed;
  * - "stopped": the operator stopped it, or the page was closed;
- * - "source-ended": a path ended by itself (the track ended);
+ * - "camera-ended": a camera track ended without the trial stopping it (unplugged, taken or revoked);
+ * - "path-ended": a path ended by itself while its tracks were still live;
  * - "failed": the camera or a path failed.
+ *
+ * A path that stops delivering without ending is a stall, not an end: the
+ * trial keeps measuring it as silence.
  */
-export type TrialEnd = "completed" | "stopped" | "source-ended" | "failed";
+export type TrialEnd = "completed" | "stopped" | "camera-ended" | "path-ended" | "failed";
 
 export interface TrialRecord {
   readonly condition: TrialCondition;
@@ -58,10 +75,9 @@ export interface TrialRecord {
   readonly endedAtMs: number | null;
   readonly endedBy: TrialEnd | null;
   readonly error: string | null;
-  /** Whether the page has `MediaStreamTrackProcessor`. Without it the trial runs the presentation path alone. */
-  readonly trackPath: "available" | "unavailable";
-  /** The basis of the presentation path's source timeline, from its first frame; null before it. */
-  readonly presentationTimeline: TimestampBasis | null;
+  readonly paths: TrialPaths;
+  /** "unavailable": the page has no `MediaStreamTrackProcessor`. "excluded": the presentation-only control. */
+  readonly trackPath: "available" | "unavailable" | "excluded";
   readonly requested: { readonly width: number; readonly height: number; readonly frameRate: number };
   readonly negotiated: NegotiatedVideoSettings | null;
   readonly phases: readonly PhaseSpan[];
@@ -75,7 +91,8 @@ export interface TrialRecord {
 export interface TrialStart {
   readonly condition: TrialCondition;
   readonly startedAtMs: number;
-  readonly trackPath: "available" | "unavailable";
+  readonly paths: TrialPaths;
+  readonly trackPath: TrialRecord["trackPath"];
   readonly initialVisibility: PageVisibility;
   readonly requested: TrialRecord["requested"];
 }
@@ -86,7 +103,6 @@ export class TrackDeliveryTrial {
   private track: PathArrival[] = [];
   private changes: VisibilityChange[] = [];
   private negotiated: NegotiatedVideoSettings | null = null;
-  private presentationTimeline: TimestampBasis | null = null;
   private operatorReturnMs: number | null = null;
   private endedAtMs: number | null = null;
   private endedBy: TrialEnd | null = null;
@@ -114,14 +130,9 @@ export class TrackDeliveryTrial {
     this.negotiated = settings;
   }
 
-  addArrival(path: DeliveryPath, arrival: PathArrival, presentationBasis?: TimestampBasis): void {
+  addArrival(path: DeliveryPath, arrival: PathArrival): void {
     if (this.ended) return;
-    if (path === "presentation") {
-      this.presentationTimeline ??= presentationBasis ?? null;
-      this.presentation.push(arrival);
-    } else {
-      this.track.push(arrival);
-    }
+    (path === "presentation" ? this.presentation : this.track).push(arrival);
   }
 
   /** Records a change of `document.visibilityState`; repeats of the current state are ignored. */
@@ -157,8 +168,8 @@ export class TrackDeliveryTrial {
       endedAtMs: this.endedAtMs,
       endedBy: this.endedBy,
       error: this.error,
+      paths: this.start.paths,
       trackPath: this.start.trackPath,
-      presentationTimeline: this.presentationTimeline,
       requested: this.start.requested,
       negotiated: this.negotiated,
       phases: [...this.phases],

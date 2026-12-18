@@ -1,8 +1,8 @@
-import type { NegotiatedVideoSettings, TimestampBasis } from "../capture/capturedFrame";
+import type { NegotiatedVideoSettings } from "../capture/capturedFrame";
 import { distribution, type Distribution } from "./distribution.logic";
 import type { TrialPlan } from "./track-delivery-run.logic";
 import type { ProcessorCounters } from "./track-frame-probe.logic";
-import type { DeliveryPath, PageVisibility, PathArrival, TrialCondition, TrialEnd, TrialPhaseName, TrialRecord } from "./track-delivery-trial.logic";
+import type { DeliveryPath, PageVisibility, PathArrival, TrialCondition, TrialEnd, TrialPaths, TrialPhaseName, TrialRecord } from "./track-delivery-trial.logic";
 
 /**
  * Experiment X1's summaries and report (docs/ARCHITECTURE.md, "X1 experiment
@@ -20,6 +20,11 @@ export interface Silence {
   readonly durationMs: number;
 }
 
+/** A silence of the continuous measured span, with every phase it overlaps, so a gap across a phase boundary stays one gap. */
+export interface SpanningSilence extends Silence {
+  readonly phases: readonly TrialPhaseName[];
+}
+
 export interface PathWindowSummary {
   readonly frames: number;
   /** Frames per second over the window; null for a window of no length. */
@@ -27,7 +32,14 @@ export interface PathWindowSummary {
   /** True when the window has no frame: an absence, not sparse delivery. */
   readonly absent: boolean;
   readonly arrivalIntervalMs: Distribution | null;
+  /**
+   * Intervals between the frames' own source times, only between consecutive
+   * frames that both have one. Never computed from a synthesized timeline.
+   */
   readonly sourceIntervalMs: Distribution | null;
+  /** Frames with and without their own source time, so source intervals can be read against coverage. */
+  readonly framesWithSourceTime: number;
+  readonly framesWithoutSourceTime: number;
   /** From the window's start to its first frame (the whole window when absent). */
   readonly leadingSilenceMs: number;
   /** From the window's last frame to its end (the whole window when absent). */
@@ -83,6 +95,8 @@ export function summarizeWindow(arrivals: readonly PathArrival[], startMs: numbe
     absent: inWindow.length === 0,
     arrivalIntervalMs: distribution(intervals(times)),
     sourceIntervalMs: distribution(sourceIntervals(inWindow)),
+    framesWithSourceTime: inWindow.filter((a) => a.sourceMs !== null).length,
+    framesWithoutSourceTime: inWindow.filter((a) => a.sourceMs === null).length,
     leadingSilenceMs: silences[0]!.durationMs,
     trailingSilenceMs: silences.at(-1)!.durationMs,
     longestSilenceMs: longest[0]!.durationMs,
@@ -125,14 +139,39 @@ export interface RecoveryReport {
   readonly trackMs: number | null;
 }
 
+/**
+ * Which basis the production source's timeline had on the measured
+ * presentation frames. Only provenance: intervals use capture times
+ * directly, so arrival fallback never stands in for a capture interval.
+ */
+export interface PresentationTimelineReport {
+  readonly captureBasisFrames: number;
+  readonly arrivalFallbackFrames: number;
+  readonly provenance: "capture-only" | "arrival-fallback-only" | "mixed" | "no-frames";
+}
+
+export interface ContinuousPathSummary extends Omit<PathWindowSummary, "longestSilences"> {
+  readonly longestSilences: readonly SpanningSilence[];
+}
+
+export interface MeasuredSpanReport {
+  readonly startOffsetMs: number;
+  readonly durationMs: number;
+  readonly presentation: ContinuousPathSummary;
+  readonly track: ContinuousPathSummary | null;
+}
+
 export interface TrialReport {
   readonly condition: TrialCondition;
   readonly endedBy: TrialEnd | null;
   readonly error: string | null;
   readonly durationMs: number | null;
-  readonly trackPath: "available" | "unavailable";
+  readonly paths: TrialPaths;
+  readonly trackPath: TrialRecord["trackPath"];
   readonly trackProcessorBufferSize: "default";
-  readonly presentationTimeline: TimestampBasis | null;
+  readonly presentationTimeline: PresentationTimelineReport;
+  /** From the before phase's start to the trial's end (warm-up excluded), as one continuous span. */
+  readonly measured: MeasuredSpanReport | null;
   readonly requested: TrialRecord["requested"];
   readonly negotiated: NegotiatedVideoSettings | null;
   readonly phases: readonly PhaseReport[];
@@ -194,6 +233,59 @@ export function hiddenSpansOf(record: TrialRecord): HiddenSpanReport[] {
   }));
 }
 
+/** The phases a stretch [startMs, endMs] overlaps, warm-up excluded. */
+function phasesOverlapping(record: TrialRecord, startMs: number, endMs: number, trialEndMs: number): TrialPhaseName[] {
+  return record.phases
+    .filter((p) => p.name !== "warm-up")
+    .filter((p) => {
+      const phaseEnd = p.endMs ?? trialEndMs;
+      return startMs < phaseEnd && endMs > p.startMs;
+    })
+    .map((p) => p.name);
+}
+
+export function presentationTimelineOf(record: TrialRecord, startMs: number, endMs: number): PresentationTimelineReport {
+  const frames = within(record.arrivals.presentation, startMs, endMs);
+  const captureBasisFrames = frames.filter((a) => a.timelineBasis === "source-capture").length;
+  const arrivalFallbackFrames = frames.filter((a) => a.timelineBasis === "callback-arrival").length;
+  const provenance =
+    frames.length === 0
+      ? "no-frames"
+      : arrivalFallbackFrames === 0
+        ? "capture-only"
+        : captureBasisFrames === 0
+          ? "arrival-fallback-only"
+          : "mixed";
+  return { captureBasisFrames, arrivalFallbackFrames, provenance };
+}
+
+/**
+ * The whole measured span as one window. Its silences are the same as the
+ * phases' except that a gap crossing a phase boundary is one silence, with
+ * the phases it spans.
+ */
+export function measuredSpanOf(record: TrialRecord): MeasuredSpanReport | null {
+  const first = record.phases.find((p) => p.name === "before");
+  const endMs = record.endedAtMs;
+  if (!first || endMs === null) return null;
+  const onPath = (arrivals: readonly PathArrival[]): ContinuousPathSummary => {
+    const summary = summarizeWindow(arrivals, first.startMs, endMs, record.startedAtMs);
+    return {
+      ...summary,
+      longestSilences: summary.longestSilences.map((silence) => {
+        const startMs = record.startedAtMs + silence.startOffsetMs;
+        return { ...silence, phases: phasesOverlapping(record, startMs, startMs + silence.durationMs, endMs) };
+      }),
+    };
+  };
+  return {
+    startOffsetMs: round(first.startMs - record.startedAtMs),
+    durationMs: round(endMs - first.startMs),
+    presentation: onPath(record.arrivals.presentation),
+    track: record.trackPath === "available" ? onPath(record.arrivals.track) : null,
+  };
+}
+
 export function trialReport(record: TrialRecord, plan: TrialPlan): TrialReport {
   const endMs = record.endedAtMs ?? record.startedAtMs;
   const planned: Partial<Record<TrialPhaseName, number>> = {
@@ -226,9 +318,11 @@ export function trialReport(record: TrialRecord, plan: TrialPlan): TrialReport {
     endedBy: record.endedBy,
     error: record.error,
     durationMs: record.endedAtMs === null ? null : round(record.endedAtMs - record.startedAtMs),
+    paths: record.paths,
     trackPath: record.trackPath,
     trackProcessorBufferSize: "default",
-    presentationTimeline: record.presentationTimeline,
+    presentationTimeline: presentationTimelineOf(record, record.phases.find((p) => p.name === "before")?.startMs ?? endMs, endMs),
+    measured: measuredSpanOf(record),
     requested: record.requested,
     negotiated: record.negotiated,
     phases,
@@ -266,7 +360,7 @@ export function x1Report(records: readonly TrialRecord[], plan: TrialPlan, meta:
     note: meta.note,
     plan,
     paths: {
-      presentation: "requestVideoFrameCallback on a video element (the production CameraFrameSource)",
+      presentation: "requestVideoFrameCallback on a video element (the production CameraFrameSource); source times are the callback's captureTime only",
       track: "MediaStreamTrackProcessor on the page, default buffer size, each frame closed at once",
     },
     trials: records.map((record) => trialReport(record, plan)),
