@@ -1619,7 +1619,7 @@ Each long presentation silence lies inside one condition phase; none crosses int
 
 #### X5 experiment page (development-only)
 
-Classification: implemented as a development-only page and a separate monitor process for experiment X5, which the owner authorized on its own after X1. It has not been run on the owner's hardware, and no result exists yet. X2–X4, runtime selection, a production freshness detector, a recovery policy and any production integration remain unauthorized.
+Classification: implemented as a development-only page and a separate monitor process for experiment X5, which the owner authorized on its own after X1. It was run on the owner's hardware on 19 December 2026; the results are in "X5 results" below. X2–X4, runtime selection, a production freshness detector, a recovery policy and any production integration remain unauthorized.
 
 **Question.** In a hidden page, how reliably does a 250 ms timer run, with no WebSocket, with a connected but idle WebSocket, and with a connected WebSocket exchanging messages? Does that change once the page has been hidden for more than 5 minutes, where MDN describes Chrome's *intensive throttling* [MDN setTimeout]? MDN's Page Visibility page also says pages using WebSockets go unthrottled [MDN visibility]. X5 measures which description holds on the owner's setup.
 
@@ -1686,6 +1686,79 @@ What the monitor can see depends on the condition:
 **Report.** "Copy report" copies one JSON document with every trial since the page was opened: the plan, conditions, tick summaries, visibility and lifecycle events, connection events, acknowledgement round trips, the monitor's records matched to each trial, whether those records could be read, how the page was served, and the hidden-duration spread. It has offsets in milliseconds and no wall-clock times except its creation time in UTC. It contains no identifiers beyond the page-local random trial ids. The owner's Windows steps are in `README.md`, "Experiment X5: background timers".
 
 **What X5 settles and what it doesn't.** It describes how the page's own scheduling behaves while hidden on one setup, with and without an open WebSocket, before and after 5 minutes hidden. That bears on any work kept in the page in O0 and O1, such as a page-local stall detector or the page's own output timing. It is diagnostic only. It isn't a freshness detector and sets no threshold. It says nothing about workers (X2, X3) or Electron (X4). It doesn't measure VMC output: the monitor isn't the bridge, and no pose is sent.
+
+#### X5 results (Windows, 19 December 2026)
+
+Classification: measured field results, derived from the report the owner copied from the page. Only derived statistics are recorded here; the report itself is not committed.
+
+**Conditions.**
+- Browser: Microsoft Edge 159 (Chromium 159), user agent reporting Windows NT 10.0. One machine.
+- Serving: `static-build` (`npm run x5:serve`) in every trial, so the page had no development WebSocket. The monitor's records were read when the report was copied and held two connections, one per socket trial, with no unreadable message.
+- Revision: **unconfirmed.** The note doesn't record it, so the report doesn't show that the page ran at the reviewed head (`fe306b6`).
+- Environment, from the note: 16 browser tabs including the X5 page; the monitor and the page server running; Warudo, OBS and the VMC bridge not running. The note is one field per report, written once and copied at the end, so it describes the session, not each trial separately. Whether Edge's efficiency mode or sleeping tabs were on is **not recorded.**
+- Four trials, all `endedBy: completed`, with no error: `no-socket` twice, then `socket-idle`, then `socket-messages`. The hidden condition was a minimized window in every trial. The page became hidden 5.7–7.8 s after the page said Now, and the operator pressed "I'm back" 1.0–1.8 s after visibility returned.
+
+**Protocol deviations.** The planned hidden span was 8 minutes (480 s) in every condition. The actual spans were:
+
+| Trial | Condition | Hidden span | Against the plan |
+|---|---|---|---|
+| 1 | `no-socket` | 1,420.1 s (23 min 40 s) | +940.1 s |
+| 2 | `no-socket` | 743.2 s (12 min 23 s) | +263.2 s |
+| 3 | `socket-idle` | 451.8 s (7 min 32 s) | −28.2 s |
+| 4 | `socket-messages` | 457.1 s (7 min 37 s) | −22.9 s |
+
+The spread is 968.3 s. Every span passed the 5-minute mark, so each trial has a complete first-five-minutes window and some time after it; those windows are compared directly. The later windows differ in length (1,120.1, 443.2, 151.8 and 157.1 s), so only their intervals are compared, not their tick counts. Trial 1 overran the plan by accident; trial 2 repeated the condition.
+
+**The first five minutes hidden** (equal 300 s windows):
+
+| Trial | Condition | Ticks | Median interval | Longest silence |
+|---|---|---|---|---|
+| 1 | `no-socket` | 63 | 999.3 ms | 60.00 s |
+| 2 | `no-socket` | 64 | 1,000.3 ms | 60.01 s |
+| 3 | `socket-idle` | 63 | 1,000.4 ms | 60.01 s |
+| 4 | `socket-messages` | 64 | 1,000.6 ms | 60.01 s |
+
+At the nominal 250 ms, 300 s holds 1,200 ticks; the trials delivered 5.3% of that. The visible phases ran at 3.83–3.87 ticks/s (median interval 258–264 ms, longest 271 ms), so against the visible rate it is about 5.5%.
+
+**After the first five minutes** (unequal windows):
+
+| Trial | Condition | Window | Ticks | Intervals (min–median–max) |
+|---|---|---|---|---|
+| 1 | `no-socket` | 1,120.1 s | 10 | 59.99–60.00–60.00 s, then a 539.08 s silence to the end of the span |
+| 2 | `no-socket` | 443.2 s | 8 | 59.99–60.00–60.01 s |
+| 3 | `socket-idle` | 151.8 s | 2 | one interval of 60.01 s |
+| 4 | `socket-messages` | 157.1 s | 3 | 60.00–60.00–60.00 s |
+
+**Confirmed observations.**
+- **The same two-stage pattern in every trial and every condition.** After the page became hidden, the timer ticked about once a second (intervals from 985 ms) for 59.0–59.8 s. Then came one gap of 9.0–57.0 s, followed by ticks about once a minute (59.99–60.01 s apart) until the page became visible again or froze:
+
+  | Trial | Last once-a-second tick, after hiding | Gap before the once-a-minute ticks | First once-a-minute tick, after hiding |
+  |---|---|---|---|
+  | 1 | 59.0 s | 42.0 s | 101.0 s |
+  | 2 | 59.8 s | 10.0 s | 69.8 s |
+  | 3 | 59.1 s | 57.0 s | 116.1 s |
+  | 4 | 59.5 s | 9.0 s | 68.5 s |
+
+- **The minute-long gaps began about one minute after hiding**, not at the 5-minute boundary where MDN places intensive throttling. Each first-five-minutes window holds three intervals of about 60 s after the transition gap.
+- **Neither WebSocket condition changed the pattern.** The idle and active trials matched the two `no-socket` trials tick for tick within the first five minutes (63 or 64 ticks) and in their later intervals.
+- **The connections stayed open.** In both socket trials, the page saw no close, no error and no interruption during the measured span. The monitor's record of each connection ends with the trial's own close (code 1000) when the trial ended. The idle connection carried nothing after the greeting (largest `bufferedAmount` 0 bytes); the active one's largest was 25 bytes.
+- **Every message the timer produced arrived.** In the active trial, the page sent a message for all 329 measured ticks (none unsent). The monitor received all 329, and every one was acknowledged: 64 of 64 in the first five minutes hidden and 3 of 3 after them. Round trip from send to acknowledgement: median 0.4 ms, p95 1.7 ms, maximum 7.6 ms over the measured span; median 0.5 ms while hidden.
+- **The monitor's clock agrees with the page's.** For consecutive ticks, the monitor's interval minus the page's interval was median 0, range −5.32 to +5.37 ms over the measured span, and −3.24 to +3.21 ms in the first five minutes hidden. The once-a-minute cadence therefore appears in when messages left the page, not only in when the page timestamped its ticks.
+- **One freeze, in trial 1 only.** Edge fired `freeze` 900.0 s after the page became hidden, and `resume` when it was restored, 520.1 s later. The last tick before the freeze came 19.0 s before it. The longest silence of the trial, 539.08 s, runs from that tick to the first tick after the return: 19.0 s of once-a-minute waiting, then the freeze. No other trial recorded a lifecycle event; trial 2 was hidden for 743 s, and the socket trials for about 452–457 s.
+- **Recovery was immediate.** The first tick after visibility returned came 8, 3, 3.4 and 4.2 ms after it. The after phases ran at 3.83–3.87 ticks/s, like the before phases.
+
+**Interpretation** (inferred, not measured).
+- On this setup, a page-side timer is not a reliable clock while the window is minimized: within about a minute it runs about once a minute, and after a longer time the page can be frozen and run nothing at all. An open WebSocket, idle or sending one message per tick, did not exempt the page. MDN's Page Visibility description of WebSocket pages as unthrottled did not hold for Edge 159 here.
+- In the active trial the connection was not the limit: it delivered every message the timer produced, at once, in both directions. What limited the message rate was how often the timer ran.
+- The early onset of minute-long gaps doesn't match MDN's Chrome description. X5 can't identify the cause. It may be an Edge policy, or a setting the note doesn't record, such as efficiency mode.
+- These results bear on any page-side work that would need to run on a timer while hidden in O0 and O1, such as a stall detector or the page's own output cadence. They establish scheduling behavior only. They don't show whether inference, motion reconstruction, recording or VMC output keep running while hidden, and they don't measure camera delivery (X1 did, for hidden spans of at most 82.6 s).
+
+**Not established.**
+- **Freezing with a WebSocket open.** The socket trials were hidden for at most 457 s, and the only freeze came at 900 s. Their absence of freezing says nothing about longer hidden spans.
+- **Freezing in general.** One freeze in one trial. Whether it always comes at 15 minutes, and under which conditions, isn't measured.
+- **Messages the page didn't initiate.** Every message in the active trial was sent by a tick, and each acknowledgement followed one. Whether messages pushed to the page on the monitor's own schedule would arrive, or would run the page's code, while its timers are throttled is not tested.
+- **Other hidden conditions, other browsers and other machines.** Only a minimized window, Edge 159 and one machine were tested.
+- **The running revision and environment**, as above.
 
 **Not authorized here:**
 - runtime selection;
