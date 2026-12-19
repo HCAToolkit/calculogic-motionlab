@@ -500,7 +500,7 @@ Phases 1 to 3 are done for each region before any region returns to contours. Th
 
 1. Reference drawings in the repository (#74, #76). Done.
 2. This plan.
-3. Arm: audit the references.
+3. Arm: audit the references (findings under "Arm reference audit (phase 1)").
 4. Arm: joints, approved.
 5. Arm: masses, approved.
 6. The other regions (legs, torso, neck and shoulders), phases 1 to 3 each.
@@ -530,9 +530,9 @@ Current state, checked against the source at `main` `ca6f912`. The legacy arm an
 | Parameters | Read today by | Disposition |
 |---|---|---|
 | `upperFullness`, `upperContour`, `upperTaper`, `foreFullness`, `foreContour`, `foreTaper` | Legacy arm outline (`contourStations`), in Combined body construction. Derived arm support forms (`ArmProfileGeometry` in `body/studies/arm-study.knowledge.js`), in Arm forms. | Rebuilt arm: inert. Legacy arm outline: unchanged until the arm's integration. |
-| `shoulderCurve` | Legacy arm outline, in Combined body construction. Legacy torso contour at the shoulder, in Central body forms and Combined body construction. Derived shoulder cap support form, in Arm forms. The neck-to-shoulder study lists it as legacy and does not read it. | Rebuilt arm: inert. Legacy arm and torso outlines: unchanged until their regions' integration. |
+| `shoulderCurve` | Legacy arm outline, in Combined body construction. The legacy torso contour's shoulder cap, in Central body forms only: Combined body construction suppresses that cap, so there it reaches the drawing through the legacy arm outline alone. Derived shoulder cap support form, in Arm forms. The neck-to-shoulder study lists it as legacy and does not read it. | Rebuilt arm: inert. Legacy arm and torso outlines: unchanged until their regions' integration. |
 | `jointSoftness` | Legacy arm outline, in Combined body construction. Legacy leg outline, in Pelvis and leg forms and Combined body construction. Derived elbow transition support form, in Arm forms. | Rebuilt arm: inert. Legacy outlines: unchanged until integration. Legs: decided in the leg audit. |
-| `arm`, `forearm` | Legacy shoulder and forearm ovals, in Whole-figure proportions and Combined body construction. Half-width of the derived shoulder and forearm masses, in Arm forms. `arm` also widens the legacy torso contour at the shoulder (Central body forms and Combined body construction), places the legacy underarm anchor of the arm outline, and sets the width of the shared shoulder mass the neck-to-shoulder study uses. | Rebuilt arm: decided in its masses phase. Legacy readers: unchanged until integration. Neck-to-shoulder study: handled as "What is shown during the rebuild" requires. |
+| `arm`, `forearm` | Legacy shoulder and forearm ovals, in Whole-figure proportions and Combined body construction. Half-width of the derived shoulder and forearm masses, in Arm forms. `arm` also places the underarm anchor (`outlineAnchors` in `body/body.logic.js`), where the legacy torso's side line starts (Central body forms and Combined body construction) and the legacy arm outline ends (Combined body construction); it widens the legacy torso's shoulder cap (Central body forms only); and it sets the width of the shared shoulder mass the neck-to-shoulder study uses. The Masculine study, Feminine study and Anime stylized presets set it (1.15, 0.9 and 0.85; Masculine and Anime stylized also set `forearm`, to 1.1 and 0.85). | Rebuilt arm: decided in its masses phase. Legacy readers: unchanged until integration. Neck-to-shoulder study: handled as "What is shown during the rebuild" requires. |
 | `armLength`, `upperArmLength`, `forearmLength` | Segment lengths of the arm skeleton (`body/body.logic.js`, `body/proportions.logic.js`), in every lesson that draws the arm. | Decided in the arm audit (phase 1): kept unless the audit finds them wrong. |
 | `hipCurve` | Legacy torso contour at the hip, in Central body forms and Combined body construction. Not read by the leg or pelvis-and-hip studies, which list it as legacy. | Decided in the leg audit. Legacy torso contour: unchanged until integration. |
 | `thighFullness`, `thighContour`, `thighTaper`, `calfFullness`, `calfContour`, `calfTaper` | Legacy leg outline, in Pelvis and leg forms and Combined body construction. Not read by the leg study, which lists them as legacy (the pelvis-and-hip study also lists `thighContour`). | Decided in the leg audit. Legacy leg outline: unchanged until integration. |
@@ -564,6 +564,48 @@ These stay as described in their own sections, as research. Their implementation
 - The arm's support forms: fullness, taper, shoulder cap and elbow transition (introduced in #69, refined in #73, `ArmProfileGeometry`). They leave the active construction in the arm's joints phase.
 - The neck-to-shoulder study (Central body forms, #51 slice 2).
 - The pelvis-and-hip study (Pelvis and leg forms, #51 slice 3).
+
+### Arm reference audit (phase 1)
+
+Status: findings for the owner's approval. **No construction changed.** The lesson's arm skeleton (`armStudy` in `body/body.logic.js`) was compared with the first stage of `reference-drawings/arm-stages.png`.
+
+**Method.** Each joint in the drawing was measured by fitting a circle to its stroke (`body/audits/arm-reference.knowledge.mjs` records the values and the method). The overlay uses one transform for the whole drawing: rotation 0°, because both are upright front views; the drawing's shoulder centre on the lesson's; and one scale, from the drawing's shoulder-to-elbow distance to the lesson's upper-arm length, since the drawing has no other length to scale by. The elbow and wrist are free to differ. The renders are made by `body/audits/arm-reference-audit.build.mjs`:
+
+- `body/audits/arm-reference-overlay.svg`: the lesson's reference pose (classical basis, the lesson's opening character) over the drawing, with the fitted joint circles and the joint-centre differences.
+- `body/audits/arm-reference-checkpoints.svg`: the arm's checkpoint set, each case beside the reference pose.
+
+**Findings.**
+
+| Reference | Drawing | Lesson (classical basis) | Finding |
+|---|---|---|---|
+| Upper arm direction, from vertical | 18.4° | 18.2° | Matches. The lesson's directions (`-0.87, 2.65` and `1.82, 1.11` in `armStudy`) follow the drawing. |
+| Forearm direction, below horizontal | 31.7° | 31.4° | Matches. |
+| Elbow centre | | 0.5% of the upper-arm length from the drawing's | Matches. |
+| Bone line | Joins the joint centres | Joins the joint centres | Matches. |
+| Forearm length ÷ upper-arm length | 0.710 | 0.629 | Differs: the lesson's wrist centre lies 7.7% of the upper-arm length short of the drawing's. |
+
+The pose and the skeleton follow the drawing; only the forearm proportion differs. The lesson's segment lengths come from the selected proportion basis, and the forearm ratio ranges from 0.549 (Toddler development) to 0.769 (Super chibi style). Two bases match the drawing: Balanced compact (0.716) and Cartoon style (0.712). Under "Owner reference drawings", sizes read from a drawing are informative, so this is a difference to decide, not an error.
+
+**Recommendation.** Keep the reference pose, the bone line, the proportion bases and the three length controls (`armLength`, `upperArmLength`, `forearmLength`) as they are. The drawing's arm is consistent with the Balanced compact basis. The alternative is to change the classical basis's forearm proportion to match the drawing; that is the owner's decision, and it would also change the whole figure's proportions.
+
+**Measured for phase 2, not decided here.** Joint radius ÷ upper-arm length, drawing against lesson (classical basis): shoulder 0.169 against 0.083, elbow 0.102 against 0.052, wrist 0.058 against 0.028. The lesson's joints are about half the drawing's size. The lesson's joint radii also follow the basis's detail unit, not the segments: in the Chibi style basis the upper arm is longer (4.73 against 3.88) while the shoulder joint shrinks (radius 0.147 against 0.32), so shoulder radius ÷ upper-arm length falls from 0.083 to 0.031. Phase 2 decides what a joint's size is relative to.
+
+**The arm's checkpoint set.** Every later arm phase renders these cases, with that phase's forms:
+
+- reference pose (classical basis), the only case compared with the drawing;
+- `armLength` 0.85 and 1.15, `upperArmLength` 0.8 and 1.2, `forearmLength` 0.8 and 1.2;
+- Balanced compact basis, which matches the drawing's forearm proportion, and Chibi style basis, which has a small detail scale;
+- the elbow 30° more bent and 30° straighter than the reference pose (drawn by the audit script, because the lesson's bend is fixed).
+
+In phase 1 each case keeps its relationships: the bone line joins the three joint centres, the segment directions stay those of the reference pose (except in the two elbow cases), and each length follows its control.
+
+**Reproduce.** From the repository root:
+
+```bash
+node docs/diagrams/anatomical-construction-research/artist-tutorial/body/audits/arm-reference-audit.build.mjs
+```
+
+It rewrites the two SVG files byte for byte; they embed the drawing, so they display on their own.
 
 ## Development progression (proposed)
 
