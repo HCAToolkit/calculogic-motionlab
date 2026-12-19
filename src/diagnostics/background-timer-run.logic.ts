@@ -1,8 +1,9 @@
 import {
   parseMonitorMessage,
+  parseMonitorRecords,
   X5_MONITOR_PROTOCOL,
   x5MonitorUrl,
-  type MonitorRecord,
+  type MonitorRecords,
   type PageMessage,
   type TimerCondition,
 } from "./background-timer-protocol.contracts";
@@ -22,9 +23,9 @@ import type { SessionTimer } from "./perception-benchmark.logic";
  * phases and releases. Development-only; no camera, no VMC output.
  *
  * Release is immediate when the trial ends: the tick chain and phase timers
- * stop, and nothing is recorded after the end time. Only then, and only for a
- * completed trial, is the monitor's record requested, for a bounded time;
- * the connection is closed whatever happens.
+ * stop, nothing is recorded after the end time, and the connection is
+ * closed. The monitor's record of the connection isn't fetched through it:
+ * the report reads every record from the monitor separately, afterwards.
  */
 
 /** Durations. Protocol settings, not acceptance thresholds. */
@@ -39,8 +40,6 @@ export interface TimerTrialPlan {
   readonly afterMs: number;
   /** Socket conditions: how long the monitor has to accept the connection. */
   readonly connectTimeoutMs: number;
-  /** How long the monitor has to send its record after the measured span. */
-  readonly recordTimeoutMs: number;
 }
 
 export const X5_TRIAL_PLAN: TimerTrialPlan = {
@@ -50,7 +49,6 @@ export const X5_TRIAL_PLAN: TimerTrialPlan = {
   plannedHiddenMs: 8 * 60_000,
   afterMs: 30_000,
   connectTimeoutMs: 5_000,
-  recordTimeoutMs: 3_000,
 };
 
 export interface MonitorConnectionHandlers {
@@ -98,6 +96,25 @@ export function browserMonitorConnection(url: string, handlers: MonitorConnectio
   };
 }
 
+/**
+ * Reads the monitor's records over plain HTTP, separately from any trial's
+ * WebSocket, so a connection that was frozen, discarded or dropped still has
+ * its evidence. Null when the monitor can't be reached in time or answers
+ * with something that isn't its records.
+ */
+export async function browserMonitorRecords(url: string, timeoutMs: number): Promise<MonitorRecords | null> {
+  const abort = new AbortController();
+  const timeout = setTimeout(() => abort.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, { signal: abort.signal, cache: "no-store" });
+    return response.ok ? parseMonitorRecords(await response.text()) : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 const TRIAL_CLOSE_CODE = 1000;
 
 /** `atMs` is when the trial ended, not when the run resumed to record it. */
@@ -114,15 +131,16 @@ export class BackgroundTimerRun {
   private started = false;
   private finish: ((end: Ending) => void) | null = null;
   private pendingEnd: Ending | null = null;
-  private recordWaiter: ((outcome: { status: "received"; record: MonitorRecord } | { status: "timed-out" | "interrupted" | "connection-closed" }) => void) | null = null;
 
+  /** `trialId`: letters, digits and hyphens; sent to the monitor so the report can find this trial's record. */
   constructor(
+    trialId: string,
     readonly condition: TimerCondition,
     private readonly media: BackgroundTimerMedia,
     readonly plan: TimerTrialPlan = X5_TRIAL_PLAN,
     private readonly onChange: () => void = () => undefined,
   ) {
-    this.trial = new BackgroundTimerTrial(condition, media.timer.now(), media.visibility());
+    this.trial = new BackgroundTimerTrial(trialId, condition, media.timer.now(), media.visibility());
   }
 
   get monitorUrl(): string {
@@ -134,15 +152,7 @@ export class BackgroundTimerRun {
     return !this.trial.ended && this.trial.phase === "condition";
   }
 
-  /** True between the end of the measured span and the release of the connection. */
-  get finalizing(): boolean {
-    return this.trial.ended && this.recordWaiter !== null;
-  }
-
-  /**
-   * Runs the trial and resolves with its record once the connection is
-   * closed. Never rejects: an unreachable monitor ends the trial as "failed".
-   */
+  /** Runs the trial and resolves with its record once released. Never rejects: an unreachable monitor ends the trial as "failed". */
   async run(): Promise<TimerTrialRecord> {
     if (this.started) throw new Error("A BackgroundTimerRun can only run once.");
     this.started = true;
@@ -155,9 +165,6 @@ export class BackgroundTimerRun {
 
     const end = await ended;
     this.trial.end(end.atMs, end.by, end.error);
-    this.onChange();
-    await this.collectMonitorRecord(end.by);
-    this.closeConnection();
     this.onChange();
     return this.trial.record;
   }
@@ -177,19 +184,15 @@ export class BackgroundTimerRun {
     this.trial.noteLifecycle(type, this.now());
   }
 
-  /** Safe at any time. While the monitor's record is awaited, stops waiting and closes the connection at once. */
+  /** Safe at any time. */
   stop(): void {
-    if (this.recordWaiter) {
-      this.recordWaiter({ status: "interrupted" });
-      return;
-    }
     this.end("stopped");
   }
 
   private connect(): void {
     this.trial.beginPhase("connecting", this.now());
     const url = this.monitorUrl;
-    const unreachable = `Couldn't connect to the X5 monitor at ${url}. Is "npm run x5:monitor" running?`;
+    const unreachable = `Couldn't connect to the X5 monitor at ${url}. Is "npm run x5:monitor" running, and is this page served by "npm run x5:serve"?`;
     this.after(this.plan.connectTimeoutMs, () => this.end("failed", unreachable));
     try {
       this.connection = this.media.connect(url, {
@@ -197,14 +200,16 @@ export class BackgroundTimerRun {
           if (this.pendingEnd) return;
           this.opened = true;
           this.trial.noteOpened(this.now());
-          this.send({ type: "hello", protocol: X5_MONITOR_PROTOCOL, version: 1, condition: this.condition });
+          this.send({ type: "hello", protocol: X5_MONITOR_PROTOCOL, version: 2, condition: this.condition, trialId: this.trial.trialId });
           this.clearTimers();
           this.startTimer();
         },
-        onMessage: (text) => this.received(text),
+        onMessage: (text) => {
+          const message = parseMonitorMessage(text);
+          if (message) this.trial.addAck({ seq: message.seq, atMs: this.now() });
+        },
         onClose: (code, wasClean) => {
           this.trial.noteClosed({ atMs: this.now(), code, wasClean, byTrial: this.closingByTrial });
-          this.recordWaiter?.({ status: "connection-closed" });
           if (!this.opened) this.end("failed", unreachable);
           this.onChange();
         },
@@ -213,12 +218,6 @@ export class BackgroundTimerRun {
     } catch (error) {
       this.end("failed", error instanceof Error ? error.message : String(error));
     }
-  }
-
-  private received(text: string): void {
-    const message = parseMonitorMessage(text);
-    if (message?.type === "ack") this.trial.addAck({ seq: message.seq, atMs: this.now() });
-    if (message?.type === "record") this.recordWaiter?.({ status: "received", record: message.record });
   }
 
   private startTimer(): void {
@@ -238,11 +237,14 @@ export class BackgroundTimerRun {
     if (this.pendingEnd) return;
     const atMs = this.now();
     this.seq += 1;
-    this.trial.addTick({ seq: this.seq, atMs });
-    if (this.connection?.isOpen) {
-      if (this.condition === "socket-messages") this.send({ type: "tick", seq: this.seq });
-      this.trial.noteBufferedAmount(this.connection.bufferedAmount);
+    const open = this.connection?.isOpen === true;
+    if (this.condition === "socket-messages") {
+      if (open) this.send({ type: "tick", seq: this.seq });
+      this.trial.addTick({ seq: this.seq, atMs, sent: open });
+    } else {
+      this.trial.addTick({ seq: this.seq, atMs });
     }
+    if (open) this.trial.noteBufferedAmount(this.connection!.bufferedAmount);
     this.scheduleTick();
   }
 
@@ -262,36 +264,18 @@ export class BackgroundTimerRun {
     if (this.connection?.isOpen) this.connection.send(JSON.stringify(message));
   }
 
+  /** Stops measuring and releases everything at once, the connection included. */
   private end(by: TimerTrialEnd, error?: string): void {
     if (this.pendingEnd) return;
     this.pendingEnd = { atMs: this.now(), by, ...(error !== undefined ? { error } : {}) };
-    // Stop measuring at once; the connection is handled after the trial's end is recorded.
     this.clearTimers();
     if (this.tickHandle !== null) this.media.timer.clearTimeout(this.tickHandle);
     this.tickHandle = null;
+    if (this.connection) {
+      this.closingByTrial = true;
+      this.connection.close(TRIAL_CLOSE_CODE, "trial ended");
+    }
     this.finish?.(this.pendingEnd);
-  }
-
-  /** Only a completed trial on an open connection asks for the record; the wait is bounded. */
-  private async collectMonitorRecord(by: TimerTrialEnd): Promise<void> {
-    if (by !== "completed" || !this.connection?.isOpen) return;
-    const outcome = await new Promise<{ status: "received"; record: MonitorRecord } | { status: "timed-out" | "interrupted" | "connection-closed" }>((resolve) => {
-      const handle = this.media.timer.setTimeout(() => resolve({ status: "timed-out" }), this.plan.recordTimeoutMs);
-      this.recordWaiter = (result) => {
-        this.media.timer.clearTimeout(handle);
-        resolve(result);
-      };
-      this.onChange();
-      this.send({ type: "record-request" });
-    });
-    this.recordWaiter = null;
-    this.trial.setMonitor(outcome.status, outcome.status === "received" ? outcome.record : null);
-  }
-
-  private closeConnection(): void {
-    if (!this.connection) return;
-    this.closingByTrial = true;
-    this.connection.close(TRIAL_CLOSE_CODE, "trial ended");
   }
 
   private clearTimers(): void {

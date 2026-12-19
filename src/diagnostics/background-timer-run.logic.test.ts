@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { flush, ManualSessionTimer } from "../testSupport/fakes";
-import type { MonitorRecord, PageMessage, TimerCondition } from "./background-timer-protocol.contracts";
+import { ManualSessionTimer } from "../testSupport/fakes";
+import type { PageMessage, TimerCondition } from "./background-timer-protocol.contracts";
 import {
   BackgroundTimerRun,
   X5_TRIAL_PLAN,
@@ -11,7 +11,7 @@ import {
 } from "./background-timer-run.logic";
 import type { PageVisibility } from "./background-timer-trial.logic";
 
-const PLAN: TimerTrialPlan = { ...X5_TRIAL_PLAN, warmUpMs: 1_000, beforeMs: 2_000, afterMs: 2_000, connectTimeoutMs: 500, recordTimeoutMs: 300 };
+const PLAN: TimerTrialPlan = { ...X5_TRIAL_PLAN, warmUpMs: 1_000, beforeMs: 2_000, afterMs: 2_000, connectTimeoutMs: 500 };
 
 class FakeConnection implements MonitorConnection {
   isOpen = false;
@@ -56,7 +56,7 @@ function setup(condition: TimerCondition) {
       return connection;
     },
   };
-  const run = new BackgroundTimerRun(condition, media, PLAN);
+  const run = new BackgroundTimerRun("x5-test-1", condition, media, PLAN);
   return {
     timer,
     run,
@@ -72,8 +72,6 @@ function setup(condition: TimerCondition) {
     },
   };
 }
-
-const RECORD: MonitorRecord = { clock: "monitor-process", condition: "socket-idle", openForMs: 5_000, ticks: [], unreadableMessages: 0 };
 
 describe("BackgroundTimerRun, no socket", () => {
   it("runs the phases, ticks every 250 ms and completes without a connection", async () => {
@@ -92,8 +90,10 @@ describe("BackgroundTimerRun, no socket", () => {
     const record = await done;
     expect(record.endedBy).toBe("completed");
     expect(record.connection).toBeNull();
-    expect(record.monitor.status).toBe("not-requested");
+    expect(record.trialId).toBe("x5-test-1");
     expect(record.ticks.map((t) => t.atMs).slice(0, 4)).toEqual([250, 500, 750, 1000]);
+    // Only the messages condition has anything to send.
+    expect(record.ticks.every((t) => t.sent === undefined)).toBe(true);
     expect(record.phases.map((p) => p.name)).toEqual(["warm-up", "before", "condition", "after"]);
     // Nothing is left scheduled once the trial ends.
     expect(timer.pending).toBe(0);
@@ -159,7 +159,7 @@ describe("BackgroundTimerRun, no socket", () => {
 });
 
 describe("BackgroundTimerRun, socket conditions", () => {
-  it("starts timing only once the monitor accepts, and sends the greeting but no ticks when idle", async () => {
+  it("starts timing only once the monitor accepts, greets it with the trial's id, sends no ticks when idle, and closes at the end", async () => {
     const { run, connections, steadily } = setup("socket-idle");
     const done = run.run();
     expect(run.trial.phase).toBe("connecting");
@@ -170,15 +170,13 @@ describe("BackgroundTimerRun, socket conditions", () => {
     steadily(5_000);
     run.operatorReturned();
     steadily(7_100);
-    await flush();
-    expect(connections[0]!.sent).toEqual([{ type: "hello", protocol: "motionlab.x5-monitor", version: 1, condition: "socket-idle" }, { type: "record-request" }]);
-    connections[0]!.reply({ type: "record", record: RECORD });
     const record = await done;
     expect(record.endedBy).toBe("completed");
+    // Nothing but the greeting goes over the measured connection: the monitor's records are read separately.
+    expect(connections[0]!.sent).toEqual([{ type: "hello", protocol: "motionlab.x5-monitor", version: 2, condition: "socket-idle", trialId: "x5-test-1" }]);
     expect(record.connection?.openedAtMs).toBe(100);
-    expect(record.monitor).toEqual({ status: "received", record: RECORD });
     expect(connections[0]!.closes).toEqual([{ code: 1000, reason: "trial ended" }]);
-    expect(record.connection?.closes).toEqual([{ atMs: expect.any(Number), code: 1000, wasClean: true, byTrial: true }]);
+    expect(record.connection?.closes).toEqual([{ atMs: 7_000, code: 1000, wasClean: true, byTrial: true }]);
   });
 
   it("sends one message per tick and records the acknowledgements and the largest buffered amount", async () => {
@@ -197,15 +195,32 @@ describe("BackgroundTimerRun, socket conditions", () => {
       { type: "tick", seq: 2 },
       { type: "tick", seq: 3 },
     ]);
+    expect(record.ticks.map((t) => t.sent)).toEqual([true, true, true]);
     expect(record.acks).toEqual([
       { seq: 1, atMs: 750 },
       { seq: 2, atMs: 750 },
     ]);
     expect(record.connection?.bufferedAmountMax).toBe(40);
-    // Stopped: the record isn't requested, and the connection is closed at once.
-    expect(record.monitor.status).toBe("not-requested");
     expect(connections[0]!.closes).toHaveLength(1);
     expect(timer.pending).toBe(0);
+  });
+
+  it("marks the ticks after a drop as not sent, so they can't be counted as lost messages", async () => {
+    const { run, connections, steadily } = setup("socket-messages");
+    const done = run.run();
+    connections[0]!.open();
+    steadily(500);
+    connections[0]!.drop(1006);
+    steadily(1_000);
+    run.stop();
+    const record = await done;
+    expect(record.ticks.map((t) => [t.seq, t.sent])).toEqual([
+      [1, true],
+      [2, true],
+      [3, false],
+      [4, false],
+    ]);
+    expect(connections[0]!.sent.filter((m) => m.type === "tick")).toHaveLength(2);
   });
 
   it("fails before measuring when the monitor refuses or doesn't answer, and closes the attempt", async () => {
@@ -215,6 +230,7 @@ describe("BackgroundTimerRun, socket conditions", () => {
     const refusedRecord = await a;
     expect(refusedRecord.endedBy).toBe("failed");
     expect(refusedRecord.error).toMatch(/npm run x5:monitor/);
+    expect(refusedRecord.error).toMatch(/npm run x5:serve/);
     expect(refusedRecord.ticks).toEqual([]);
 
     const silent = setup("socket-messages");
@@ -239,37 +255,18 @@ describe("BackgroundTimerRun, socket conditions", () => {
     expect(record.endedBy).toBe("completed");
     expect(record.ticks.length).toBeGreaterThan(15);
     expect(record.connection?.closes).toEqual([{ atMs: 2_000, code: 1006, wasClean: false, byTrial: false }]);
-    // The connection is gone, so there is no record to ask for.
-    expect(record.monitor.status).toBe("not-requested");
   });
 
-  it("waits a bounded time for the monitor's record", async () => {
-    const { run, connections, steadily, timer } = setup("socket-idle");
+  it("ends at once when the trial completes: nothing waits on the monitor", async () => {
+    const { run, connections, steadily, timer } = setup("socket-messages");
     const done = run.run();
     connections[0]!.open();
     steadily(3_000);
     run.operatorReturned();
     steadily(5_000);
-    await flush();
-    expect(run.finalizing).toBe(true);
-    timer.advance(5_300);
     const record = await done;
-    expect(record.monitor.status).toBe("timed-out");
-    expect(connections[0]!.closes).toHaveLength(1);
-  });
-
-  it("stops waiting for the record at once when stopped while finalizing", async () => {
-    const { run, connections, steadily } = setup("socket-idle");
-    const done = run.run();
-    connections[0]!.open();
-    steadily(3_000);
-    run.operatorReturned();
-    steadily(5_000);
-    await flush();
-    run.stop();
-    const record = await done;
-    expect(record.monitor.status).toBe("interrupted");
-    expect(record.endedBy).toBe("completed");
-    expect(connections[0]!.closes).toHaveLength(1);
+    expect(record.endedAtMs).toBe(5_000);
+    expect(connections[0]!.isOpen).toBe(false);
+    expect(timer.pending).toBe(0);
   });
 });

@@ -1,21 +1,28 @@
 import {
   parsePageMessage,
+  X5_MONITOR_RECORDS_FORMAT,
+  type MonitorConnectionRecord,
   type MonitorMessage,
-  type MonitorRecord,
+  type MonitorRecords,
   type MonitorTick,
   type TimerCondition,
 } from "../src/diagnostics/background-timer-protocol.contracts";
 
 /**
- * Experiment X5's independent monitor, one connection's record
- * (docs/ARCHITECTURE.md, "X5 experiment page"). It timestamps on the
- * monitor process's own clock: when the connection opened, and when each
- * tick message arrived. It never receives the page's clock. It writes terminal
- * lines as things happen, so the evidence survives even if the page's report
- * is lost. Development-only; separate from the VMC bridge.
+ * Experiment X5's independent monitor (docs/ARCHITECTURE.md, "X5 experiment
+ * page"). It timestamps on the monitor process's own clock: when each
+ * connection opened and closed, and when each tick message arrived. It never
+ * receives the page's clock.
+ *
+ * It keeps the record of every connection, completed or interrupted, for as
+ * long as the process runs, and serves them over HTTP apart from the measured
+ * connection, so the evidence survives a page that froze, was discarded or
+ * lost its connection. Nothing is written to disk. It also prints terminal
+ * lines; a gap line is printed when the gap ends, at the next tick message,
+ * not while the silence lasts. Development-only; separate from the VMC bridge.
  */
 
-/** Gaps between tick messages longer than this are printed as they end. A display setting, not a threshold. */
+/** Gaps between tick messages longer than this are printed when they end. A display setting, not a threshold. */
 export const GAP_LOG_MS = 2_000;
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
@@ -23,10 +30,14 @@ const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 export class MonitorSession {
   private readonly openedAtMs: number;
   private readonly ticks: MonitorTick[] = [];
+  private trialId: string | null = null;
   private condition: TimerCondition | null = null;
   private unreadable = 0;
   private longestGapMs = 0;
+  private closedAfterMs: number | null = null;
+  private closeCode: number | null = null;
 
+  /** `now` is the monitor's clock, ms from the monitor's start. */
   constructor(
     readonly id: number,
     private readonly now: () => number,
@@ -44,31 +55,41 @@ export class MonitorSession {
       return null;
     }
     if (message.type === "hello") {
+      this.trialId = message.trialId;
       this.condition = message.condition;
-      this.line(`condition ${message.condition}`);
+      this.line(`trial ${message.trialId}, condition ${message.condition}`);
       return null;
     }
-    if (message.type === "tick") {
-      const atMs = this.elapsed();
-      const previous = this.ticks.at(-1);
-      if (previous) {
-        const gap = atMs - previous.atMs;
-        this.longestGapMs = Math.max(this.longestGapMs, gap);
-        if (gap > GAP_LOG_MS) this.line(`gap of ${seconds(gap)} before tick ${message.seq}`);
-      }
-      this.ticks.push({ seq: message.seq, atMs });
-      return { type: "ack", seq: message.seq };
+    const atMs = this.elapsed();
+    const previous = this.ticks.at(-1);
+    if (previous) {
+      const gap = atMs - previous.atMs;
+      this.longestGapMs = Math.max(this.longestGapMs, gap);
+      if (gap > GAP_LOG_MS) this.line(`a gap of ${seconds(gap)} ended with tick ${message.seq}`);
     }
-    this.line(`record sent: ${this.summary()}`);
-    return { type: "record", record: this.record };
+    this.ticks.push({ seq: message.seq, atMs });
+    return { type: "ack", seq: message.seq };
   }
 
   closed(code: number): void {
-    this.line(`closed (code ${code}) after ${seconds(this.elapsed())}: ${this.summary()}`);
+    if (this.closedAfterMs !== null) return;
+    this.closedAfterMs = this.elapsed();
+    this.closeCode = code;
+    this.line(`closed (code ${code}): ${this.summary()}`);
   }
 
-  get record(): MonitorRecord {
-    return { clock: "monitor-process", condition: this.condition, openForMs: this.elapsed(), ticks: [...this.ticks], unreadableMessages: this.unreadable };
+  record(): MonitorConnectionRecord {
+    return {
+      connection: this.id,
+      trialId: this.trialId,
+      condition: this.condition,
+      openedAtMs: this.openedAtMs,
+      closedAfterMs: this.closedAfterMs,
+      closeCode: this.closeCode,
+      readAfterMs: this.elapsed(),
+      ticks: [...this.ticks],
+      unreadableMessages: this.unreadable,
+    };
   }
 
   private summary(): string {
@@ -84,5 +105,25 @@ export class MonitorSession {
 
   private line(text: string): void {
     this.log(`[connection ${this.id}] +${seconds(this.elapsed())} ${text}`);
+  }
+}
+
+/** Every connection the monitor has seen since it started, open or closed. */
+export class MonitorLedger {
+  private readonly sessions: MonitorSession[] = [];
+
+  constructor(
+    private readonly now: () => number,
+    private readonly log: (line: string) => void,
+  ) {}
+
+  open(): MonitorSession {
+    const session = new MonitorSession(this.sessions.length + 1, this.now, this.log);
+    this.sessions.push(session);
+    return session;
+  }
+
+  records(): MonitorRecords {
+    return { format: X5_MONITOR_RECORDS_FORMAT, version: 1, clock: "monitor-process", connections: this.sessions.map((s) => s.record()) };
   }
 }

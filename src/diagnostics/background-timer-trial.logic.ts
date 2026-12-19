@@ -1,15 +1,15 @@
-import type { MonitorRecord, TimerCondition } from "./background-timer-protocol.contracts";
+import type { TimerCondition } from "./background-timer-protocol.contracts";
 
 /**
  * One trial of experiment X5 (docs/ARCHITECTURE.md, "X5 experiment page"):
  * the operator's condition, the phases, the timer's ticks, the page's
- * visibility and lifecycle events, the connection's events, the
- * acknowledgements and the monitor's record. It owns no measurement and makes
- * no judgment: the run reports what happened, and the results module
- * summarizes it.
+ * visibility and lifecycle events, the connection's events and the
+ * acknowledgements. It owns no measurement and makes no judgment: the run
+ * reports what happened, and the results module summarizes it. The monitor's
+ * record isn't part of it: the report reads it from the monitor separately
+ * and finds it by `trialId`.
  *
- * All times are on one clock, the trial's `now` (performance.now in the
- * browser), except the monitor's record, which keeps the monitor's own clock.
+ * All times are on one clock, the trial's `now` (performance.now in the browser).
  */
 
 /** "connecting" exists only in the socket conditions; it and "warm-up" are excluded from every summary. */
@@ -40,6 +40,18 @@ export interface Tick {
   /** 1 for the first tick of the trial. */
   readonly seq: number;
   readonly atMs: number;
+  /**
+   * Messages condition only: whether this tick's message was handed to the
+   * socket. False when the connection wasn't open at the tick, so a message
+   * that couldn't be sent isn't counted as lost.
+   */
+  readonly sent?: boolean;
+}
+
+/** An acknowledgement received for a tick. */
+export interface Ack {
+  readonly seq: number;
+  readonly atMs: number;
 }
 
 export interface ConnectionClose {
@@ -59,17 +71,9 @@ export interface ConnectionRecord {
   readonly bufferedAmountMax: number;
 }
 
-/**
- * What became of the monitor's record:
- * - "received": it arrived after the measured span;
- * - "timed-out": it was requested and didn't arrive in time;
- * - "interrupted": the trial was stopped while waiting for it;
- * - "connection-closed": the connection closed while waiting for it;
- * - "not-requested": no socket, a trial that didn't complete, or a connection already closed.
- */
-export type MonitorRecordStatus = "received" | "timed-out" | "interrupted" | "connection-closed" | "not-requested";
-
 export interface TimerTrialRecord {
+  /** Sent to the monitor in the greeting, so the report can find this trial's connection record. */
+  readonly trialId: string;
   readonly condition: TimerCondition;
   readonly startedAtMs: number;
   readonly endedAtMs: number | null;
@@ -84,8 +88,7 @@ export interface TimerTrialRecord {
   /** Null in the no-socket condition. */
   readonly connection: ConnectionRecord | null;
   /** Acknowledgements received, by tick sequence number (messages condition). */
-  readonly acks: readonly Tick[];
-  readonly monitor: { readonly status: MonitorRecordStatus; readonly record: MonitorRecord | null };
+  readonly acks: readonly Ack[];
 }
 
 export class BackgroundTimerTrial {
@@ -93,16 +96,16 @@ export class BackgroundTimerTrial {
   private readonly ticks: Tick[] = [];
   private readonly visibilityChanges: { atMs: number; state: PageVisibility }[] = [];
   private readonly lifecycleEvents: { atMs: number; type: LifecycleEventType }[] = [];
-  private readonly acks: Tick[] = [];
+  private readonly acks: Ack[] = [];
   private lastVisibility: PageVisibility;
   private operatorReturnMs: number | null = null;
   private endedAtMs: number | null = null;
   private endedBy: TimerTrialEnd | null = null;
   private error: string | null = null;
   private connection: { openedAtMs: number | null; closes: ConnectionClose[]; errorsAtMs: number[]; bufferedAmountMax: number } | null;
-  private monitor: TimerTrialRecord["monitor"] = { status: "not-requested", record: null };
 
   constructor(
+    readonly trialId: string,
     readonly condition: TimerCondition,
     private readonly startedAtMs: number,
     private readonly initialVisibility: PageVisibility,
@@ -135,7 +138,7 @@ export class BackgroundTimerTrial {
     if (!this.ended) this.ticks.push(tick);
   }
 
-  addAck(ack: Tick): void {
+  addAck(ack: Ack): void {
     if (!this.ended) this.acks.push(ack);
   }
 
@@ -158,7 +161,7 @@ export class BackgroundTimerTrial {
     if (this.connection && this.connection.openedAtMs === null) this.connection.openedAtMs = atMs;
   }
 
-  /** Recorded also after the trial's end: the trial's own close comes then. */
+  /** Recorded also after the trial's end, when the record is still being read. */
   noteClosed(close: ConnectionClose): void {
     this.connection?.closes.push(close);
   }
@@ -171,10 +174,6 @@ export class BackgroundTimerTrial {
     if (this.connection && !this.ended) this.connection.bufferedAmountMax = Math.max(this.connection.bufferedAmountMax, bytes);
   }
 
-  setMonitor(status: MonitorRecordStatus, record: MonitorRecord | null = null): void {
-    this.monitor = { status, record };
-  }
-
   end(atMs: number, by: TimerTrialEnd, error?: string): void {
     if (this.ended) return;
     this.closePhase(atMs);
@@ -185,6 +184,7 @@ export class BackgroundTimerTrial {
 
   get record(): TimerTrialRecord {
     return {
+      trialId: this.trialId,
       condition: this.condition,
       startedAtMs: this.startedAtMs,
       endedAtMs: this.endedAtMs,
@@ -198,7 +198,6 @@ export class BackgroundTimerTrial {
       operatorReturnMs: this.operatorReturnMs,
       connection: this.connection ? { ...this.connection, closes: [...this.connection.closes], errorsAtMs: [...this.connection.errorsAtMs] } : null,
       acks: [...this.acks],
-      monitor: this.monitor,
     };
   }
 

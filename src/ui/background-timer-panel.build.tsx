@@ -1,8 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { browserMonitorConnection, BackgroundTimerRun, X5_TRIAL_PLAN, type BackgroundTimerMedia } from "../diagnostics/background-timer-run.logic";
-import { TIMER_CONDITIONS, x5MonitorUrl, type TimerCondition } from "../diagnostics/background-timer-protocol.contracts";
+import {
+  browserMonitorConnection,
+  browserMonitorRecords,
+  BackgroundTimerRun,
+  X5_TRIAL_PLAN,
+  type BackgroundTimerMedia,
+} from "../diagnostics/background-timer-run.logic";
+import { TIMER_CONDITIONS, x5MonitorRecordsUrl, x5MonitorUrl, type MonitorRecords, type TimerCondition } from "../diagnostics/background-timer-protocol.contracts";
 import type { TimerTrialRecord } from "../diagnostics/background-timer-trial.logic";
-import { conditionHiddenMs, trialReport, x5Report } from "../diagnostics/background-timer-trial.results";
+import { conditionHiddenMs, trialReport, x5Report, type X5ServingMode } from "../diagnostics/background-timer-trial.results";
 import { browserSessionTimer } from "../diagnostics/perception-benchmark.logic";
 
 /**
@@ -11,6 +17,8 @@ import { browserSessionTimer } from "../diagnostics/perception-benchmark.logic";
  * (socket, tick chain, phases, release) belongs to BackgroundTimerRun; this
  * panel starts and stops runs, forwards visibility and lifecycle events, and
  * keeps finished records in memory until the page is closed. Nothing is saved.
+ * Copy report reads the monitor's records over HTTP, apart from any trial's
+ * WebSocket, and matches them to trials by id.
  *
  * The progress display refreshes only while the page is visible, so while it
  * is hidden the trial's tick chain is the page's only repeating timer.
@@ -24,6 +32,18 @@ const CONDITION_LABELS: Record<TimerCondition, string> = {
 
 /** Time for the operator to read the prompt and minimize before the planned hidden span starts. */
 const MINIMIZE_LEAD_MS = 10_000;
+
+/** How long Copy report waits for the monitor's records. */
+const RECORDS_TIMEOUT_MS = 3_000;
+
+/**
+ * The isolated X5 build (npm run x5:serve) has no development client; under
+ * npm run dev the page also holds Vite's development WebSocket.
+ */
+const SERVING: X5ServingMode = import.meta.env.DEV ? "development-server" : "static-build";
+
+/** Random, page-local: tells this page's trials apart in the monitor's records and identifies nothing else. */
+const PAGE_ID = Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, "0")).join("");
 
 function browserMedia(): BackgroundTimerMedia {
   return {
@@ -50,8 +70,10 @@ export function BackgroundTimerPanel() {
   const [status, setStatus] = useState("No trial yet.");
   const [, setRender] = useState(0);
   const [visible, setVisible] = useState(pageVisible());
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
+  const [monitorRecords, setMonitorRecords] = useState<MonitorRecords | null | undefined>(undefined);
   const current = useRef<BackgroundTimerRun | null>(null);
+  const trialCount = useRef(0);
 
   // Visibility and lifecycle events go to the running trial; closing the page ends it.
   useEffect(() => {
@@ -85,9 +107,11 @@ export function BackgroundTimerPanel() {
 
   const start = async () => {
     if (current.current) return;
-    const run = new BackgroundTimerRun(condition, browserMedia(), X5_TRIAL_PLAN, () => setRender((n) => n + 1));
+    trialCount.current += 1;
+    const trialId = `x5-${PAGE_ID}-${trialCount.current}`;
+    const run = new BackgroundTimerRun(trialId, condition, browserMedia(), X5_TRIAL_PLAN, () => setRender((n) => n + 1));
     current.current = run;
-    setCopied(false);
+    setCopied(null);
     setStatus("Starting…");
     const record = await run.run();
     current.current = null;
@@ -96,9 +120,17 @@ export function BackgroundTimerPanel() {
   };
 
   const copyReport = async () => {
-    const report = x5Report(records, X5_TRIAL_PLAN, { createdAt: new Date().toISOString(), userAgent: navigator.userAgent, note, monitorUrl: x5MonitorUrl() });
+    const read = await browserMonitorRecords(x5MonitorRecordsUrl(), RECORDS_TIMEOUT_MS);
+    setMonitorRecords(read);
+    const report = x5Report(records, X5_TRIAL_PLAN, read, {
+      createdAt: new Date().toISOString(),
+      userAgent: navigator.userAgent,
+      note,
+      serving: SERVING,
+      monitorRecordsUrl: x5MonitorRecordsUrl(),
+    });
     await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
-    setCopied(true);
+    setCopied(read === null ? "Copied, without the monitor's records (monitor not reachable)" : "Copied, with the monitor's records");
   };
 
   const run = current.current;
@@ -107,22 +139,27 @@ export function BackgroundTimerPanel() {
   const prompt =
     run === null
       ? null
-      : run.finalizing
-        ? "Collecting the monitor's record…"
-        : phase === "connecting"
-          ? "Connecting to the monitor…"
-          : phase === null || phase === "warm-up" || phase === "before"
-            ? "Keep this page visible until it says Now."
-            : phase === "condition" && conditionStart !== undefined
-              ? `Now: minimize this window straight away. Restore it at ${restoreTime(conditionStart)} (taskbar clock), then press I'm back.`
-              : "Keep this page visible. The trial ends by itself in 30 s.";
+      : phase === "connecting"
+        ? "Connecting to the monitor…"
+        : phase === null || phase === "warm-up" || phase === "before"
+          ? "Keep this page visible until it says Now."
+          : phase === "condition" && conditionStart !== undefined
+            ? `Now: minimize this window straight away. Restore it at ${restoreTime(conditionStart)} (taskbar clock), then press I'm back.`
+            : "Keep this page visible. The trial ends by itself in 30 s.";
 
   return (
     <div style={{ padding: 16, maxWidth: 1100 }}>
       <h2>Experiment X5: background timers</h2>
+      {SERVING === "development-server" && (
+        <p className="note" style={{ color: "#b00" }}>
+          This page is served by the development server, which keeps its own WebSocket open: the No WebSocket condition isn't measured here. Use npm
+          run x5:serve.
+        </p>
+      )}
       <p className="note">
         Runs a 250 ms timer while the window is minimized, with no WebSocket, an idle WebSocket, or a WebSocket sending messages to the X5 monitor
-        ({x5MonitorUrl()}, started with npm run x5:monitor). No camera, no model, nothing sent to VMC, nothing saved. Steps: README, "Experiment X5".
+        ({x5MonitorUrl()}, started with npm run x5:monitor). Copy report also reads the monitor's records from {x5MonitorRecordsUrl()}: keep the
+        monitor running until the report is copied. No camera, no model, nothing sent to VMC, nothing saved. Steps: README, "Experiment X5".
       </p>
       <div className="control-bar">
         <label>
@@ -148,7 +185,7 @@ export function BackgroundTimerPanel() {
           Stop
         </button>
         <button disabled={running || records.length === 0} onClick={() => void copyReport()}>
-          {copied ? "Copied" : `Copy report (${records.length} trial${records.length === 1 ? "" : "s"})`}
+          {`Copy report (${records.length} trial${records.length === 1 ? "" : "s"})`}
         </button>
       </div>
       {run ? (
@@ -161,13 +198,15 @@ export function BackgroundTimerPanel() {
       ) : (
         <p>{status}</p>
       )}
-      {records.length > 0 && <TrialTable records={records} />}
+      {copied && <p>{copied}.</p>}
+      {records.length > 0 && <TrialTable records={records} monitorRecords={monitorRecords} />}
     </div>
   );
 }
 
 /** A glance at the finished trials; the report holds the full measurements. */
-function TrialTable({ records }: { records: readonly TimerTrialRecord[] }) {
+/** `monitorRecords`: undefined until Copy report has read them, null when it couldn't. */
+function TrialTable({ records, monitorRecords }: { records: readonly TimerTrialRecord[]; monitorRecords: MonitorRecords | null | undefined }) {
   const headings = [
     "Condition",
     "Ended",
@@ -193,7 +232,7 @@ function TrialTable({ records }: { records: readonly TimerTrialRecord[] }) {
       </thead>
       <tbody>
         {records.map((record, i) => {
-          const report = trialReport(record, X5_TRIAL_PLAN);
+          const report = trialReport(record, X5_TRIAL_PLAN, monitorRecords ?? null);
           const phase = (name: string) => report.phases.find((p) => p.name === name);
           const span = report.hiddenSpans.reduce<(typeof report.hiddenSpans)[number] | null>(
             (longest, s) => (longest === null || s.durationMs > longest.durationMs ? s : longest),
@@ -209,7 +248,7 @@ function TrialTable({ records }: { records: readonly TimerTrialRecord[] }) {
             phase("after")?.ticks.ratePerS ?? "–",
             report.recovery.basis === "none" ? "–" : ms(report.recovery.tickMs),
             report.connection === null ? "none" : report.connection.openThroughMeasuredSpan ? "open throughout" : "interrupted",
-            report.monitor === null ? "–" : report.monitor.status,
+            report.monitor === null ? "–" : monitorRecords === undefined ? "read on Copy report" : report.monitor.status,
           ];
           return (
             <tr key={i}>

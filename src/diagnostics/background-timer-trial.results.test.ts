@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { MonitorRecord, TimerCondition } from "./background-timer-protocol.contracts";
+import type { MonitorConnectionRecord, MonitorRecords, TimerCondition } from "./background-timer-protocol.contracts";
 import { X5_TRIAL_PLAN } from "./background-timer-run.logic";
 import { BackgroundTimerTrial, type Tick } from "./background-timer-trial.logic";
 import {
@@ -26,8 +26,10 @@ function trial(
   hidden: { from: number; to: number; ticksAt: number[] },
   conditionEnd = hidden.to + 2_000,
   beforeEnd: (t: BackgroundTimerTrial) => void = () => undefined,
+  /** Messages condition: ticks from this offset on weren't sent (the connection had closed). */
+  notSentFrom = Infinity,
 ) {
-  const t = new BackgroundTimerTrial(condition, 0, "visible");
+  const t = new BackgroundTimerTrial(`x5-test-${condition}`, condition, 0, "visible");
   if (condition !== "no-socket") {
     t.beginPhase("connecting", 0);
     t.noteOpened(100);
@@ -40,7 +42,7 @@ function trial(
   for (let at = 5_000; at < hidden.from; at += 250) times.push(at);
   times.push(...hidden.ticksAt);
   for (let at = hidden.to + 250; at < end; at += 250) times.push(at);
-  times.forEach((atMs, i) => t.addTick({ seq: i + 1, atMs }));
+  times.forEach((atMs, i) => t.addTick(condition === "socket-messages" ? { seq: i + 1, atMs, sent: atMs < notSentFrom } : { seq: i + 1, atMs }));
   t.noteVisibility("hidden", hidden.from);
   t.noteVisibility("visible", hidden.to);
   t.noteOperatorReturn(conditionEnd);
@@ -50,10 +52,30 @@ function trial(
   return t;
 }
 
+/** The monitor's records holding one connection for the given trial. */
+function monitorRecords(trialId: string, connection: Partial<MonitorConnectionRecord> = {}): MonitorRecords {
+  return {
+    format: "motionlab.x5-monitor-records",
+    version: 1,
+    clock: "monitor-process",
+    connections: [
+      { connection: 2, trialId, condition: "socket-messages", openedAtMs: 1_000_000, closedAfterMs: null, closeCode: null, readAfterMs: 900_000, ticks: [], unreadableMessages: 0, ...connection },
+    ],
+  };
+}
+
 describe("summarizeTicks", () => {
   it("tells an absence from sparse ticking", () => {
     expect(summarizeTicks([], 0, 10_000, 0)).toMatchObject({ ticks: 0, absent: true, intervalMs: null, longestSilenceMs: 10_000 });
-    expect(summarizeTicks(ticks(4_000, 9_000), 0, 10_000, 0)).toMatchObject({ ticks: 2, absent: false, ratePerS: 0.2, longestSilenceMs: 5_000 });
+    expect(summarizeTicks(ticks(4_000, 9_000), 0, 10_000, 0)).toMatchObject({ ticks: 2, absent: false, ratePerS: 0.2, ratePerMinute: 12, longestSilenceMs: 5_000 });
+  });
+
+  it("keeps the rate precise enough for one tick a minute", () => {
+    // Three ticks in three minutes: intensive throttling's regime.
+    const slow = summarizeTicks(ticks(30_000, 90_000, 150_000), 0, 180_000, 0);
+    expect(slow.ratePerS).toBe(0.017);
+    expect(slow.ratePerMinute).toBe(1);
+    expect(summarizeTicks([], 0, 0, 0).ratePerS).toBeNull();
   });
 });
 
@@ -115,26 +137,38 @@ describe("connection, acknowledgements and the monitor", () => {
     expect(connectionOf(trial("no-socket", { from: 40_000, to: 100_000, ticksAt: [] }).record)).toBeNull();
   });
 
-  it("aligns the monitor's record by sequence number only, and compares intervals, never clocks", () => {
+  it("finds the trial's record by id, and aligns ticks by sequence number only, comparing intervals, never clocks", () => {
     const t = trial("socket-messages", { from: 40_000, to: 100_000, ticksAt: [70_000] });
     const record = t.record;
     // The monitor's clock starts elsewhere; it received every measured tick 3 ms after the page sent it, except the hidden one, 400 ms late.
     const measured = record.ticks.filter((tick) => tick.atMs >= 5_000);
-    const monitor: MonitorRecord = {
-      clock: "monitor-process",
-      condition: "socket-messages",
-      openForMs: 200_000,
-      ticks: measured.filter((tick) => tick.seq % 50 !== 0).map((tick) => ({ seq: tick.seq, atMs: tick.atMs + 1_000_000 + (tick.atMs === 70_000 ? 400 : 3) })),
-      unreadableMessages: 0,
+    const received = measured.filter((tick) => tick.seq % 50 !== 0).map((tick) => ({ seq: tick.seq, atMs: tick.atMs + 1_000_000 + (tick.atMs === 70_000 ? 400 : 3) }));
+    const records: MonitorRecords = {
+      ...monitorRecords(record.trialId, { ticks: received, closedAfterMs: 200_000, closeCode: 1000 }),
     };
-    t.setMonitor("received", monitor);
-    const report = monitorOf(t.record)!;
-    expect(report.status).toBe("received");
+    const other = monitorRecords("x5-other-1").connections[0]!;
+    const withOther: MonitorRecords = { ...records, connections: [other, ...records.connections] };
+    const report = monitorOf(record, withOther)!;
+    expect(report).toMatchObject({ status: "matched", connection: 2, closedAfterMs: 200_000, closeCode: 1000 });
     expect(report.measured!.ticksNotReceived).toBe(measured.filter((tick) => tick.seq % 50 === 0).length);
     expect(report.measured!.monitorMinusPageIntervalMs).toMatchObject({ p50: 0, max: 397, min: -397 });
 
-    const [span] = hiddenSpansOf(t.record);
+    const [span] = hiddenSpansOf(record, records.connections[0]!);
     expect(span!.firstFiveMinutes.monitor?.ticksReceived).toBe(1);
+  });
+
+  it("counts only sent ticks as receivable or acknowledgeable: ticks after a close aren't lost messages", () => {
+    // The connection closed at 20 s; the monitor received everything sent before it.
+    const t = trial("socket-messages", { from: 40_000, to: 100_000, ticksAt: [] }, undefined, (open) => {
+      open.record.ticks.filter((tick) => tick.sent).forEach((tick) => open.addAck({ seq: tick.seq, atMs: tick.atMs + 1 }));
+    }, 20_000);
+    const record = t.record;
+    const sent = record.ticks.filter((tick) => tick.sent);
+    const records = monitorRecords(record.trialId, { ticks: sent.map((tick) => ({ seq: tick.seq, atMs: tick.atMs })), closedAfterMs: 19_900, closeCode: 1006 });
+    const report = trialReport(record, X5_TRIAL_PLAN, records);
+    const before = report.phases.find((p) => p.name === "before")!;
+    expect(before.acks).toMatchObject({ sent: 60, notSent: 60, missing: 0 });
+    expect(report.monitor!.measured).toMatchObject({ ticksReceived: 60, ticksNotReceived: 0 });
   });
 
   it("reports acknowledgement round trips and the ones that never came", () => {
@@ -143,13 +177,23 @@ describe("connection, acknowledgements and the monitor", () => {
       first.slice(1).forEach((tick) => open.addAck({ seq: tick.seq, atMs: tick.atMs + 2 }));
     });
     const before = trialReport(t.record, X5_TRIAL_PLAN).phases.find((p) => p.name === "before")!;
-    expect(before.acks).toMatchObject({ missing: 1, roundTripMs: { p50: 2, max: 2 } });
+    expect(before.acks).toMatchObject({ sent: 120, notSent: 0, missing: 1, roundTripMs: { p50: 2, max: 2 } });
   });
 
-  it("reports what became of the record when none arrived", () => {
-    const t = trial("socket-idle", { from: 40_000, to: 100_000, ticksAt: [] });
-    t.setMonitor("timed-out");
-    expect(monitorOf(t.record)).toEqual({ status: "timed-out", condition: null, openForMs: null, unreadableMessages: null, measured: null });
+  it("tells records that couldn't be read from records without this trial", () => {
+    const record = trial("socket-idle", { from: 40_000, to: 100_000, ticksAt: [] }).record;
+    const empty = { status: "records-unavailable", connection: null, condition: null, closedAfterMs: null, closeCode: null, unreadableMessages: null, measured: null };
+    expect(monitorOf(record, null)).toEqual(empty);
+    expect(monitorOf(record, monitorRecords("x5-other-1"))).toEqual({ ...empty, status: "no-record" });
+    // An idle connection has no ticks to compare, but its record still says how the connection ended.
+    expect(monitorOf(record, monitorRecords(record.trialId, { condition: "socket-idle", closedAfterMs: 50_000, closeCode: 1006 }))).toMatchObject({
+      status: "matched",
+      condition: "socket-idle",
+      closedAfterMs: 50_000,
+      closeCode: 1006,
+      measured: null,
+    });
+    expect(monitorOf(trial("no-socket", { from: 40_000, to: 100_000, ticksAt: [] }).record, null)).toBeNull();
   });
 });
 
@@ -159,8 +203,17 @@ describe("x5Report", () => {
       trial("no-socket", { from: 40_000, to: 40_000 + 8 * MIN, ticksAt: [] }).record,
       trial("socket-idle", { from: 40_000, to: 40_000 + 8 * MIN + 12_000, ticksAt: [] }).record,
     ];
-    const report = x5Report(records, X5_TRIAL_PLAN, { createdAt: "2026-12-19T00:00:00.000Z", userAgent: "UA", note: "", monitorUrl: "ws://127.0.0.1:39610" });
+    const report = x5Report(records, X5_TRIAL_PLAN, monitorRecords(records[1]!.trialId, { condition: "socket-idle" }), {
+      createdAt: "2026-12-19T00:00:00.000Z",
+      userAgent: "UA",
+      note: "",
+      serving: "static-build",
+      monitorRecordsUrl: "http://127.0.0.1:39610/records",
+    });
     expect(report.format).toBe("motionlab.x5-background-timers");
+    expect(report.serving).toBe("static-build");
+    expect(report.monitorRecords).toEqual({ url: "http://127.0.0.1:39610/records", read: true, connections: 1 });
+    expect(report.trials[1]!.monitor?.status).toBe("matched");
     expect(report.hiddenDurations).toEqual({
       plannedMs: 8 * MIN,
       trials: [
