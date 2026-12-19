@@ -460,9 +460,107 @@ node --test course.test.mjs head/profile.test.mjs body/body.test.mjs ../demos/re
 
 Current verification: 84 tests pass (75 artist tests, including 4 curriculum tests, 2 lesson-link tests and 1 licensing test, and the 9 original spatial research tests), and the three generated pages (`index.html`, `head.html`, `body.html`) regenerate byte for byte. The verification counts in the dated sections below record each earlier slice when it was made; they are history, not the current result.
 
+## Construction reset (#70)
+
+Status: plan. **It changes no construction yet.** The "Current state" table and the descriptions of today's arm record current implementation reality; everything else is the plan. Each later step is its own pull request.
+
+Classification: Normative, for the rules, the phase gates and the parameter dispositions. Where "Development progression", "Contours from construction" or "Construction model and control ownership" below disagree with this section, this section governs.
+
+### Why
+
+Two separate errors made the arm worse with each change:
+
+1. **The joints and masses did not match the owner's drawings**, even before #69. Measured by eye against `reference-drawings/arm-stages.png`, the joints are about half the drawing's size relative to their segments, the shoulder mass is a long narrow oval hanging below its joint instead of a round mass enclosing it, and the forearm mass is thin, with the elbow joint showing outside it. Contour changes cannot correct wrong masses.
+2. **Controls determined the construction.** The seven controls in #70 were inputs to the legacy outline (`BodyGeometry.contourStations`). #70 required each one to move the derived contour, so support forms were added to the derived arm to give each control something to move (the shoulder cap in #69, the rest in #73). The owner never drew those forms.
+
+The reset fixes both: the construction is rebuilt from the drawings, phase by phase, and controls follow the approved construction.
+
+### Rules
+
+- **The drawings are the specification.** `reference-drawings/` settles which forms exist and how they relate. A form in the construction traces to a drawing or to an owner decision recorded in an issue or pull request; a form with neither is not added. Sizes read from the drawings are provisional until the owner approves them.
+- **The construction determines the controls.** A control exists to adjust a relationship the owner has approved. No form is added so that a control has something to move.
+- **No silent remapping.** An existing parameter never takes on a different meaning to keep its slider working. Until its proper responsibility is established, it stays inert.
+- **Owner approval gates each phase.** Each phase is its own pull request, and the next phase starts only after the owner approves the previous one visually. Passing tests is necessary but does not show that the construction matches the owner's method.
+- **No premature generalization.** Each region's specification names its own relationships. An anatomical relationship becomes a shared operation only after two approved regions use it. Proven general mathematics (planar vectors, tangents, arcs, path tracing) may be reused from the start.
+- **Nothing is restored automatically.** An existing module (`LimbConstruction`, `TransitionRails`, `ShoulderConstruction` and others) is used only where an approved specification calls for the relationship it computes, not because it was used before.
+
+### Phases
+
+| Phase | Settles | Approved by |
+|---|---|---|
+| 1. References | Skeleton, joint positions and proportions. An audit against the drawings: only what is wrong changes. | Audit report |
+| 2. Joints | Joint sizes and placement | Checkpoint images |
+| 3. Masses | Each mass's shape, size and orientation, and which joint it holds and how | Checkpoint images |
+| 4. Basic contours | Tangents, intersections, and where the contour stays open (for example the armpit), from the approved joints and masses only | Checkpoint images |
+| 5. Contour refinement | Localized departures from the basic contour, such as muscle definition, indentation and taper, each with a position, extent and curvature | Checkpoint images |
+| 6. Integration | Connections between regions, and adoption in the combined character | Checkpoint images |
+| Later research | Alternative constructions and anatomical variation | Not in the active construction |
+
+Phases 1 to 3 are done for each region before any region returns to contours. The order of work:
+
+1. Reference drawings in the repository (#74, #76). Done.
+2. This plan.
+3. Arm: audit the references.
+4. Arm: joints, approved.
+5. Arm: masses, approved.
+6. The other regions (legs, torso, neck and shoulders), phases 1 to 3 each.
+7. Contours, refinement and integration, region by region.
+
+### Visual checkpoints
+
+Each phase's pull request shows a fixed set of renders, the same set every time, so an approval means the same thing from one phase to the next:
+
+- **Reference pose:** the construction drawn over the owner's drawing at the same scale, aligned on the joint centres. Only this render is compared with a drawing. If the drawing's pose differs from the lesson's reference pose (for example the elbow angle), the audit reports it.
+- **Other poses and proportions:** both ends of each approved proportion control, one stylized basis with a small detail scale (for example Chibi style), and at least two other elbow angles (rendered by a development script, because the lesson's bend is fixed). These are not compared with a drawing of a different pose. They show that the approved relationships still hold, for example that the shoulder mass still encloses its joint.
+
+The set for each region is recorded in the pull request for its audit. A later change that alters an approved checkpoint render shows the before and after in its pull request for the owner's review; it is never accepted silently.
+
+### Parameter disposition
+
+Each parameter whose meaning depends on forms the reset removes gets one recorded outcome:
+
+| Outcome | Meaning |
+|---|---|
+| **Inert** (the default) | Saved profiles keep the key, load it and save it again unchanged. The rebuilt construction does not read it. The lesson hides the control or labels it inactive, so it does not look broken. |
+| **Map** | The owner approves a new meaning in a pull request that states the old meaning, the new one and how saved values are read. |
+| **Retire** | The owner approves removing the key. Older files that contain it still load; the key is ignored and reported. |
+
+Current state, checked against the source at `main` `ca6f912`:
+
+| Controls | Legacy outline (Combined body construction and Whole-figure proportions) | Derived study (the arm in Arm forms, the leg in Pelvis and leg forms) | Disposition |
+|---|---|---|---|
+| `upperFullness`, `upperContour`, `upperTaper`, `foreFullness`, `foreContour`, `foreTaper` | Station inputs to the cubic outline (`contourStations` in `body/body.results.js`) | Sizes and positions of the fullness and taper support forms (`ArmProfileGeometry` in `body/studies/arm-study.knowledge.js`) | Inert |
+| `shoulderCurve` | Shoulder outline rounding | Size of the shoulder cap support form | Inert |
+| `jointSoftness` | Outline softness at the joints | Size of the elbow transition support form | Inert |
+| `arm`, `forearm` | Width of the legacy shoulder and forearm ovals | Half-width of the anchored shoulder and forearm masses | Undecided: belongs to phase 3, decided with the approved masses |
+| `armLength`, `upperArmLength`, `forearmLength` | Segment lengths | Segment lengths | Undecided: belongs to phase 1, kept unless the audit finds them wrong |
+| `hipCurve`, `thighFullness`, `thighContour`, `thighTaper`, `calfFullness`, `calfContour`, `calfTaper` | Station inputs to the legacy leg outline | Not read: the leg study already lists them as legacy | Decided in the leg audit |
+
+The presets whose basis has a detail scale below 0.75 (Super chibi, Chibi and Cartoon style; Newborn, Infant and Toddler development) set `upperTaper`, `foreTaper`, `thighTaper`, `calfTaper` and `jointSoftness`. Their values are kept; they stop affecting the rebuilt arm along with the controls.
+
+The legacy outline is not changed by the reset until each region's integration (phase 6). Until then, these controls keep working in Combined body construction and Whole-figure proportions.
+
+#70 asked for every one of the seven controls to move the derived contour. This plan withdraws that requirement; whether #70 is revised or closed is the owner's decision.
+
+### Known disagreements for the audits
+
+Found by eye while comparing the drawings with the construction. Each audit confirms or corrects them; nothing here is decided yet.
+
+- **Shared proximal tip.** "Contours from construction" says a mass is never extended past its joint to contain it. In `arm-stages.png` the shoulder mass encloses the shoulder joint and is slightly larger than it, and the forearm mass holds the elbow joint.
+- **Arm contour.** The drawing's contour is open between the top of the shoulder and the armpit, where the arm meets the torso; the derived arm closes it.
+- **Legs.** `leg-stages.png` has no thigh mass. Its masses are the two pelvis lobes, each with a hip joint at its outer top, and calf masses hanging from the knee joints. The leg study (`body/studies/leg-construction.logic.js`) has a thigh mass anchored at the hip.
+
+### Deferred research
+
+These stay as described in their own sections, as research. Their implementations are taken out of the active construction as part of the reset; whether their code is kept unused or removed is decided in the pull request that takes them out.
+
+- The arm's support forms: fullness, taper, shoulder cap and elbow transition (#69, #73, `ArmProfileGeometry`). Removed from the arm in its masses phase at the latest.
+- The neck-to-shoulder study (Central body forms, #51 slice 2).
+- The pelvis-and-hip study (Pelvis and leg forms, #51 slice 3).
+
 ## Development progression (proposed)
 
-Status: proposed, tracked in #35 and the integration milestone #51. Nothing below is built until its slice lands. Existing lesson IDs stay, so published links keep working.
+Status: proposed, tracked in #35 and the integration milestone #51. Nothing below is built until its slice lands. Where this section disagrees with "Construction reset (#70)" above, the reset governs. Existing lesson IDs stay, so published links keep working.
 
 ### Teaching order
 
