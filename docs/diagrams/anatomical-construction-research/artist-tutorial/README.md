@@ -471,7 +471,7 @@ Classification: Normative, for the rules, the phase gates and the parameter disp
 Two separate errors made the arm worse with each change:
 
 1. **The joints and masses did not match the owner's drawings**, even before #69. Measured by eye against `reference-drawings/arm-stages.png`, the joints are about half the drawing's size relative to their segments, the shoulder mass is a long narrow oval hanging below its joint instead of a round mass enclosing it, and the forearm mass is thin, with the elbow joint showing outside it. Contour changes cannot correct wrong masses.
-2. **Controls determined the construction.** The seven controls in #70 were inputs to the legacy outline (`BodyGeometry.contourStations`). #70 required each one to move the derived contour, so support forms were added to the derived arm to give each control something to move (the shoulder cap in #69, the rest in #73). The owner never drew those forms.
+2. **Controls determined the construction.** The arm's profile controls were inputs to the legacy outline (`BodyGeometry.contourStations`). When #69 made the derived arm the Arm forms construction, it introduced support forms (fullness, taper, shoulder cap and elbow transition) and wired those controls to them, so each control had something to move. #70, opened after #69 merged, made "every control visibly changes the derived contour" an acceptance criterion, and #73 refined the existing support forms. The owner never drew those forms.
 
 The reset fixes both: the construction is rebuilt from the drawings, phase by phase, and controls follow the approved construction.
 
@@ -510,37 +510,43 @@ Phases 1 to 3 are done for each region before any region returns to contours. Th
 
 Each phase's pull request shows a fixed set of renders, the same set every time, so an approval means the same thing from one phase to the next:
 
-- **Reference pose:** the construction drawn over the owner's drawing at the same scale, aligned on the joint centres. Only this render is compared with a drawing. If the drawing's pose differs from the lesson's reference pose (for example the elbow angle), the audit reports it.
+- **Reference pose:** the construction drawn over the owner's drawing. Only this render is compared with a drawing. The whole overlay uses one transform (a translation, a rotation and a uniform scale), recorded in the pull request with how it was chosen. Segments, joints and forms are never moved or scaled separately to line them up, so differences in joint positions, segment proportions and pose (for example the elbow angle) stay visible. The audit reports how far each joint centre lies from the drawing's.
 - **Other poses and proportions:** both ends of each approved proportion control, one stylized basis with a small detail scale (for example Chibi style), and at least two other elbow angles (rendered by a development script, because the lesson's bend is fixed). These are not compared with a drawing of a different pose. They show that the approved relationships still hold, for example that the shoulder mass still encloses its joint.
 
 The set for each region is recorded in the pull request for its audit. A later change that alters an approved checkpoint render shows the before and after in its pull request for the owner's review; it is never accepted silently.
 
 ### Parameter disposition
 
-Each parameter whose meaning depends on forms the reset removes gets one recorded outcome:
+A disposition belongs to a construction that reads a parameter, not to the saved key. The same key can be inert for the rebuilt arm while a legacy outline still reads it. Each parameter gets one recorded outcome for each construction the reset rebuilds:
 
 | Outcome | Meaning |
 |---|---|
-| **Inert** (the default) | Saved profiles keep the key, load it and save it again unchanged. The rebuilt construction does not read it. The lesson hides the control or labels it inactive, so it does not look broken. |
+| **Inert** (the default) | The rebuilt construction does not read it. Saved profiles keep the key, load it and save it again unchanged, and other constructions that read it are not affected. Where the rebuilt construction is shown, the control is hidden or labelled inactive, so it does not look broken. |
 | **Map** | The owner approves a new meaning in a pull request that states the old meaning, the new one and how saved values are read. |
 | **Retire** | The owner approves removing the key. Older files that contain it still load; the key is ignored and reported. |
 
-Current state, checked against the source at `main` `ca6f912`:
+Current state, checked against the source at `main` `ca6f912`. The legacy arm and leg are drawn by `arm()` and `leg()` in `body/body.results.js`, the legacy torso by `torsoContour()` there. Whole-figure proportions draws only the legacy skeleton and joints of the limbs, so the outline controls have no effect there.
 
-| Controls | Legacy outline (Combined body construction and Whole-figure proportions) | Derived study (the arm in Arm forms, the leg in Pelvis and leg forms) | Disposition |
-|---|---|---|---|
-| `upperFullness`, `upperContour`, `upperTaper`, `foreFullness`, `foreContour`, `foreTaper` | Station inputs to the cubic outline (`contourStations` in `body/body.results.js`) | Sizes and positions of the fullness and taper support forms (`ArmProfileGeometry` in `body/studies/arm-study.knowledge.js`) | Inert |
-| `shoulderCurve` | Shoulder outline rounding | Size of the shoulder cap support form | Inert |
-| `jointSoftness` | Outline softness at the joints | Size of the elbow transition support form | Inert |
-| `arm`, `forearm` | Width of the legacy shoulder and forearm ovals | Half-width of the anchored shoulder and forearm masses | Undecided: belongs to phase 3, decided with the approved masses |
-| `armLength`, `upperArmLength`, `forearmLength` | Segment lengths | Segment lengths | Undecided: belongs to phase 1, kept unless the audit finds them wrong |
-| `hipCurve`, `thighFullness`, `thighContour`, `thighTaper`, `calfFullness`, `calfContour`, `calfTaper` | Station inputs to the legacy leg outline | Not read: the leg study already lists them as legacy | Decided in the leg audit |
+| Parameters | Read today by | Disposition |
+|---|---|---|
+| `upperFullness`, `upperContour`, `upperTaper`, `foreFullness`, `foreContour`, `foreTaper` | Legacy arm outline (`contourStations`), in Combined body construction. Derived arm support forms (`ArmProfileGeometry` in `body/studies/arm-study.knowledge.js`), in Arm forms. | Rebuilt arm: inert. Legacy arm outline: unchanged until the arm's integration. |
+| `shoulderCurve` | Legacy arm outline, in Combined body construction. Legacy torso contour at the shoulder, in Central body forms and Combined body construction. Derived shoulder cap support form, in Arm forms. | Rebuilt arm: inert. Legacy arm and torso outlines: unchanged until their regions' integration. |
+| `jointSoftness` | Legacy arm outline, in Combined body construction. Legacy leg outline, in Pelvis and leg forms and Combined body construction. Derived elbow transition support form, in Arm forms. | Rebuilt arm: inert. Legacy outlines: unchanged until integration. Legs: decided in the leg audit. |
+| `arm`, `forearm` | Legacy shoulder and forearm ovals, in Combined body construction. Half-width of the derived shoulder and forearm masses, in Arm forms. | Decided in the arm's masses phase. |
+| `armLength`, `upperArmLength`, `forearmLength` | Segment lengths, in every lesson that draws the arm. | Decided in the arm audit (phase 1): kept unless the audit finds them wrong. |
+| `hipCurve`, `thighFullness`, `thighContour`, `thighTaper`, `calfFullness`, `calfContour`, `calfTaper` | Legacy leg outline, in Pelvis and leg forms and Combined body construction. Not read by the leg study, which lists them as legacy. | Decided in the leg audit. |
 
-The presets whose basis has a detail scale below 0.75 (Super chibi, Chibi and Cartoon style; Newborn, Infant and Toddler development) set `upperTaper`, `foreTaper`, `thighTaper`, `calfTaper` and `jointSoftness`. Their values are kept; they stop affecting the rebuilt arm along with the controls.
+The arm study also has four research inputs, which are not character parameters and are not saved: `shoulderJoint` and `upperLength` (the shared shoulder definition in `body/studies/shoulder-construction.knowledge.js`, which the neck-to-shoulder study uses at their defaults), `elbowJoint` and `foreLength` (`body/studies/arm-study.knowledge.js`). `shoulderJoint` and `elbowJoint` are decided in the arm's joints phase, `upperLength` and `foreLength` in its masses phase: each becomes a character parameter, stays a study input or is removed.
 
-The legacy outline is not changed by the reset until each region's integration (phase 6). Until then, these controls keep working in Combined body construction and Whole-figure proportions.
+The presets whose basis has a detail scale below 0.75 (Super chibi, Chibi and Cartoon style; Newborn, Infant and Toddler development) set `upperTaper`, `foreTaper`, `thighTaper`, `calfTaper` and `jointSoftness`. Their values are kept, and the legacy outlines keep reading them; the rebuilt arm does not.
 
-#70 asked for every one of the seven controls to move the derived contour. This plan withdraws that requirement; whether #70 is revised or closed is the owner's decision.
+#70 asked for every one of its controls to change the derived contour. This plan withdraws that requirement; whether #70 is revised or closed is the owner's decision.
+
+### What is shown during the rebuild
+
+- **Only approved geometry is active in a rebuilt lesson.** The arm's joints phase makes the rebuilt arm the Arm forms construction. From then on, that lesson shows only stages the owner has approved. A stage not yet rebuilt and approved (masses, contours) is unavailable there; it is not drawn from the old construction. The support forms leave the active construction in that same pull request.
+- **Legacy drawings elsewhere stay as they are.** The legacy arm, leg and torso in Central body forms, Pelvis and leg forms, Whole-figure proportions and Combined body construction are unchanged until each region's integration.
+- **Shared definitions change only with their consumers handled.** `ShoulderConstruction` (`body/studies/shoulder-construction.logic.js`) is used by the arm study and by the neck-to-shoulder study. A pull request that changes the shoulder joint or mass first says what happens to the neck study: it keeps the current shoulder definition as research, or it leaves the lesson as deferred research. The neck is not rebuilt early, and the neck study is never changed silently.
 
 ### Known disagreements for the audits
 
@@ -554,7 +560,7 @@ Found by eye while comparing the drawings with the construction. Each audit conf
 
 These stay as described in their own sections, as research. Their implementations are taken out of the active construction as part of the reset; whether their code is kept unused or removed is decided in the pull request that takes them out.
 
-- The arm's support forms: fullness, taper, shoulder cap and elbow transition (#69, #73, `ArmProfileGeometry`). Removed from the arm in its masses phase at the latest.
+- The arm's support forms: fullness, taper, shoulder cap and elbow transition (introduced in #69, refined in #73, `ArmProfileGeometry`). They leave the active construction in the arm's joints phase.
 - The neck-to-shoulder study (Central body forms, #51 slice 2).
 - The pelvis-and-hip study (Pelvis and leg forms, #51 slice 3).
 
