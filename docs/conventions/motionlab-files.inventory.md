@@ -221,6 +221,15 @@ All 20 tests are `allowed-special-case` today and follow their subject. If the s
 | `src/diagnostics/track-delivery-trial.results.ts` | Trial record → per-phase and continuous summaries (silences, timestamp provenance, recovery, hidden spans) and the copyable report | `results` | |
 | `src/ui/track-delivery-panel.build.tsx` | X1 page controls and condition prompts; copies the report | `build` | Development page; the trial lifecycle belongs to `track-delivery-run.logic.ts` |
 | `src/track-delivery.host.tsx` | Mounts the development-only X1 page | `host` | Entry of `track-delivery.html`, which `npm run dev` serves; not in the production build |
+| `src/diagnostics/delivery-silences.logic.ts` | Silences of a window of arrival times (leading, between, trailing, whole-window) and their intervals, shared by X1 and X5 | `logic` | Moved out of `track-delivery-trial.results.ts` without a change in behavior |
+| `src/diagnostics/background-timer-protocol.contracts.ts` | X5 messages between the page and the monitor, the monitor's port, its records document and their parsing | `contracts` | Experiment-only |
+| `src/diagnostics/background-timer-run.logic.ts` | One X5 trial's lifecycle: opens the socket, runs the 250 ms tick chain, sequences the phases, releases; reads the monitor's records over HTTP | `logic` | Experiment-only |
+| `src/diagnostics/background-timer-trial.logic.ts` | One X5 trial's record: phases, ticks, visibility and lifecycle events, connection events, acknowledgements, the return | `logic` | Owns no measurement |
+| `src/diagnostics/background-timer-trial.results.ts` | Trial record → per-phase, continuous and hidden-window tick summaries, recovery, sent ticks, the monitor's record matched by trial id and aligned, and the copyable report | `results` | |
+| `src/ui/background-timer-panel.build.tsx` | X5 page controls, prompts, restore time, trial ids and serving mode; reads the monitor's records and copies the report | `build` | Development page; the trial lifecycle belongs to `background-timer-run.logic.ts` |
+| `src/background-timer.host.tsx` | Mounts the development-only X5 page | `host` | Entry of `background-timer.html`, served for X5 by `npm run x5:serve` (the `x5` mode of `vite.config.ts`); not in the production build |
+| `scripts/background-timer-monitor.logic.ts` | X5 monitor: per-connection record on the monitor's own clock, the ledger of every connection, terminal lines | `logic` | Separate from the VMC bridge |
+| `scripts/background-timer-monitor.host.ts` | The X5 monitor process (`npm run x5:monitor`): options, the loopback WebSocket server and `GET /records` | `host` | Development-only; imports nothing from `bridge/` |
 
 ## Placement findings
 

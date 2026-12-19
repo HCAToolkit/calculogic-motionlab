@@ -1617,6 +1617,76 @@ Each long presentation silence lies inside one condition phase; none crosses int
 - **The negotiated resolution.** 640×360 was negotiated where 1280×720 was requested. Why is unknown; the camera may have been in use by another application, which the empty note can't confirm or exclude.
 - **The running revision and environment** are unknown, as above.
 
+#### X5 experiment page (development-only)
+
+Classification: implemented as a development-only page and a separate monitor process for experiment X5, which the owner authorized on its own after X1. It has not been run on the owner's hardware, and no result exists yet. X2–X4, runtime selection, a production freshness detector, a recovery policy and any production integration remain unauthorized.
+
+**Question.** In a hidden page, how reliably does a 250 ms timer run, with no WebSocket, with a connected but idle WebSocket, and with a connected WebSocket exchanging messages? Does that change once the page has been hidden for more than 5 minutes, where MDN describes Chrome's *intensive throttling* [MDN setTimeout]? MDN's Page Visibility page also says pages using WebSockets go unthrottled [MDN visibility]. X5 measures which description holds on the owner's setup.
+
+**What runs.** No camera, no model, no VMC output. The page runs one timer and, depending on the condition, one WebSocket to a separate monitor process. It records times only.
+- **Isolated serving.** The page is served from its own static build, by `npm run x5:serve`: `vite build --mode x5`, which in `vite.config.ts` builds `background-timer.html` alone into `dist-x5/`, then `vite preview --mode x5` on `http://localhost:4173`. The mode lives in the existing Vite configuration rather than a file of its own, because a second configuration file has no role in the naming convention. The development server (`npm run dev`) is not used for X5: its page loads Vite's development client, which keeps a WebSocket of its own open to the server (checked in Chromium: `ws://localhost:5173/?token=…`, opened before any trial). That connection would make every condition a socket condition and spoil the no-WebSocket control. A built page has no development client. `npm run dev` and the production build don't use the mode and are unchanged. The page reports how it was served (`static-build` or `development-server`), warns on screen when it is the development server, and the monitor refuses the development server's origin.
+- **The timer:** a chained `setTimeout` of 250 ms. Each tick records its time and schedules the next from its own callback, so the chain's nesting count passes 5 after five ticks, one of MDN's conditions for intensive throttling. The delay isn't corrected for drift: each interval is one tick's real wait. Ticks do as little as possible (record a time; in the messages condition, send one small message), so the work done doesn't change the budget the browser grants. The page's progress display refreshes only while the page is visible, so while it is hidden the tick chain is its only repeating timer.
+- **The conditions**, chosen by the operator and recorded as chosen:
+  - `no-socket`: the timer alone;
+  - `socket-idle`: a WebSocket to the monitor, opened before the trial and kept open. The page sends nothing after the opening greeting;
+  - `socket-messages`: the same connection, with one message per tick to the monitor, which replies to each with an acknowledgement.
+- **The hidden condition is the same in every trial:** the operator minimizes the browser window. X1 showed that minimizing makes the page report `hidden`, and it is the easiest action to repeat identically. Which way of hiding the page is not a variable in X5.
+- **Equal hidden durations.** The planned hidden span is 8 minutes in every condition, enough to pass the 5-minute boundary and stay past it for about 3 minutes. The page can't tell the operator when to return while it is hidden: a throttled timer would be late, and sound would exempt the page from throttling [MDN setTimeout]. So before the operator minimizes, it shows the wall-clock time to restore the window, read from the taskbar clock. The report records each actual hidden span and their spread across trials. The planned durations are protocol settings, not acceptance thresholds.
+
+**Trial sequence.**
+1. **Connecting** (socket conditions only): the page opens the WebSocket to the monitor at `ws://127.0.0.1:39610` and greets it with the condition and the trial's id. If it can't connect, the trial fails with that message before anything is measured.
+2. **Warm-up**, 5 s from the timer's first tick, excluded from every phase.
+3. **Before**, 30 s with the page visible.
+4. **Condition.** The page says **Now** and shows the restore time. The operator minimizes the window, restores it at that time, and presses "I'm back". The phase's boundaries are the operator's, as in X1.
+5. **After**, 30 s with the page visible. The trial then stops the timer, ends the measured span and closes the connection at once. Nothing is requested over the measured connection: the monitor's records are read separately (see "Independent monitoring").
+
+**Measurements** (the common measurement protocol, applied to timer ticks; there are no frames or source timestamps):
+- per phase and over the continuous measured span: tick count, rate (per second to three decimals and per minute, so one tick a minute reads 0.017 per second, not 0), the distribution of intervals (median, p95, maximum, through the shared `distribution`), and silences (leading, trailing, the longest, and the five longest with the phases they overlap), using the silence definitions X1 uses;
+- **per hidden span:** its duration, and the same tick summary for two windows, the first 5 minutes after the page became hidden and the rest. The split follows MDN's description; it is a way to report, not a threshold;
+- **recovery:** from visibility returning (or "I'm back" if the page saw no change) to the first tick after it;
+- **visibility and page lifecycle**, recorded by the page and kept apart from the operator's condition: every `visibilitychange`, and the `freeze` and `resume` events where the browser fires them. A frozen page runs no timer at all, which timer throttling alone doesn't explain;
+- **connection state**, recorded by the page: when the socket opened, every `close` the page observed during the trial with its code, `error` events, and the largest `bufferedAmount` seen at a tick. The trial's own close at the end comes after the record is taken, so the report doesn't list it; the monitor's terminal shows it. A connection that drops during the trial doesn't end it: the timer is still the measurement, and the drop is a result;
+- **sent and not sent** (messages condition): each tick records whether its message was handed to an open connection. A tick while the connection is closed sends nothing and is counted as not sent, never as a lost message;
+- **acknowledgements** (messages condition): for sent ticks only, each round trip from the page sending it to the page receiving its acknowledgement, and the sent ticks never acknowledged, per phase and per hidden window. A long round trip while hidden means the page received messages late.
+
+**Independent monitoring.** `scripts/background-timer-monitor.host.ts`, started with `npm run x5:monitor`, is a separate Node process. It doesn't import or change the VMC bridge, listens only on `127.0.0.1:39610`, accepts only the X5 page's origins (`http://localhost:4173` and `http://127.0.0.1:4173`), and never receives the page's clock. It timestamps everything on its own clock:
+- when each connection opens and closes, with the close code;
+- the trial's id and condition, from the page's greeting;
+- in the messages condition, when each tick message arrives, with its sequence number.
+
+**Evidence retention and retrieval.** The monitor keeps the record of every connection it has seen, completed, dropped or still open, in memory for as long as it runs. It serves them as one JSON document at `http://127.0.0.1:39610/records` (format `motionlab.x5-monitor-records`), on the same port but over plain HTTP, apart from any trial's WebSocket. So the evidence survives a page that froze, was discarded or lost its connection: nothing depends on the measured connection carrying it back. The page's "Copy report" reads that address after the trials, with a 3 s limit, and the report marks the records as unavailable when they can't be read; the address can also be opened in a browser tab. Records are not written to disk: closing the monitor discards them, so it stays open until the report is copied.
+
+The page's results module finds a trial's record by its id: the page draws a random page id when it loads and numbers its trials, so ids are unique to the page and identify nothing else. A trial whose id is in no record is reported as `no-record` (the greeting never arrived, or the monitor was restarted); when the records couldn't be read, as `records-unavailable`. Within a record, ticks are aligned by sequence number only, never by clock. For each pair of consecutive ticks both sides saw, the module compares the monitor's interval with the page's. A monitor interval much longer than the page's means the message left the page, or reached the monitor, later than the timer fired. Ticks the page didn't send don't count as not received. The record's close time and code also cover the trial's own close at the end, which the page's record doesn't list.
+
+**Terminal lines.** The monitor also prints connections, a summary per connection when it closes, and gaps longer than 2 s between tick messages. A gap line is printed when the gap ends, at the next tick message, not while the silence lasts: a page that is silent now prints nothing until it sends again. The terminal is for watching; the records are the evidence.
+
+What the monitor can see depends on the condition:
+- `no-socket`: nothing; by design there is no connection to observe;
+- `socket-idle`: whether the connection stayed open, and when it closed;
+- `socket-messages`: also the cadence at which the page's messages actually arrived.
+
+**Lifecycle.** `BackgroundTimerRun` owns one trial: it opens the socket, runs the tick chain, sequences the phases, and releases everything.
+- **When it ends:** when the after phase elapses, when the operator presses Stop, when the socket can't be opened, when the page is hidden for good (`pagehide`) and when the panel unmounts. Starting a trial while one runs is refused.
+- **Release** is immediate and idempotent: the tick chain and phase timers stop, the socket is closed, and nothing measured is added after the trial's end time. Nothing waits on the monitor.
+
+**Ownership.** Everything X5-specific lives apart from the production pipeline and the bridge:
+
+| Responsibility | Owner |
+|---|---|
+| Message types between page and monitor, the monitor's port, its records document and their parsing | `diagnostics/background-timer-protocol.contracts.ts` |
+| One trial's lifecycle: socket, tick chain, phases, release; reading the monitor's records over HTTP | `diagnostics/background-timer-run.logic.ts` |
+| One trial's record: phases, ticks, visibility and lifecycle events, connection events, acknowledgements, the return | `diagnostics/background-timer-trial.logic.ts` |
+| Summaries (per phase, continuous span, hidden windows, recovery, sent ticks, matching the monitor's record by trial id and aligning it) and the report | `diagnostics/background-timer-trial.results.ts`, with `diagnostics/distribution.logic.ts` and `diagnostics/delivery-silences.logic.ts` |
+| Silence definitions shared with X1 | `diagnostics/delivery-silences.logic.ts`, moved out of X1's results without a change in behavior |
+| The monitor's per-connection record, the ledger of every connection, terminal lines | `scripts/background-timer-monitor.logic.ts` |
+| The monitor process: options, the loopback WebSocket and records server, origin checks | `scripts/background-timer-monitor.host.ts` |
+| Controls, prompts, the restore time, trial ids, the serving mode, copying the report | `ui/background-timer-panel.build.tsx`, mounted by `background-timer.host.tsx` from `background-timer.html` |
+| The isolated static build and its preview server | the `x5` mode of `vite.config.ts` (`npm run x5:serve`) |
+
+**Report.** "Copy report" copies one JSON document with every trial since the page was opened: the plan, conditions, tick summaries, visibility and lifecycle events, connection events, acknowledgement round trips, the monitor's records matched to each trial, whether those records could be read, how the page was served, and the hidden-duration spread. It has offsets in milliseconds and no wall-clock times except its creation time in UTC. It contains no identifiers beyond the page-local random trial ids. The owner's Windows steps are in `README.md`, "Experiment X5: background timers".
+
+**What X5 settles and what it doesn't.** It describes how the page's own scheduling behaves while hidden on one setup, with and without an open WebSocket, before and after 5 minutes hidden. That bears on any work kept in the page in O0 and O1, such as a page-local stall detector or the page's own output timing. It is diagnostic only. It isn't a freshness detector and sets no threshold. It says nothing about workers (X2, X3) or Electron (X4). It doesn't measure VMC output: the monitor isn't the bridge, and no pose is sent.
+
 **Not authorized here:**
 - runtime selection;
 - experiments or implementation;
