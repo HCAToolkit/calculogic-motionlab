@@ -18,7 +18,7 @@ Five questions are kept apart, because a file can pass one and fail another:
 | **Semantic role correctness**: is the candidate role the file's actual primary responsibility? | *Candidate role*, *Classification rationale* | review against the role's meaning in `FileNamingMasterList-V1_1.md`, Role Semantics Definitions |
 | **Ownership and structural placement**: is the file in the right module, and does that module own it? | *Ownership area*, [Placement findings](#placement-findings) | review against `docs/ARCHITECTURE.md` |
 | **Decomposition opportunities**: does the file hold more than one primary responsibility? | [Decomposition opportunities](#decomposition-opportunities), never folded into a rename | review; acted on only when the file is next substantially edited |
-| **Unresolved convention vocabulary**: does the convention have a role that fits at all? | [Open vocabulary questions](#open-vocabulary-questions) (V1–V10, three now resolved), referenced from *Unresolved concerns* | the validator repository, not MotionLab |
+| **Unresolved convention vocabulary**: does the convention have a role that fits at all? | [Open vocabulary questions](#open-vocabulary-questions) (V1–V11, three now resolved), referenced from *Unresolved concerns* | the validator repository, not MotionLab |
 
 **Role status used in this document:**
 - **documented**: has an entry in Role Semantics Definitions (`build`, `build-style`, `logic`, `knowledge`, `results`, `results-style`, `host`, `wiring`, `contracts`, and the documentation roles). Classifications here follow those entries as they stand at the pinned validator revision, including their boundary notes.
@@ -230,6 +230,16 @@ All 20 tests are `allowed-special-case` today and follow their subject. If the s
 | `src/background-timer.host.tsx` | Mounts the development-only X5 page | `host` | Entry of `background-timer.html`, served for X5 by `npm run x5:serve` (the `x5` mode of `vite.config.ts`); not in the production build |
 | `scripts/background-timer-monitor.logic.ts` | X5 monitor: per-connection record on the monitor's own clock, the ledger of every connection, terminal lines | `logic` | Separate from the VMC bridge |
 | `scripts/background-timer-monitor.host.ts` | The X5 monitor process (`npm run x5:monitor`): options, the loopback WebSocket server and `GET /records` | `host` | Development-only; imports nothing from `bridge/` |
+| `src/diagnostics/frame-stream-reader.logic.ts` | Reads a stream of video frames, closes each one at once, reports each arrival with its source timestamp, and cancels the stream on stop | `logic` | Moved out of `track-frame-probe.logic.ts` without a change in behavior; shared by X1's track path and X2's O2b path |
+| `src/diagnostics/arrival-window.results.ts` | Summary of one window of arrivals: count, rate, silences, source-timestamp provenance and intervals | `results` | Moved out of `track-delivery-trial.results.ts` without a change in behavior; shared by X1 and X2 |
+| `src/diagnostics/worker-delivery-protocol.contracts.ts` | X2 messages between the page and a frame-reading worker | `contracts` | Experiment-only |
+| `src/diagnostics/worker-frame-session.logic.ts` | One X2 worker's behavior: starts a path from what it receives, reads frames, runs its heartbeat, answers clock checks, returns its record when told to finish | `logic` | Runs inside the worker; testable without one |
+| `src/diagnostics/worker-frame-reader.host.ts` | Starts a worker frame session inside a dedicated worker with the worker's own scope | `host` | Worker entry; see V11 |
+| `src/diagnostics/worker-delivery-run.logic.ts` | One X2 trial's lifecycle: acquires the camera, detects and starts each path independently, owns every track, clone and worker, sequences the phases, collects the worker records, releases everything | `logic` | Experiment-only |
+| `src/diagnostics/worker-delivery-trial.logic.ts` | One X2 trial's record: phases, path detection and status, page events, worker records, clock checks, the return | `logic` | Owns no measurement |
+| `src/diagnostics/worker-delivery-trial.results.ts` | Trial record → per-path phase, continuous and hidden-window summaries, heartbeat, recovery, labelled counters, clock checks and the copyable report | `results` | |
+| `src/ui/worker-delivery-panel.build.tsx` | X2 page controls, prompts and restore time; copies the report | `build` | Development page; the trial lifecycle belongs to `worker-delivery-run.logic.ts` |
+| `src/worker-delivery.host.tsx` | Mounts the development-only X2 page | `host` | Entry of `worker-delivery.html`, served for X2 by `npm run x2:serve` (the `x2` mode of `vite.config.ts`); not in the production build |
 
 ## Placement findings
 
@@ -277,6 +287,7 @@ These questions are for the validator repository. MotionLab, as the second consu
 - **V8 Entry points.** `src/main.tsx` is Vite's conventional entry, but it is configurable through `index.html`, so it isn't strictly required. `scripts/sync-mediapipe-wasm.mjs` is an executable unit with its behavior inline. Neither `host` ("assemble and start") nor `entry` (an undocumented lane) clearly covers a one-file script.
 - **V9 Canvas drawing. Resolved at `bee8c3a`.** `results` now covers presenting readouts through an output surface, names overlays, and says imperative drawing does not make a file `logic`. `drawObservations.ts` is `results`.
 - **V10 Command-line configuration.** `bridgeConfig.ts` parses arguments and the environment into a config. The candidates are the provisional `cli` role ("argument and flag vocabulary"), the `config` lane and `contracts` (parsing at a boundary). Its usage text is inline in `vmcBridge.ts`. The clarified `logic` boundary note narrows it: parsing the terms of a cross-participant agreement is `contracts`, and other parsing may be `logic`. Whether a command line is such an agreement depends on `cli`, which is still provisional.
+- **V11 Worker entry points.** `worker-frame-reader.host.ts` is the entry a dedicated worker runs. The registry lists `worker` only as a planned concurrency lane, with no documented semantics, so it is not used. The file starts a unit inside the worker's scope, which `host` covers ("assemble and start"). Whether code that runs in another execution context needs its own role or lane stays open.
 
 ## Reconciliation at `bee8c3a`
 

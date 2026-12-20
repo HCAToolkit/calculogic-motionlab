@@ -1497,7 +1497,7 @@ None of them measures the visibility limitation again for its own sake. Each com
 
 #### X1 experiment page (development-only)
 
-Classification: implemented as a development-only page for experiment X1, which the owner authorized on its own after this investigation was adopted. The owner ran it once on Windows on 18 December 2026; the measured results are in "X1 results" below. X2–X5, runtime selection and any production integration remain unauthorized.
+Classification: implemented as a development-only page for experiment X1, which the owner authorized on its own after this investigation was adopted. The owner ran it once on Windows on 18 December 2026 (UTC, from the report's creation time); the measured results are in "X1 results" below. X2–X5, runtime selection and any production integration remain unauthorized.
 
 **Question.** In the same browser page, reading the same camera, does direct track acquisition (O1, `MediaStreamTrackProcessor` on the page) keep delivering frames in conditions where video-presentation callbacks stop?
 
@@ -1560,7 +1560,7 @@ These durations are protocol settings, not acceptance thresholds. The page never
 
 **What X1 settles and what it doesn't.** If the track path keeps delivering where the presentation path stops, removing the presentation dependency is a promising smaller path. It doesn't show that inference or output would keep running (X3, X5). If the track path stops too, that is evidence for further runtime separation. Either way, the result covers one browser, one camera and one machine.
 
-#### X1 results (Windows, 18 December 2026)
+#### X1 results (Windows, 18 December 2026, UTC)
 
 Classification: measured field results, derived from the report the owner copied from the page. Only derived statistics are recorded here; the report itself is not committed.
 
@@ -1619,7 +1619,7 @@ Each long presentation silence lies inside one condition phase; none crosses int
 
 #### X5 experiment page (development-only)
 
-Classification: implemented as a development-only page and a separate monitor process for experiment X5, which the owner authorized on its own after X1. It was run on the owner's hardware on 19 December 2026; the results are in "X5 results" below. X2–X4, runtime selection, a production freshness detector, a recovery policy and any production integration remain unauthorized.
+Classification: implemented as a development-only page and a separate monitor process for experiment X5, which the owner authorized on its own after X1. It was run on the owner's hardware on 19 December 2026 (UTC, from the report's creation time); the results are in "X5 results" below. X2–X4, runtime selection, a production freshness detector, a recovery policy and any production integration remain unauthorized.
 
 **Question.** In a hidden page, how reliably does a 250 ms timer run, with no WebSocket, with a connected but idle WebSocket, and with a connected WebSocket exchanging messages? Does that change once the page has been hidden for more than 5 minutes, where MDN describes Chrome's *intensive throttling* [MDN setTimeout]? MDN's Page Visibility page also says pages using WebSockets go unthrottled [MDN visibility]. X5 measures which description holds on the owner's setup.
 
@@ -1687,7 +1687,7 @@ What the monitor can see depends on the condition:
 
 **What X5 settles and what it doesn't.** It describes how the page's own scheduling behaves while hidden on one setup, with and without an open WebSocket, before and after 5 minutes hidden. That bears on any work kept in the page in O0 and O1, such as a page-local stall detector or the page's own output timing. It is diagnostic only. It isn't a freshness detector and sets no threshold. It says nothing about workers (X2, X3) or Electron (X4). It doesn't measure VMC output: the monitor isn't the bridge, and no pose is sent.
 
-#### X5 results (Windows, 19 December 2026)
+#### X5 results (Windows, 19 December 2026, UTC)
 
 Classification: measured field results, derived from the report the owner copied from the page. Only derived statistics are recorded here; the report itself is not committed.
 
@@ -1740,7 +1740,7 @@ At the nominal 250 ms, 300 s holds 1,200 ticks; the trials delivered 5.3% of tha
   | 4 | 59.5 s | 9.0 s | 68.5 s |
 
 - **The minute-long gaps began about one minute after hiding**, not at the 5-minute boundary where MDN places intensive throttling. Each first-five-minutes window holds three intervals of about 60 s after the transition gap.
-- **Neither WebSocket condition changed the pattern.** The idle and active trials matched the two `no-socket` trials tick for tick within the first five minutes (63 or 64 ticks) and in their later intervals.
+- **Neither WebSocket condition changed the pattern.** The idle and active trials matched the two `no-socket` trials in tick count within the first five minutes (63 or 64 ticks) and in their later intervals. Individual ticks weren't compared across trials.
 - **The connections stayed open.** In both socket trials, the page saw no close, no error and no interruption during the measured span. The monitor's record of each connection ends with the trial's own close (code 1000) when the trial ended. The idle connection carried nothing after the greeting (largest `bufferedAmount` 0 bytes); the active one's largest was 25 bytes.
 - **Every message the timer produced arrived.** In the active trial, the page sent a message for all 329 measured ticks (none unsent). The monitor received all 329, and every one was acknowledged: 64 of 64 in the first five minutes hidden and 3 of 3 after them. Round trip from send to acknowledgement: median 0.4 ms, p95 1.7 ms, maximum 7.6 ms over the measured span; median 0.5 ms while hidden.
 - **The monitor's clock agrees with the page's.** For consecutive ticks, the monitor's interval minus the page's interval was median 0, range −5.32 to +5.37 ms over the measured span, and −3.24 to +3.21 ms in the first five minutes hidden. The once-a-minute cadence therefore appears in when messages left the page, not only in when the page timestamped its ticks.
@@ -1759,6 +1759,84 @@ At the nominal 250 ms, 300 s holds 1,200 ticks; the trials delivered 5.3% of tha
 - **Messages the page didn't initiate.** Every message in the active trial was sent by a tick, and each acknowledgement followed one. Whether messages pushed to the page on the monitor's own schedule would arrive, or would run the page's code, while its timers are throttled is not tested.
 - **Other hidden conditions, other browsers and other machines.** Only a minimized window, Edge 159 and one machine were tested.
 - **The running revision and environment**, as above.
+
+#### X2 experiment page (development-only)
+
+Classification: designed and implemented as a development-only page for experiment X2, which the owner authorized on its own after X1 and X5. It has not been run on the owner's hardware, and no result exists yet. X3, X4, runtime selection and any production integration remain unauthorized.
+
+**Question.** Can a dedicated worker receive camera frames, by path O2a and by path O2b (see "Options compared"), and does each keep delivering while the page is minimized, including for longer than X5's freeze at 15 minutes hidden?
+
+**The two paths**, each feature-detected and run on its own:
+- **O2a, worker-owned processor:** the page transfers a clone of the camera track to the path's worker, which creates a `MediaStreamTrackProcessor` from it and reads its frames.
+- **O2b, transferred frame stream:** the page creates a `MediaStreamTrackProcessor` from a clone of the camera track and transfers the processor's readable stream to the path's worker, which reads it.
+
+**What is known before running it** (documented and checked here, not on the owner's setup):
+- MDN's compatibility data marks Chrome's `MediaStreamTrackProcessor` as partial: "Exposed on `Window` instead of `DedicatedWorker`" [BCD]. That data has no entry for transferring a `MediaStreamTrack`.
+- In this repository's test browser (Chromium 158, headless, a synthetic camera), O2a was unavailable on both counts: transferring the track failed (`DataCloneError`: the track isn't a transferable type), and the worker had no `MediaStreamTrackProcessor`. O2b delivered frames to the worker.
+- So O2a is expected to be unavailable in Edge on Windows too. That is an expectation, not a result: Edge 159 is a later version, and the page detects each part in the owner's browser.
+
+**Independence.** Each path has its own clone of the track and its own worker. A path that is unavailable, fails or ends is recorded on that path, and the trial goes on with the others. The trial ends early only when no selected path is still reading. The operator can also run one path alone, as a control: with both paths reading the same camera at once, one reader's presence might change the other's delivery, as X1 noted for its two readers. The control is conditional: run it only if both paths are available.
+
+**Feature detection**, recorded per path with the reason, before anything is measured:
+- O2a: `track-not-transferable` when transferring the clone fails, `no-processor-in-worker` when the worker has no `MediaStreamTrackProcessor`;
+- O2b: `no-processor-on-page` when the page has no `MediaStreamTrackProcessor`, `stream-not-transferable` when transferring its readable stream fails;
+- either path: `worker-unavailable` when the worker doesn't start, or doesn't report ready within 5 s.
+
+A path that passes detection is `reading` once its worker has started its read loop.
+
+**Frame ownership and cleanup.**
+- The worker closes each `VideoFrame` as soon as its timestamp is read, before anything else. No frame leaves the worker, and nothing is drawn or kept. O2a reuses X1's track reader (`TrackFrameProbe`) inside the worker; O2b uses the same read loop on the transferred stream.
+- The run owns every track on the page: the acquired track, the O2b clone and its processor. O2a's clone belongs to its worker once transferred: the worker's reader stops it.
+- **Release.** When the trial ends, the run tells each worker to finish: the worker stops reading at once (cancelling its reader, and in O2a stopping its track), stops its heartbeat and sends back its record. The run then stops every page-owned track. It waits at most 3 s for each worker's record, then terminates the worker either way. A record that doesn't arrive is reported as `record-unavailable` for that path. Nothing measured after the trial's end is used.
+- A path's stream that ends while the acquired track is live is `stream-ended` for that path. The acquired track's `ended` event ends the trial as `camera-ended`. As in X1, only the track's state is evidence; the physical cause isn't inferred.
+
+**Worker-side and page-side measurements stay apart.**
+- **Worker side, measured in the worker and buffered there:** each frame's arrival time and `VideoFrame.timestamp`, and a heartbeat, a chained 1 s timer in the worker that records when it actually ran. In O2a, the processor's `discardedFrames` and `totalFrames` are read with each heartbeat, where the browser has them. The worker sends nothing per frame. While the trial runs it sends only a small progress count with each heartbeat, for the page's display. Its full record comes back once, when the trial ends. So the page's own scheduling can't delay or drop a worker-side timestamp: it can only delay the record's arrival.
+- **Page side:** the phases, every `visibilitychange`, the page lifecycle's `freeze` and `resume` events, the operator's return, the negotiated camera settings, each path's detection and status changes as the page saw them, and for O2b the page-side processor's counters at each phase end.
+- **The heartbeat isn't a detector.** It shows whether the worker's own code ran during a delivery gap, which separates "the worker ran but no frame arrived" from "the worker didn't run". If the browser freezes the worker with its page, the heartbeat stops too.
+- **Clocks.** Each context timestamps with `performance.timeOrigin + performance.now()`. The page converts a worker's times with the difference between the two contexts' time origins. A clock check, a page-to-worker round trip at the trial's start and end, records how far a converted worker time lies from the midpoint of the round trip, and the round trip itself. A residual much larger than the round trip would mean the conversion can't be trusted. The report states it rather than correcting for it.
+
+**Trial sequence.**
+1. **Starting:** the camera is acquired, the paths are detected and started, and the clocks are checked.
+2. **Warm-up**, 5 s, excluded from every phase.
+3. **Before**, 30 s with the page visible.
+4. **Condition.** Two conditions:
+   - `visible`: nothing changes, and the phase ends by itself after 60 s;
+   - `minimized`: the page shows the time to restore the window, and the operator minimizes it, restores it at that time and presses "I'm back". The planned hidden span is **20 minutes**, longer than the 15 minutes after which X5's page froze, so a freeze can occur within the span. The page can't prompt the return itself, because its timers are throttled while it is hidden (X5).
+5. **After**, 30 s with the page visible. Then the trial ends and releases everything.
+
+The durations are protocol settings, not thresholds. A minimized window is the only hidden condition, as in X5: it is the easiest to repeat, and X1 showed it reports `hidden`.
+
+**Measurements, per path** (the common measurement protocol):
+- per phase, over the continuous measured span (before phase to trial end, warm-up excluded) and per hidden span: frame count and rate, arrival intervals and source intervals (`VideoFrame.timestamp`, only between consecutive frames that both have one), and silences as X1 defines them, through X1's window summary and the shared silence definitions;
+- **per hidden span, by time since hiding:** the same summary in four windows, from hiding to 1 minute, 1 to 5 minutes, 5 to 15 minutes, and after 15 minutes. The boundaries are where X5 saw minute-long timer gaps begin, where MDN places intensive throttling, and where X5's page froze. They are ways to report, not thresholds;
+- the worker heartbeat in the same windows: beats, and the longest gap between them;
+- **recovery:** from visibility returning (or "I'm back" if the page saw no change) to the path's first frame after it, and to the worker's first heartbeat after it;
+- the processor's counters, labelled with where they were read (the worker in O2a, the page in O2b);
+- the clock checks.
+
+**Per trial:** the condition, the paths selected and each one's detection, status changes and end; the negotiated settings, without device identifiers (through `CameraFrameSource`'s shared reader); visibility changes and lifecycle events; the browser's user agent; how the page was served; and the operator's note.
+
+**Serving.** The page is served from its own static build, like X5's: `npm run x2:serve` (the `x2` mode of `vite.config.ts`) builds `worker-delivery.html` and its worker alone into `dist-x2/`, then serves it on `http://localhost:4173`. The development server isn't needed for X2, and its client would add its own WebSocket and activity to the measured page. The report records the serving mode.
+
+**Ownership.** Experiment-specific code lives apart from the production pipeline, which is unchanged.
+
+| Responsibility | Owner |
+|---|---|
+| The read loop: reading a stream of frames, closing each at once, stopping | `diagnostics/frame-stream-reader.logic.ts`, moved out of X1's track reader without a change in behavior |
+| A processor on a track: feature detection, counters, owning the track | `diagnostics/track-frame-probe.logic.ts` (X1's, reused; in O2a it runs in the worker) |
+| Window summaries of arrivals (rate, intervals, source intervals, silences) | `diagnostics/arrival-window.results.ts`, moved out of X1's results without a change in behavior |
+| Messages between the page and a path's worker | `diagnostics/worker-delivery-protocol.contracts.ts` |
+| The worker side of one path: detection in the worker, reading, heartbeat, the buffered record | `diagnostics/worker-frame-session.logic.ts`, started by `diagnostics/worker-frame-reader.host.ts` in the worker |
+| One trial's lifecycle: camera, workers, detection, transfer, phases, release, collecting the records | `diagnostics/worker-delivery-run.logic.ts` |
+| One trial's page-side record | `diagnostics/worker-delivery-trial.logic.ts` |
+| Summaries and the report | `diagnostics/worker-delivery-trial.results.ts`, with the shared window summary, silences and `distribution` |
+| Controls, prompts, the restore time, copying the report | `ui/worker-delivery-panel.build.tsx`, mounted by `worker-delivery.host.tsx` from `worker-delivery.html` |
+| The isolated static build | the `x2` mode of `vite.config.ts` (`npm run x2:serve`) |
+
+**Report.** "Copy report" copies one JSON document with every trial since the page was opened. It has offsets in milliseconds and no wall-clock times except its creation time in UTC. It has no images, frames, landmarks or device identifiers. The owner's Windows steps are in `README.md`, "Experiment X2: worker acquisition".
+
+**What X2 settles and what it doesn't.** It shows which worker acquisition path exists in the owner's browser, and whether frames keep reaching a worker while the page is minimized, for up to about 20 minutes. It doesn't show whether inference runs in a worker, or keeps running while hidden (X3). It sends nothing to VMC. A result covers one browser, one camera and one machine.
 
 **Not authorized here:**
 - runtime selection;

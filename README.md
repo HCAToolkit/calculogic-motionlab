@@ -178,6 +178,32 @@ A development-only page that compares two ways of reading the camera while the p
 
 The report lists the browser version, the camera's negotiated resolution and frame rate, and for each path and phase the frame count, rate, gaps between frames, silences and recovery. It doesn't include the camera's name or device identifiers.
 
+## Experiment X2: worker acquisition
+
+A development-only page that checks whether camera frames can reach a background worker, in two ways, and whether they keep arriving while the browser window is minimized for 20 minutes. It's experiment X2 of the background-execution investigation in `docs/ARCHITECTURE.md` ("X2 experiment page"). It runs no model and saves nothing: no images, landmarks or clips. Its report has counts and timings only.
+
+Allow about 30 minutes: a 2-minute visible trial and a 22-minute minimized trial.
+
+**Before you start**
+- Close MotionLab's main page and anything else using the camera, so only this page uses it. Leave the bridge, Warudo and OBS as they usually are, and write down which are running.
+- Use Chrome or Edge on Windows. Don't change their settings for the test (for example Edge's efficiency mode or sleeping tabs); write in the note if you know they're on.
+- Make sure the computer won't sleep or lock during the next 30 minutes.
+
+**Steps**
+1. Open PowerShell in the MotionLab folder and run `npm run x2:serve`. It builds the experiment page on its own and serves it. Wait until it prints the address, and leave the window open.
+2. Open `http://localhost:4173/worker-delivery.html` in a **new browser window** that has only this tab, not maximized.
+3. In **Note**, write the revision (from `git rev-parse HEAD`), which applications are running, and anything unusual. Don't write anything that identifies you.
+4. Leave **Paths** on **Both**. Choose **Visible** and press **Start trial**. Allow the camera when asked. The page shows, for each path, whether it is **reading** or **unavailable**, with the reason. One path being unavailable is a result, not a failure. Do nothing until the trial ends by itself, about 2 minutes later.
+5. Choose **Minimized** and press **Start trial**. Keep the page visible until it says **Now**, about 35 s.
+6. When the page says **Now**, read the **restore time** it shows, then minimize the browser window straight away. Leave it minimized until your taskbar clock shows the restore time, about 20 minutes later. A phone timer helps. Don't open the window early.
+7. Restore the window and press **I'm back**. The page records 30 s more, then stops the camera by itself. The camera light should go off.
+8. Only if **both** paths were reading in step 5: run the minimized trial again with **Paths** set to each path alone, one trial each. This checks whether the two readers affect each other. Otherwise skip this step.
+9. Press **Copy report** and paste it where you share results. It covers every trial since the page was opened. Reloading the page discards them. Then stop the page server with <kbd>Ctrl</kbd>+<kbd>C</kbd>.
+
+**Stop** ends a trial at any time and releases the camera. If the camera stops, the trial ends by itself, and the report says that the camera track ended, not why.
+
+The report lists the browser version, how the page was served, the camera's negotiated resolution and frame rate, each path's availability, and for each path the frames, gaps and silences per phase and while minimized, the worker's own heartbeat, and recovery. It doesn't include the camera's name or device identifiers.
+
 ## Experiment X5: background timers
 
 A development-only page that measures how regularly a 250 ms timer runs while the browser window is minimized, with no WebSocket, with an idle WebSocket, and with a WebSocket sending messages. A separate monitor process timestamps the connection and the messages on its own clock. It's experiment X5 of the background-execution investigation in `docs/ARCHITECTURE.md` ("X5 experiment page"). It uses no camera, runs no model and sends nothing to VMC. Its report has counts and timings only.
