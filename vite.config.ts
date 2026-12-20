@@ -8,28 +8,38 @@ const tasksVisionVersion: string = JSON.parse(
 ).version;
 
 /**
- * Experiment X5's isolated serving mode (docs/ARCHITECTURE.md, "X5 experiment
- * page"), selected with `--mode x5`: a static build of background-timer.html
- * alone, served by `vite preview`. A built page loads no development client,
- * so it opens no development WebSocket: the only WebSocket the page can open
- * is the experiment's own. Every other mode (`npm run dev`, the production
- * build) is unchanged.
+ * The isolated serving modes of the background-execution experiments
+ * (docs/ARCHITECTURE.md, "X5 experiment page" and "X2 experiment page"),
+ * selected with `--mode x5` or `--mode x2`: a static build of one
+ * experiment page alone, served by `vite preview`. A built page loads no
+ * development client, so it opens no development WebSocket and runs none of
+ * its activity. Every other mode (`npm run dev`, the production build) is
+ * unchanged.
  *
  *   npm run x5:serve   # builds to dist-x5/ and serves http://localhost:4173/background-timer.html
+ *   npm run x2:serve   # builds to dist-x2/ and serves http://localhost:4173/worker-delivery.html
  */
-const X5_MODE = "x5";
-const X5_SERVE_PORT = 4173;
+const EXPERIMENT_SERVE_PORT = 4173;
 
-const x5Serving: UserConfig = {
-  // The page uses nothing from public/ (the MediaPipe runtime), so none of it is copied.
-  publicDir: false,
-  build: {
-    outDir: "dist-x5",
-    emptyOutDir: true,
-    rollupOptions: { input: { "background-timer": fileURLToPath(new URL("./background-timer.html", import.meta.url)) } },
-  },
-  preview: { port: X5_SERVE_PORT, strictPort: true },
+const EXPERIMENT_PAGES: Record<string, { readonly page: string; readonly outDir: string }> = {
+  x5: { page: "background-timer", outDir: "dist-x5" },
+  x2: { page: "worker-delivery", outDir: "dist-x2" },
 };
+
+function experimentServing(mode: string): UserConfig {
+  const experiment = EXPERIMENT_PAGES[mode];
+  if (!experiment) return {};
+  return {
+    // The pages use nothing from public/ (the MediaPipe runtime), so none of it is copied.
+    publicDir: false,
+    build: {
+      outDir: experiment.outDir,
+      emptyOutDir: true,
+      rollupOptions: { input: { [experiment.page]: fileURLToPath(new URL(`./${experiment.page}.html`, import.meta.url)) } },
+    },
+    preview: { port: EXPERIMENT_SERVE_PORT, strictPort: true },
+  };
+}
 
 export default defineConfig(({ mode }) => ({
   plugins: [react()],
@@ -41,5 +51,5 @@ export default defineConfig(({ mode }) => ({
     environment: "node",
     include: ["src/**/*.test.ts", "bridge/**/*.test.ts", "scripts/**/*.test.ts"],
   },
-  ...(mode === X5_MODE ? x5Serving : {}),
+  ...experimentServing(mode),
 }));

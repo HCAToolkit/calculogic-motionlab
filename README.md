@@ -182,7 +182,7 @@ The report lists the browser version, the camera's negotiated resolution and fra
 
 A development-only page that checks whether camera frames can reach a background worker, in two ways, and whether they keep arriving while the browser window is minimized for 20 minutes. It's experiment X2 of the background-execution investigation in `docs/ARCHITECTURE.md` ("X2 experiment page"). It runs no model and saves nothing: no images, landmarks or clips. Its report has counts and timings only.
 
-Allow about 30 minutes: a 2-minute visible trial and a 22-minute minimized trial.
+Allow about 30 minutes: a 2-minute visible trial and a 22-minute minimized trial. Step 8, if it applies, adds two more minimized trials, about 45 minutes.
 
 **Before you start**
 - Close MotionLab's main page and anything else using the camera, so only this page uses it. Leave the bridge, Warudo and OBS as they usually are, and write down which are running.
