@@ -171,4 +171,33 @@ describe("WorkerFrameSession", () => {
     s.session.receive(null);
     expect(s.posted).toEqual([]);
   });
+
+  it("O2a: a processor that can't be constructed is a startup failure, not a read failure, and nothing was reported reading", async () => {
+    const timer = new ManualSessionTimer();
+    const posted: WorkerToPage[] = [];
+    const session = new WorkerFrameSession({
+      post: (m) => posted.push(m),
+      timer,
+      timeOriginMs: 0,
+      createTrackProcessor: () => {
+        throw new Error("bad track");
+      },
+      videoFrameInWorker: true,
+    });
+    const track = fakeTrack();
+    session.receive({ type: "start-o2a", track });
+    await flush();
+    expect(posted).toEqual([{ type: "status", status: "unavailable", reason: "processor-construction-failed", error: "bad track", atMs: 0 }]);
+    expect(track.stop).toHaveBeenCalled();
+    expect(timer.pending).toBe(0);
+  });
+
+  it("O2b: a stream that can't be read is reader-start-failed", async () => {
+    const s = setup();
+    s.stream.readable.getReader(); // Locked elsewhere: getReader throws in the worker.
+    s.session.receive({ type: "start-o2b", readable: s.stream.readable });
+    await flush();
+    expect(s.of("status")).toMatchObject([{ status: "unavailable", reason: "reader-start-failed" }]);
+    expect(s.finish()).toMatchObject({ end: "unavailable", readStartedMs: null });
+  });
 });

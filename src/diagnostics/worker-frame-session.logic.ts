@@ -6,6 +6,7 @@ import {
   type WorkerCounterSample,
   type WorkerPathEnd,
   type WorkerPathRecord,
+  type WorkerStartupFailure,
   type WorkerToPage,
 } from "./worker-delivery-protocol.contracts";
 
@@ -95,8 +96,7 @@ export class WorkerFrameSession {
     if (!create) {
       // The transferred track is this worker's now; nothing will read it.
       track.stop();
-      this.end = "unavailable";
-      this.services.post({ type: "status", status: "unavailable", reason: "no-processor-in-worker", atMs: this.now() });
+      this.startupFailed("no-processor-in-worker");
       return;
     }
     const probe = new TrackFrameProbe(track, create, () => this.now());
@@ -107,7 +107,8 @@ export class WorkerFrameSession {
         return counters ? { atMs: this.now(), ...counters } : null;
       },
     };
-    this.read(probe.run((arrival) => this.arrivals.push(arrival)));
+    // Before the reader starts, a failure can only be the processor's construction (the probe stops the track).
+    this.read((onStarted) => probe.run((arrival) => this.arrivals.push(arrival), onStarted), "processor-construction-failed");
   }
 
   private startO2b(readable: ReadableStream): void {
@@ -117,7 +118,7 @@ export class WorkerFrameSession {
     }
     const reader = new FrameStreamReader(readable, () => this.now());
     this.reading = { stop: () => reader.stop(), counters: () => null };
-    this.read(reader.run((arrival) => this.arrivals.push(arrival)));
+    this.read((onStarted) => reader.run((arrival) => this.arrivals.push(arrival), onStarted), "reader-start-failed");
   }
 
   /** One start per session; a start after finish is refused too. */
@@ -127,23 +128,39 @@ export class WorkerFrameSession {
     return true;
   }
 
-  /** The read loop has started (its first read is pending): report it and start the heartbeat. */
-  private read(run: Promise<void>): void {
-    this.readStartedMs = this.now();
-    this.services.post({ type: "status", status: "reading", atMs: this.readStartedMs });
-    this.scheduleHeartbeat();
-    run.then(
+  /**
+   * Runs a reader. "reading" is reported only once it has started; a
+   * failure before that is a startup failure, after it a read failure.
+   */
+  private read(run: (onStarted: () => void) => Promise<void>, startupFailure: WorkerStartupFailure): void {
+    const running = run(() => {
+      if (this.end !== null) return;
+      this.readStartedMs = this.now();
+      this.services.post({ type: "status", status: "reading", atMs: this.readStartedMs });
+      this.scheduleHeartbeat();
+    });
+    running.then(
       () => {
-        if (this.finished) return;
+        if (this.finished || this.end !== null) return;
         this.stopReading("stream-ended");
-        this.services.post({ type: "status", status: "stream-ended", atMs: this.readEndedMs! });
+        this.services.post({ type: "status", status: "stream-ended", atMs: this.readEndedMs ?? this.now() });
       },
       (error: unknown) => {
-        if (this.finished) return;
-        this.stopReading("failed", error instanceof Error ? error.message : String(error));
-        this.services.post({ type: "status", status: "failed", error: this.error!, atMs: this.readEndedMs! });
+        if (this.finished || this.end !== null) return;
+        const message = error instanceof Error ? error.message : String(error);
+        if (this.readStartedMs === null) {
+          this.startupFailed(startupFailure, message);
+          return;
+        }
+        this.stopReading("failed", message);
+        this.services.post({ type: "status", status: "failed", error: message, atMs: this.readEndedMs! });
       },
     );
+  }
+
+  private startupFailed(reason: WorkerStartupFailure, error?: string): void {
+    this.stopReading("unavailable", error);
+    this.services.post({ type: "status", status: "unavailable", reason, ...(error !== undefined ? { error } : {}), atMs: this.now() });
   }
 
   /** A chained timer: each beat schedules the next, so a late beat shows as a gap, not as a burst. */

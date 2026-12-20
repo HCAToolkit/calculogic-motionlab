@@ -59,16 +59,18 @@ export class TrackFrameProbe {
 
   /**
    * Reads frames until stopped or until the track ends. Resolves then; rejects
-   * if a read or the consumer fails. Releases the track either way.
+   * if creating the processor, a read or the consumer fails. Releases the
+   * track either way. `onStarted` runs once the processor exists and its
+   * reader has started (FrameStreamReader).
    */
-  async run(onFrame: (arrival: TrackFrameArrival) => void): Promise<void> {
+  async run(onFrame: (arrival: TrackFrameArrival) => void, onStarted?: () => void): Promise<void> {
     if (this.started) throw new Error("A TrackFrameProbe can only run once.");
     this.started = true;
     try {
       if (this.stopRequested) return;
       this.processor = this.createProcessor(this.track);
       this.reader = new FrameStreamReader(this.processor.readable, this.now);
-      await this.reader.run(onFrame);
+      await this.reader.run(onFrame, onStarted);
     } finally {
       this.release();
     }

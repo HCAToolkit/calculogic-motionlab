@@ -35,7 +35,7 @@ export interface WorkerCounterSample extends ProcessorCounters {
 
 /** Everything one worker measured, on the worker's clock. Image-free. Sent once, when the page says finish. */
 export interface WorkerPathRecord {
-  /** When the read loop started; null if it never did. */
+  /** When the reader started; null if it never did. */
   readonly readStartedMs: number | null;
   /** When the worker stopped reading (finish, stream end or failure); null if it never read. */
   readonly readEndedMs: number | null;
@@ -48,13 +48,22 @@ export interface WorkerPathRecord {
   readonly counters: readonly WorkerCounterSample[];
 }
 
+/**
+ * Why the worker couldn't start reading what it was given:
+ * - "no-processor-in-worker": O2a, the worker has no `MediaStreamTrackProcessor`;
+ * - "processor-construction-failed": O2a, creating the processor on the transferred track threw;
+ * - "reader-start-failed": O2b, reading the transferred stream couldn't start.
+ */
+export type WorkerStartupFailure = "no-processor-in-worker" | "processor-construction-failed" | "reader-start-failed";
+
+/** A status the worker reports. `atMs` is when it happened, on the worker's clock; the page records when it received it apart. */
 export type WorkerStatus =
-  /** The worker's read loop has started. */
+  /** The worker's reader has started: the stream is locked and the first read requested. */
   | { readonly type: "status"; readonly status: "reading"; readonly atMs: number }
-  /** O2a: the worker has no `MediaStreamTrackProcessor`. */
-  | { readonly type: "status"; readonly status: "unavailable"; readonly reason: "no-processor-in-worker"; readonly atMs: number }
+  | { readonly type: "status"; readonly status: "unavailable"; readonly reason: WorkerStartupFailure; readonly error?: string; readonly atMs: number }
   /** The stream ended without the page asking. */
   | { readonly type: "status"; readonly status: "stream-ended"; readonly atMs: number }
+  /** Reading failed after it had started. */
   | { readonly type: "status"; readonly status: "failed"; readonly error: string; readonly atMs: number };
 
 export type WorkerToPage =

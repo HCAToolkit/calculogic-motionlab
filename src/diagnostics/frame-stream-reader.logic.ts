@@ -37,13 +37,16 @@ export class FrameStreamReader {
   /**
    * Reads frames until stopped or until the stream ends. Resolves then;
    * rejects if a read or the consumer fails. A frame read after a stop is
-   * closed and not reported.
+   * closed and not reported. `onStarted` runs once the stream is locked and
+   * the first read is about to be requested, so a caller can tell a reader
+   * that never started from one that stopped.
    */
-  async run(onFrame: (arrival: FrameArrival) => void): Promise<void> {
+  async run(onFrame: (arrival: FrameArrival) => void, onStarted?: () => void): Promise<void> {
     if (this.started) throw new Error("A FrameStreamReader can only run once.");
     this.started = true;
     if (this.stopRequested) return;
     this.reader = this.readable.getReader();
+    onStarted?.();
     while (!this.stopRequested) {
       const { value, done } = await this.reader.read();
       if (done || !value) break;
