@@ -1777,30 +1777,43 @@ Classification: designed and implemented as a development-only page for experime
 - In this repository's test browser (Chromium 158, headless, a synthetic camera), O2a was unavailable on both counts: transferring the track failed (`DataCloneError`: the track isn't a transferable type), and the worker had no `MediaStreamTrackProcessor`. O2b delivered frames to the worker.
 - So O2a is expected to be unavailable in Edge on Windows too. That is an expectation, not a result: Edge 159 is a later version, and the page detects each part in the owner's browser.
 
-**Independence.** Each path has its own clone of the track and its own worker. A path that is unavailable, fails or ends is recorded on that path, and the trial goes on with the others. The trial ends early, as `no-path-reading`, only when no selected path is still detecting or reading. The operator can also run one path alone, as a control: with both paths reading the same camera at once, one reader's presence might change the other's delivery, as X1 noted for its two readers. The control is conditional: run it only if both paths are available.
+**Independence.** Each path has its own clone of the track and its own worker. A path that is unavailable, fails or ends is recorded on that path, and the trial goes on with the others. Once startup has settled, the trial ends early, as `no-path-reading`, only when no selected path is still reading. The operator can also run one path alone, as a control: with both paths reading the same camera at once, one reader's presence might change the other's delivery, as X1 noted for its two readers. The control is conditional: run it only if both paths are available.
 
-**Feature detection**, recorded per path with the reason, before anything is measured:
-- O2a: `track-not-transferable` when transferring the clone fails, `no-processor-in-worker` when the worker has no `MediaStreamTrackProcessor`;
-- O2b: `no-processor-on-page` when the page has no `MediaStreamTrackProcessor`, `stream-not-transferable` when transferring its readable stream fails;
-- either path: `worker-unavailable` when the worker doesn't start, or doesn't report ready within 5 s.
+**Feature detection and startup**, step by step, each step recorded per path, before anything is measured. Cloning, constructing a processor, transferring and starting the reader are told apart, and a failed step is recorded with its reason and its error message:
+- either path: `worker-unavailable` when the worker can't be created, or doesn't report ready within 5 s; `clone-failed` when cloning the camera track throws;
+- O2a: `track-not-transferable` when transferring the clone fails; then, in the worker, `no-processor-in-worker` when it has no `MediaStreamTrackProcessor`, or `processor-construction-failed` when creating one on the transferred track throws;
+- O2b: `no-processor-on-page` when the page has no `MediaStreamTrackProcessor`, `processor-construction-failed` when creating it on the page throws, `stream-not-transferable` when transferring its readable stream fails; then, in the worker, `reader-start-failed` when reading the transferred stream can't start;
+- either path, after a successful transfer: `reader-not-started` when the worker reports neither that its reader started nor why not within 5 s. The run then tells that worker to finish, so it stops anything it may still start.
 
-A path that passes detection is `reading` once its worker has started its read loop.
+Every step is bounded, so startup settles within about 11 s (ready 5 s, clock check 1 s, reader start 5 s). A path is `reading` once its worker reports that its reader started (the stream is locked and the first read requested). `unavailable`, `stream-ended` and `failed` are final: a report that arrives after them, such as a late `reading`, is kept in the report as ignored and never reactivates the path.
 
 **Frame ownership and cleanup.**
 - The worker closes each `VideoFrame` as soon as its timestamp is read, before anything else. No frame leaves the worker, and nothing is drawn or kept. O2a reuses X1's track reader (`TrackFrameProbe`) inside the worker; O2b uses the same read loop on the transferred stream.
 - The run owns every track on the page: the acquired track, the O2b clone and its processor. O2a's clone belongs to its worker once transferred: the worker's reader stops it.
-- **Release.** When the trial ends, the run checks each ready worker's clock once more, then tells the worker to finish: the worker stops reading at once (cancelling its reader, and in O2a stopping its track), stops its heartbeat and sends back its record. The run waits at most 3 s for each record, then stops every page-owned track and terminates every worker, whether or not its record arrived. The page's tracks stop after the workers are told, so an O2b worker doesn't see its stream end before it knows the trial has ended. A record that doesn't arrive is reported for that path (`recordUnavailable`), with no worker-side measurements. Nothing measured after the trial's end is used.
+- **Orderly release**, when the trial completes, is stopped, the camera ends or no path is reading. The run checks each ready worker's clock once more, then tells the worker to finish: the worker stops reading at once (cancelling its reader, and in O2a stopping its track), stops its heartbeat and sends back its record. The run waits at most 3 s for each record, then stops every page-owned track and terminates every worker, whether or not its record arrived. The page's tracks stop after the workers are told, so an O2b worker doesn't see its stream end before it knows the trial has ended. Nothing measured after the trial's end is used.
+- **Teardown**, when the page fires `pagehide` (closing, reloading, navigating away, or entering the back-forward cache). Asynchronous work may never complete then, so nothing waits: the run stops every page track and terminates every worker at once, without asking for records, and the trial ends as `page-hidden`. A teardown during an orderly release interrupts it the same way. The workers' buffered measurements are lost, and so is everything the page held: a page the browser discards while it is hidden loses every trial it had not yet copied. Nothing is saved to storage, so the operator copies the report after each trial (`README.md`).
+- **Outcome and cleanup are reported apart.** A path's outcome is what happened to its reading: `read-until-end`, `stream-ended`, `failed`, `unavailable` with its reason, or `detecting-at-end` when the trial ended during its startup. Its cleanup is how its worker was released: `acknowledged` (its record arrived), `forced-after-timeout`, `forced-on-teardown`, `terminated-at-startup` (it never reported ready) or `no-worker`. Retrieving a record says nothing about the outcome: an unavailable path whose worker sent its (empty) record stays unavailable.
 - A path's stream that ends while the acquired track is live is `stream-ended` for that path. The acquired track's `ended` event ends the trial as `camera-ended`. As in X1, only the track's state is evidence; the physical cause isn't inferred.
 
 **Worker-side and page-side measurements stay apart.**
 - **Worker side, measured in the worker and buffered there:** each frame's arrival time and `VideoFrame.timestamp`, and a heartbeat, a chained 1 s timer in the worker that records when it actually ran. In O2a, the processor's `discardedFrames` and `totalFrames` are read with each heartbeat, where the browser has them. The worker sends nothing per frame. While the trial runs it sends only a small progress count with each heartbeat, for the page's display. Its full record comes back once, when the trial ends. So the page's own scheduling can't delay or drop a worker-side timestamp: it can only delay the record's arrival.
-- **Page side:** the phases, every `visibilitychange`, the page lifecycle's `freeze` and `resume` events, the operator's return, the negotiated camera settings, each path's detection and status changes as the page saw them, and for O2b the page-side processor's counters at each phase end.
-- **The heartbeat isn't a detector.** It shows whether the worker's own code ran during a delivery gap, which separates "the worker ran but no frame arrived" from "the worker didn't run". If the browser freezes the worker with its page, the heartbeat stops too.
+- **Page side:** the phases, every `visibilitychange`, the page lifecycle's `freeze` and `resume` events, the operator's return, the negotiated camera settings, each path's detection and status changes, and for O2b the page-side processor's counters at each phase end.
+- **Event time and receipt time.** A status the worker reports carries the time it happened on the worker's clock; the page also records when it received it. The two can be far apart if the page was frozen, so the report gives both (`workerOffsetMs` and `offsetMs`). The worker's reading boundaries (when its reader started and stopped) come from its record, on the worker's clock converted to the page's, and are labelled so.
+- **What the heartbeat shows, and what it doesn't.** The heartbeat is itself a scheduled timer, and X5 showed that timers can be throttled while other work goes on. A beat shows that the worker's timer callback ran; a missing beat shows only that no callback was recorded, not that the worker was suspended. Read together with the frames:
+
+  | Frames | Heartbeats | What it supports |
+  |---|---|---|
+  | continue | continue | both kinds of callback kept running |
+  | continue | stop | the frame-reading code kept running while timer callbacks were missing |
+  | stop | continue | heartbeat callbacks ran during the delivery interruption |
+  | stop | stop | neither kind of callback was recorded; the cause is unknown |
+
+  Comparing the longest frame gap with the longest heartbeat gap doesn't show whether they overlap, so the report lists, for each window it summarizes, the five longest frame gaps with the heartbeats recorded inside each, and the five longest heartbeat gaps with the frames recorded inside each. The report states these counts and draws no conclusion from them.
 - **Clocks.** Each context timestamps with `performance.timeOrigin + performance.now()`. The page converts a worker's times with the difference between the two contexts' time origins. A clock check, a page-to-worker round trip at the trial's start and end, records how far a converted worker time lies from the midpoint of the round trip, and the round trip itself. It waits at most 1 s for the worker's answer; a missing answer is recorded as missing. A residual much larger than the round trip would mean the conversion can't be trusted. The report states it rather than correcting for it.
 
 **Trial sequence.**
-1. **Starting:** the camera is acquired, the paths are detected and started, and the clocks are checked.
-2. **Warm-up**, 5 s, excluded from every phase.
+1. **Starting:** the camera is acquired, and each path is detected and started, with its clock checked, until every selected path has settled: reading, or a recorded unsuccessful startup. If none is reading then, the trial ends as `no-path-reading`.
+2. **Warm-up**, 5 s from that moment, so the baseline never begins while a path is still starting. Starting and warm-up are excluded from every phase.
 3. **Before**, 30 s with the page visible.
 4. **Condition.** Two conditions:
    - `visible`: nothing changes, and the phase ends by itself after 60 s;
@@ -1810,14 +1823,15 @@ A path that passes detection is `reading` once its worker has started its read l
 The durations are protocol settings, not thresholds. A minimized window is the only hidden condition, as in X5: it is the easiest to repeat, and X1 showed it reports `hidden`.
 
 **Measurements, per path** (the common measurement protocol):
-- per phase, over the continuous measured span (before phase to trial end, warm-up excluded) and per hidden span: frame count and rate, arrival intervals and source intervals (`VideoFrame.timestamp`, only between consecutive frames that both have one), and silences as X1 defines them, through X1's window summary and the shared silence definitions;
+- only for a path that read, and only over its reading interval (from its reader's start to its stop or the trial's end): a path that never read has no delivery to summarize, not a delivery stall, and a window the path read during only in part is marked `partial`, with the part it covers;
+- per phase, over the continuous measured span (before phase to trial end, starting and warm-up excluded) and per hidden span: frame count and rate, arrival intervals and source intervals (`VideoFrame.timestamp`, only between consecutive frames that both have one), and silences as X1 defines them, through X1's window summary;
 - **per hidden span, by time since hiding:** the same summary in four windows, from hiding to 1 minute, 1 to 5 minutes, 5 to 15 minutes, and after 15 minutes. The boundaries are where X5 saw minute-long timer gaps begin, where MDN places intensive throttling, and where X5's page froze. They are ways to report, not thresholds;
-- the worker heartbeat in the same windows: beats, and the longest gap between them;
+- the worker heartbeat in the same windows: beats, and the longest gap between them; and in the measured span, each hidden span and each of its windows, the longest frame gaps with the heartbeats inside them and the longest heartbeat gaps with the frames inside them;
 - **recovery:** from visibility returning (or "I'm back" if the page saw no change) to the path's first frame after it, and to the worker's first heartbeat after it;
 - the processor's counters, labelled with where they were read (the worker in O2a, the page in O2b);
 - the clock checks.
 
-**Per trial:** the condition, the paths selected and each one's detection, status changes and end; the negotiated settings, without device identifiers (through `CameraFrameSource`'s shared reader); visibility changes and lifecycle events; the browser's user agent; how the page was served; and the operator's note.
+**Per trial:** the condition, the paths selected and, for each, its detection, status changes (with ignored late reports), outcome, reading boundaries, cleanup and whether its record was received; the negotiated settings, without device identifiers (through `CameraFrameSource`'s shared reader); visibility changes and lifecycle events; the browser's user agent; how the page was served; and the operator's note.
 
 **Serving.** The page is served from its own static build, like X5's: `npm run x2:serve` (the `x2` mode of `vite.config.ts`) builds `worker-delivery.html` and its worker alone into `dist-x2/`, then serves it on `http://localhost:4173`. The development server isn't needed for X2, and its client would add its own WebSocket and activity to the measured page. The report records the serving mode.
 
@@ -1825,12 +1839,12 @@ The durations are protocol settings, not thresholds. A minimized window is the o
 
 | Responsibility | Owner |
 |---|---|
-| The read loop: reading a stream of frames, closing each at once, stopping | `diagnostics/frame-stream-reader.logic.ts`, moved out of X1's track reader without a change in behavior |
+| The read loop: reading a stream of frames, closing each at once, stopping, and saying when reading started | `diagnostics/frame-stream-reader.logic.ts`, moved out of X1's track reader without a change in behavior; the optional start callback was added for X2 and X1 doesn't use it |
 | A processor on a track: feature detection, counters, owning the track | `diagnostics/track-frame-probe.logic.ts` (X1's, reused; in O2a it runs in the worker) |
 | Window summaries of arrivals (rate, intervals, source intervals, silences) | `diagnostics/arrival-window.results.ts`, moved out of X1's results without a change in behavior |
 | Messages between the page and a path's worker | `diagnostics/worker-delivery-protocol.contracts.ts` |
-| The worker side of one path: detection in the worker, reading, heartbeat, the buffered record | `diagnostics/worker-frame-session.logic.ts`, started by `diagnostics/worker-frame-reader.host.ts` in the worker |
-| One trial's lifecycle: camera, workers, detection, transfer, phases, release, collecting the records | `diagnostics/worker-delivery-run.logic.ts` |
+| The worker side of one path: detection in the worker, reading (reported only once its reader started), heartbeat, the buffered record | `diagnostics/worker-frame-session.logic.ts`, started by `diagnostics/worker-frame-reader.host.ts` in the worker |
+| One trial's lifecycle: camera, workers, bounded startup, transfer, phases, orderly release and teardown, collecting the records | `diagnostics/worker-delivery-run.logic.ts` |
 | One trial's page-side record | `diagnostics/worker-delivery-trial.logic.ts` |
 | Summaries and the report | `diagnostics/worker-delivery-trial.results.ts`, with the shared window summary, silences and `distribution` |
 | Controls, prompts, the restore time, copying the report | `ui/worker-delivery-panel.build.tsx`, mounted by `worker-delivery.host.tsx` from `worker-delivery.html` |
@@ -1838,7 +1852,7 @@ The durations are protocol settings, not thresholds. A minimized window is the o
 
 **Report.** "Copy report" copies one JSON document with every trial since the page was opened. It has offsets in milliseconds and no wall-clock times except its creation time in UTC. It has no images, frames, landmarks or device identifiers. The owner's Windows steps are in `README.md`, "Experiment X2: worker acquisition".
 
-**What X2 settles and what it doesn't.** It shows which worker acquisition path exists in the owner's browser, and whether frames keep reaching a worker while the page is minimized, for up to about 20 minutes. It doesn't show whether inference runs in a worker, or keeps running while hidden (X3). It sends nothing to VMC. A result covers one browser, one camera and one machine.
+**What X2 settles and what it doesn't.** It shows which worker acquisition path exists in the owner's browser, and whether frames keep reaching a worker while the page is minimized, for up to about 20 minutes. If O2b delivers, that shows that worker-side frame consumption continued under the tested conditions, not that acquisition is independent of the page's lifecycle: O2b's processor is created and owned by the page. A heartbeat gap alone doesn't show that a worker was suspended (see above). It doesn't show whether inference runs in a worker, or keeps running while hidden (X3). It sends nothing to VMC. A result covers one browser, one camera and one machine.
 
 **Not authorized here:**
 - runtime selection;
