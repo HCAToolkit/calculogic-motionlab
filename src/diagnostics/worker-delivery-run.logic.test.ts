@@ -59,6 +59,10 @@ interface WorkerBehavior {
   processorInWorker?: boolean;
   /** False: the worker stops answering after it is ready (no clock answers, no record). */
   answers?: boolean;
+  /** The worker drops the start message: it never reports reading or why not, but still answers clock checks and finish. */
+  ignoreStart?: boolean;
+  /** O2a: creating the processor in the worker throws. */
+  processorThrows?: boolean;
 }
 
 /**
@@ -70,6 +74,24 @@ class FakeWorker implements PathWorker {
   terminated = false;
   readonly workerStream = fakeStream();
   private readonly session: WorkerFrameSession;
+  /** While held, the worker's messages wait, as when the page is frozen; `deliver` releases them. */
+  private held: unknown[] | null = null;
+  private readonly onMessage: (data: unknown) => void;
+
+  hold(): void {
+    this.held = [];
+  }
+
+  deliver(): void {
+    const held = this.held ?? [];
+    this.held = null;
+    held.forEach((m) => this.onMessage(m));
+  }
+
+  /** A message from the worker that its session didn't send (for a late or stray report). */
+  emit(message: unknown): void {
+    this.onMessage(message);
+  }
 
   constructor(
     onMessage: (data: unknown) => void,
@@ -77,11 +99,23 @@ class FakeWorker implements PathWorker {
     timer: ManualSessionTimer,
     private readonly log: string[],
   ) {
+    this.onMessage = onMessage;
     this.session = new WorkerFrameSession({
-      post: (message) => setTimeout(() => !this.terminated && onMessage(message), 0),
+      post: (message) =>
+        setTimeout(() => {
+          if (this.terminated) return;
+          if (this.held) this.held.push(message);
+          else onMessage(message);
+        }, 0),
       timer,
       timeOriginMs: 1_000,
-      createTrackProcessor: behavior.processorInWorker === false ? null : () => ({ readable: this.workerStream.readable }),
+      createTrackProcessor:
+        behavior.processorInWorker === false
+          ? null
+          : () => {
+              if (behavior.processorThrows) throw new Error("bad track");
+              return { readable: this.workerStream.readable };
+            },
       videoFrameInWorker: true,
     });
     if (behavior.ready !== false) setTimeout(() => !this.terminated && this.session.announce(), 0);
@@ -92,7 +126,9 @@ class FakeWorker implements PathWorker {
     this.posts.push(message);
     this.log.push(`post:${message.type}`);
     setTimeout(() => {
-      if (!this.terminated && this.behavior.answers !== false) this.session.receive(message);
+      if (this.terminated || this.behavior.answers === false) return;
+      if (this.behavior.ignoreStart && message.type.startsWith("start-")) return;
+      this.session.receive(message);
     }, 0);
   }
 
@@ -109,11 +145,18 @@ function setup(
     o2a?: WorkerBehavior;
     o2b?: WorkerBehavior;
     pageProcessor?: boolean;
+    pageProcessorThrows?: boolean;
     workersStart?: boolean;
+    cloneThrows?: boolean;
   } = {},
 ) {
   const timer = new ManualSessionTimer();
   const original = new FakeTrack();
+  if (options.cloneThrows) {
+    original.clone = () => {
+      throw new Error("clone refused");
+    };
+  }
   const stream = { getVideoTracks: () => [original], getTracks: () => [original] } as unknown as MediaStream;
   const userMedia = deferred<MediaStream>();
   const log: string[] = [];
@@ -135,6 +178,7 @@ function setup(
       options.pageProcessor === false
         ? null
         : (track) => {
+            if (options.pageProcessorThrows) throw new Error("processor refused");
             const s = fakeStream();
             pageStreams.push(s);
             log.push(`page-processor`);
@@ -176,8 +220,12 @@ describe("WorkerDeliveryRun: detection", () => {
       processorInWorker: false,
       videoFrameInWorker: true,
       processorOnPage: null,
+      cloned: true,
+      processorCreated: null,
       transferred: false,
+      readerStarted: null,
       reason: "track-not-transferable",
+      error: "not transferable",
     });
     // The clone that couldn't be transferred is still the page's, and is stopped at once.
     expect(s.original.clones[0]!.stop).toHaveBeenCalled();
@@ -279,13 +327,14 @@ describe("WorkerDeliveryRun: independence and phases", () => {
     const record = await result;
     expect(record.endedBy).toBe("completed");
     expect(record.phases.map((p) => [p.name, p.endMs !== null])).toEqual([
+      ["starting", true],
       ["warm-up", true],
       ["before", true],
       ["condition", true],
       ["after", true],
     ]);
-    // O2b's page-side counters are read at each phase end.
-    expect(record.phases.every((p) => p.o2bPageCountersAtEnd?.totalFrames === 50)).toBe(true);
+    // O2b's page-side counters are read at each phase end once its processor exists.
+    expect(record.phases.slice(1).every((p) => p.o2bPageCountersAtEnd?.totalFrames === 50)).toBe(true);
   });
 
   it("the minimized condition waits for I'm back, which starts the after phase", async () => {
@@ -325,7 +374,9 @@ describe("WorkerDeliveryRun: release", () => {
     expect(s.original.all.every((t) => t.readyState === "ended")).toBe(true);
     expect(s.workers.every((w) => w.terminated)).toBe(true);
     expect(record.paths.map((p) => p.workerRecord?.arrivals.length)).toEqual([1, 1]);
-    expect(record.paths.map((p) => p.statusChanges.at(-1)!.status)).toEqual(["finished", "finished"]);
+    // The outcome stays "reading" (read until the end); retrieving the record is recorded apart.
+    expect(record.paths.map((p) => p.statusChanges.at(-1)!.status)).toEqual(["reading", "reading"]);
+    expect(record.paths.map((p) => p.cleanup)).toEqual(["acknowledged", "acknowledged"]);
     expect(record.paths.map((p) => p.clockChecks.map((c) => c.at))).toEqual([
       ["start", "end"],
       ["start", "end"],
@@ -360,7 +411,7 @@ describe("WorkerDeliveryRun: release", () => {
     expect(s.workers[0]!.terminated).toBe(false);
     await s.at(plan.clockTimeoutMs * 2 + plan.recordTimeoutMs);
     const record = await result;
-    expect(record.paths[0]).toMatchObject({ workerRecord: null, recordUnavailable: true });
+    expect(record.paths[0]).toMatchObject({ workerRecord: null, recordUnavailable: true, cleanup: "forced-after-timeout" });
     expect(record.paths[0]!.clockChecks.every((c) => c.receivedMs === null && c.workerMs === null)).toBe(true);
     expect(s.workers[0]!.terminated).toBe(true);
     expect(s.original.all.every((t) => t.readyState === "ended")).toBe(true);
@@ -397,3 +448,139 @@ describe("WorkerDeliveryRun: release", () => {
     expect(JSON.stringify(await result)).not.toMatch(/secret-/);
   });
 });
+
+describe("WorkerDeliveryRun: bounded startup (X2-R3)", () => {
+  it("a worker that accepts the transfer but never reports is reader-not-started after the bound, is told to finish, and a late report is ignored", async () => {
+    const s = setup({ o2a: { ignoreStart: true } });
+    void s.run.run();
+    await s.grant();
+    expect(s.run.trial.statusOf("o2a")).toBe("detecting");
+    expect(s.run.trial.phase).toBe("starting");
+    await s.at(plan.readerStartTimeoutMs);
+    expect(s.run.trial.statusOf("o2a")).toBe("unavailable");
+    const o2a = s.run.trial.record.paths[0]!;
+    expect(o2a.detection).toMatchObject({ transferred: true, readerStarted: false, reason: "reader-not-started" });
+    expect(s.workers[0]!.posts.at(-1)).toEqual({ type: "finish" });
+    // The trial settles and goes on with O2b.
+    expect(s.run.trial.phase).toBe("warm-up");
+    s.workers[0]!.emit({ type: "status", status: "reading", atMs: plan.readerStartTimeoutMs + 1 });
+    await s.settle();
+    expect(s.run.trial.statusOf("o2a")).toBe("unavailable");
+    expect(s.run.trial.record.paths[0]!.ignoredStatusReports).toMatchObject([{ status: "reading" }]);
+    s.run.stop();
+  });
+
+  it("the warm-up starts only once every path has settled, so the baseline never begins during startup", async () => {
+    const s = setup({ o2a: { ready: false } });
+    void s.run.run();
+    await s.grant();
+    expect(s.run.trial.statusOf("o2b")).toBe("reading");
+    expect(s.run.trial.phase).toBe("starting");
+    await s.at(plan.readyTimeoutMs);
+    expect(s.run.trial.phase).toBe("warm-up");
+    expect(s.run.trial.record.phases.find((p) => p.name === "warm-up")!.startMs).toBe(plan.readyTimeoutMs);
+    await s.at(plan.readyTimeoutMs + plan.warmUpMs);
+    expect(s.run.trial.phase).toBe("before");
+    s.run.stop();
+  });
+
+  it("tells cloning, page-side processor construction, transfer and worker-side construction failures apart", async () => {
+    const clone = setup({ cloneThrows: true });
+    const cloneRecord = clone.run.run();
+    await clone.grant();
+    expect((await cloneRecord).paths.map((p) => [p.detection.reason, p.detection.error])).toEqual([
+      ["clone-failed", "clone refused"],
+      ["clone-failed", "clone refused"],
+    ]);
+
+    const page = setup({ selection: "o2b-only", pageProcessorThrows: true });
+    const pageRecord = page.run.run();
+    await page.grant();
+    expect((await pageRecord).paths[0]!.detection).toMatchObject({ cloned: true, processorCreated: false, transferred: null, reason: "processor-construction-failed", error: "processor refused" });
+    expect(page.original.clones[0]!.stop).toHaveBeenCalled();
+
+    const worker = setup({ selection: "o2a-only", o2a: { processorThrows: true } });
+    const workerRecord = worker.run.run();
+    await worker.grant();
+    const [o2a] = (await workerRecord).paths;
+    expect(o2a!.detection).toMatchObject({ transferred: true, readerStarted: false, reason: "processor-construction-failed", error: "bad track" });
+    expect(o2a!.statusChanges.at(-1)).toMatchObject({ status: "unavailable", reason: "processor-construction-failed", workerAtMs: 0 });
+  });
+
+  it("ends as no-path-reading once startup settles with no path reading", async () => {
+    const s = setup({ o2a: { refuseTransfer: true }, o2b: { refuseTransfer: true } });
+    const result = s.run.run();
+    await s.grant();
+    const record = await result;
+    expect(record.endedBy).toBe("no-path-reading");
+    expect(record.phases.map((p) => p.name)).toEqual(["starting"]);
+  });
+});
+
+describe("WorkerDeliveryRun: outcomes and record collection kept apart (X2-R2)", () => {
+  it("an unavailable path stays unavailable when its worker's record is collected", async () => {
+    const s = setup({ o2a: { refuseTransfer: true } });
+    const result = s.run.run();
+    await s.grant();
+    s.run.stop();
+    await s.settle();
+    const [o2a, o2b] = (await result).paths;
+    expect(o2a!.statusChanges.at(-1)!.status).toBe("unavailable");
+    expect(o2a!.cleanup).toBe("acknowledged");
+    expect(o2a!.workerRecord).not.toBeNull();
+    expect(o2b!.statusChanges.at(-1)!.status).toBe("reading");
+  });
+
+  it("keeps when the worker reported a status apart from when the page received it", async () => {
+    const s = setup({ selection: "o2b-only" });
+    void s.run.run();
+    await s.grant();
+    s.workers[0]!.hold();
+    await s.at(1_000);
+    s.pageStreams[0]!.end(); // The stream ends in the worker at 1 s, while the page isn't receiving.
+    await s.settle();
+    await s.at(9_000);
+    s.workers[0]!.deliver();
+    await s.settle();
+    expect(s.run.trial.record.paths[0]!.statusChanges.at(-1)).toMatchObject({ status: "stream-ended", workerAtMs: 1_000, atMs: 9_000 });
+  });
+});
+
+describe("WorkerDeliveryRun: teardown (X2-R4)", () => {
+  it("pagehide releases at once: page tracks stopped and workers terminated synchronously, without asking for records", async () => {
+    const s = setup();
+    const result = s.run.run();
+    await s.grant();
+    const postsBefore = s.workers.map((w) => w.posts.length);
+    s.run.teardown();
+    // Synchronously, before any task runs.
+    expect(s.original.all.every((t) => t.readyState === "ended")).toBe(true);
+    expect(s.workers.every((w) => w.terminated)).toBe(true);
+    expect(s.workers.map((w) => w.posts.length)).toEqual(postsBefore);
+    const record = await result;
+    expect(record.endedBy).toBe("page-hidden");
+    expect(record.paths.map((p) => [p.cleanup, p.workerRecord])).toEqual([
+      ["forced-on-teardown", null],
+      ["forced-on-teardown", null],
+    ]);
+  });
+
+  it("teardown during an orderly release stops waiting and releases at once", async () => {
+    const s = setup({ selection: "o2b-only", o2b: { answers: false } });
+    const result = s.run.run();
+    await s.grant();
+    await s.at(plan.clockTimeoutMs);
+    s.run.stop();
+    await s.settle();
+    expect(s.workers[0]!.terminated).toBe(false);
+    s.run.teardown();
+    expect(s.workers[0]!.terminated).toBe(true);
+    expect(s.original.all.every((t) => t.readyState === "ended")).toBe(true);
+    await s.at(plan.clockTimeoutMs * 3 + plan.recordTimeoutMs);
+    const record = await result;
+    // The trial had already ended as stopped; the release was interrupted.
+    expect(record.endedBy).toBe("stopped");
+    expect(record.paths[0]!.cleanup).toBe("forced-on-teardown");
+  });
+});
+

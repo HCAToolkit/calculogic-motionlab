@@ -9,6 +9,7 @@ import {
   type PageVisibility,
   type PathSelection,
   type PathStatus,
+  type PathStatusChange,
   type UnavailableReason,
   type WorkerTrialCondition,
   type WorkerTrialEnd,
@@ -20,17 +21,22 @@ import {
  * (docs/ARCHITECTURE.md, "X2 experiment page"). The run owns the camera and
  * every worker for the trial: it acquires one stream, detects and starts each
  * selected path on its own clone of the video track and in its own worker,
- * sequences the phases, and at the end tells each worker to finish, stops
- * every page-side track, collects the workers' records and terminates the
- * workers. Development-only.
+ * waits until every path has settled, sequences the phases, and releases
+ * everything. Development-only.
  *
  * The paths are independent: a path that is unavailable, fails or ends is
  * recorded on that path, and the trial goes on while any path is reading.
+ *
+ * Two ways to release: the orderly release (the trial completed, was
+ * stopped, the camera ended or no path is reading) collects each worker's
+ * record before stopping anything on the page; the teardown (the page is
+ * being hidden or unloaded) stops every page track and terminates every
+ * worker at once, and the workers' buffered measurements are lost.
  */
 
 /** Durations and waits. Protocol settings, not acceptance thresholds. */
 export interface WorkerTrialPlan {
-  /** From camera start; excluded from every phase. Detection runs during it. */
+  /** From the moment every path has settled; excluded from every phase. */
   readonly warmUpMs: number;
   readonly beforeMs: number;
   /** The visible condition's length; the minimized condition ends when the operator returns. */
@@ -40,6 +46,8 @@ export interface WorkerTrialPlan {
   readonly plannedHiddenMs: number;
   /** How long a worker has to report ready before its path is `worker-unavailable`. */
   readonly readyTimeoutMs: number;
+  /** After a successful transfer, how long the worker has to report that its reader started (or why not) before the path is `reader-not-started`. */
+  readonly readerStartTimeoutMs: number;
   /** How long the release waits for each worker's record. */
   readonly recordTimeoutMs: number;
   /** How long a clock check waits for the worker's answer. */
@@ -53,6 +61,7 @@ export const X2_TRIAL_PLAN: WorkerTrialPlan = {
   afterMs: 30_000,
   plannedHiddenMs: 20 * 60_000,
   readyTimeoutMs: 5_000,
+  readerStartTimeoutMs: 5_000,
   recordTimeoutMs: 3_000,
   clockTimeoutMs: 1_000,
 };
@@ -97,6 +106,8 @@ function waiter<T>(): Waiter<T> {
   return { promise, resolve };
 }
 
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
 type ReadyMessage = Extract<WorkerToPage, { type: "ready" }>;
 
 /** The page side of one path. */
@@ -105,6 +116,8 @@ interface PathHandle {
   worker: PathWorker | null;
   readonly ready: Waiter<ReadyMessage | null>;
   readyReceived: boolean;
+  /** Resolves when the worker reports its reader started, or why it couldn't. */
+  readonly readerOutcome: Waiter<void>;
   readonly record: Waiter<WorkerPathRecord>;
   readonly clocks: Map<number, (answer: { receivedMs: number; workerMs: number }) => void>;
   /** O2b: the page-side processor, kept for its counters. */
@@ -121,6 +134,7 @@ export class WorkerDeliveryRun {
   private timers: unknown[] = [];
   private nextClockId = 1;
   private started = false;
+  private tornDown = false;
   private finish: ((end: Ending) => void) | null = null;
   private pendingEnd: Ending | null = null;
 
@@ -144,6 +158,7 @@ export class WorkerDeliveryRun {
       worker: null,
       ready: waiter<ReadyMessage | null>(),
       readyReceived: false,
+      readerOutcome: waiter<void>(),
       record: waiter<WorkerPathRecord>(),
       clocks: new Map(),
       processor: null,
@@ -176,10 +191,8 @@ export class WorkerDeliveryRun {
     // Startup isn't awaited here, so Stop ends the trial at once, even while the camera prompt is open.
     else void this.acquire();
 
-    const end = await ended;
-    this.trial.end(this.now(), end.by, this.o2bCounters(), end.error);
-    this.onChange();
-    await this.release();
+    await ended;
+    if (!this.tornDown) await this.release();
     this.onChange();
     return this.trial.record;
   }
@@ -199,9 +212,30 @@ export class WorkerDeliveryRun {
     this.trial.noteLifecycle(type, this.now());
   }
 
-  /** Safe to call at any time, including before the camera is granted. */
+  /** Safe to call at any time, including before the camera is granted. Releases in order, collecting the records. */
   stop(): void {
     this.end("stopped");
+  }
+
+  /**
+   * The page is being hidden or unloaded (`pagehide`): asynchronous work may
+   * never complete, so everything is released now, synchronously. Page tracks
+   * stop, every worker is terminated without being asked for its record
+   * ("forced-on-teardown"), and the workers' buffered measurements are lost.
+   */
+  teardown(): void {
+    if (this.tornDown) return;
+    this.tornDown = true;
+    this.end("page-hidden");
+    this.stopTracks();
+    for (const handle of this.handles) {
+      if (handle.worker) {
+        handle.worker.terminate();
+        handle.worker = null;
+        this.trial.setCleanup(handle.path, "forced-on-teardown");
+      }
+      this.trial.setCleanup(handle.path, "no-worker");
+    }
   }
 
   private async acquire(): Promise<void> {
@@ -223,22 +257,34 @@ export class WorkerDeliveryRun {
       original.addEventListener("ended", onEnded);
       this.removeEndedListener = () => original.removeEventListener("ended", onEnded);
       this.trial.setNegotiated(negotiatedSettings(stream));
-      this.trial.beginPhase("warm-up", this.now(), null);
+      this.trial.beginPhase("starting", this.now(), null);
+      this.onChange();
+      // Each path starts on its own; the warm-up begins once all have settled.
+      await Promise.all(this.handles.map((handle) => this.startPath(handle, original)));
+      if (this.pendingEnd) return;
+      if (!this.anyPathReading()) {
+        this.end("no-path-reading");
+        return;
+      }
+      this.trial.beginPhase("warm-up", this.now(), this.o2bCounters());
       this.after(this.plan.warmUpMs, () => this.enter("before"));
-      for (const handle of this.handles) void this.startPath(handle, original);
       this.onChange();
     } catch (error) {
       this.end("failed", error);
     }
   }
 
-  /** Detection and start for one path, in the documented order. Every outcome is recorded on the path only. */
+  /**
+   * Detection and start for one path, step by step, each bounded in time.
+   * Resolves once the path has settled: reading, or a recorded unsuccessful
+   * startup. Every outcome is recorded on the path only.
+   */
   private async startPath(handle: PathHandle, original: MediaStreamTrack): Promise<void> {
     const { path } = handle;
     const create = this.media.createTrackProcessor;
     if (path === "o2b") {
       this.trial.noteDetection(path, { processorOnPage: create !== null });
-      if (!create) return this.unavailable(path, "no-processor-on-page");
+      if (!create) return this.unavailable(handle, "no-processor-on-page");
     }
 
     try {
@@ -246,41 +292,70 @@ export class WorkerDeliveryRun {
         (data) => this.onWorkerMessage(handle, data),
         (message) => this.onWorkerError(handle, message),
       );
-    } catch {
+    } catch (error) {
       this.trial.noteDetection(path, { workerReady: false });
-      return this.unavailable(path, "worker-unavailable");
+      return this.unavailable(handle, "worker-unavailable", error);
     }
     const ready = await this.within(handle.ready.promise, this.plan.readyTimeoutMs);
     if (this.pendingEnd) return;
     if (!ready) {
       this.trial.noteDetection(path, { workerReady: false });
-      handle.worker.terminate();
+      handle.worker?.terminate();
       handle.worker = null;
-      return this.unavailable(path, "worker-unavailable");
+      this.trial.setCleanup(path, "terminated-at-startup");
+      return this.unavailable(handle, "worker-unavailable");
     }
     this.trial.noteDetection(path, { workerReady: true, processorInWorker: ready.processorInWorker, videoFrameInWorker: ready.videoFrameInWorker });
     this.trial.setWorkerTimeOrigin(path, ready.timeOriginMs);
     await this.checkClock(handle, "start");
-    if (this.pendingEnd) return;
+    if (this.pendingEnd || !handle.worker) return;
 
-    const clone = original.clone();
-    this.tracks.push(clone);
+    let clone: MediaStreamTrack;
     try {
-      if (path === "o2a") {
-        handle.worker.post({ type: "start-o2a", track: clone }, [clone as unknown as Transferable]);
-      } else {
-        const processor = create!(clone);
-        handle.processor = processor;
-        handle.worker.post({ type: "start-o2b", readable: processor.readable }, [processor.readable as unknown as Transferable]);
+      clone = original.clone();
+    } catch (error) {
+      this.trial.noteDetection(path, { cloned: false });
+      return this.unavailable(handle, "clone-failed", error);
+    }
+    this.tracks.push(clone);
+    this.trial.noteDetection(path, { cloned: true });
+
+    let message: PageToWorker;
+    let transfer: Transferable;
+    if (path === "o2a") {
+      message = { type: "start-o2a", track: clone };
+      transfer = clone as unknown as Transferable;
+    } else {
+      let processor: ProbeTrackProcessor;
+      try {
+        processor = create!(clone);
+      } catch (error) {
+        clone.stop();
+        this.trial.noteDetection(path, { processorCreated: false });
+        return this.unavailable(handle, "processor-construction-failed", error);
       }
-    } catch {
+      handle.processor = processor;
+      this.trial.noteDetection(path, { processorCreated: true });
+      message = { type: "start-o2b", readable: processor.readable };
+      transfer = processor.readable as unknown as Transferable;
+    }
+    try {
+      handle.worker.post(message, [transfer]);
+    } catch (error) {
       // Nothing reached the worker; the clone is still the page's.
       clone.stop();
       this.trial.noteDetection(path, { transferred: false });
-      return this.unavailable(path, path === "o2a" ? "track-not-transferable" : "stream-not-transferable");
+      return this.unavailable(handle, path === "o2a" ? "track-not-transferable" : "stream-not-transferable", error);
     }
     this.trial.noteDetection(path, { transferred: true });
-    // From here the worker reports "reading", or (O2a) "unavailable: no-processor-in-worker".
+
+    // The worker now reports "reading" or why it couldn't start; it gets a bounded time to do so.
+    const reported = await this.within(handle.readerOutcome.promise.then(() => true), this.plan.readerStartTimeoutMs);
+    if (this.pendingEnd || reported) return;
+    // Tell the worker to stop whatever it may still start; a late report is recorded as ignored.
+    this.post(handle, { type: "finish" });
+    this.trial.noteDetection(path, { readerStarted: false });
+    this.unavailable(handle, "reader-not-started");
   }
 
   private onWorkerMessage(handle: PathHandle, data: unknown): void {
@@ -302,64 +377,77 @@ export class WorkerDeliveryRun {
         handle.record.resolve(message.record);
         return;
       case "status": {
-        // After the trial's end, the release records the outcome.
-        if (this.trial.ended) return;
-        const atMs = this.now();
-        if (message.status === "unavailable") return this.unavailable(handle.path, message.reason);
-        if (message.status === "failed") this.trial.noteStatus(handle.path, { atMs, status: "failed", error: message.error });
-        else this.trial.noteStatus(handle.path, { atMs, status: message.status });
+        const report: PathStatusChange = {
+          atMs: this.now(),
+          workerAtMs: message.atMs,
+          status: message.status,
+          ...(message.status === "unavailable" ? { reason: message.reason } : {}),
+          ...("error" in message && message.error !== undefined ? { error: message.error } : {}),
+        };
+        const applied = this.trial.noteStatus(handle.path, report);
+        if (!applied) return;
+        if (message.status === "reading") this.trial.noteDetection(handle.path, { readerStarted: true });
+        if (message.status === "unavailable") this.trial.noteDetection(handle.path, { readerStarted: false, reason: message.reason, error: message.error ?? null });
+        if (message.status === "reading" || message.status === "unavailable") handle.readerOutcome.resolve();
         this.onChange();
-        this.endIfNoPathReading();
+        this.endIfStartedAndNoPathReading();
         return;
       }
     }
   }
 
-  /** A worker error before ready makes the path unavailable (the ready wait times out); after it, the path failed. */
+  /** A worker error before ready makes the path unavailable (the ready wait ends); after it, a reading path failed. */
   private onWorkerError(handle: PathHandle, message: string): void {
     if (!handle.readyReceived) {
       handle.ready.resolve(null);
       return;
     }
-    if (this.trial.ended) return;
-    this.trial.noteStatus(handle.path, { atMs: this.now(), status: "failed", error: `worker error: ${message}` });
+    if (!this.trial.noteStatus(handle.path, { atMs: this.now(), status: "failed", error: `worker error: ${message}` })) return;
+    handle.readerOutcome.resolve();
     this.onChange();
-    this.endIfNoPathReading();
+    this.endIfStartedAndNoPathReading();
   }
 
-  private unavailable(path: WorkerPath, reason: UnavailableReason): void {
-    if (this.trial.ended) return;
-    this.trial.noteDetection(path, { reason });
-    this.trial.noteStatus(path, { atMs: this.now(), status: "unavailable", reason });
+  private unavailable(handle: PathHandle, reason: UnavailableReason, error?: unknown): void {
+    const message = error === undefined ? null : messageOf(error);
+    if (!this.trial.noteStatus(handle.path, { atMs: this.now(), status: "unavailable", reason, ...(message !== null ? { error: message } : {}) })) return;
+    this.trial.noteDetection(handle.path, { reason, error: message });
+    if (!handle.worker) this.trial.setCleanup(handle.path, "no-worker");
     this.onChange();
-    this.endIfNoPathReading();
   }
 
-  /** The trial ends early only when no selected path is detecting or reading. */
-  private endIfNoPathReading(): void {
-    const live = this.handles.some((h) => {
-      const status = this.trial.statusOf(h.path);
-      return status === "detecting" || status === "reading";
-    });
-    if (!live) this.end("no-path-reading");
+  private anyPathReading(): boolean {
+    return this.handles.some((h) => this.trial.statusOf(h.path) === "reading");
+  }
+
+  /** After startup, the trial ends early only when no selected path is still reading. */
+  private endIfStartedAndNoPathReading(): void {
+    if (this.trial.phase === "starting" || this.trial.phase === null) return;
+    if (!this.anyPathReading()) this.end("no-path-reading");
   }
 
   /** A page-to-worker round trip. A missing answer is recorded as such. */
   private async checkClock(handle: PathHandle, at: "start" | "end"): Promise<void> {
-    const worker = handle.worker;
-    if (!worker) return;
+    if (!handle.worker) return;
     const id = this.nextClockId++;
     const answer = waiter<{ receivedMs: number; workerMs: number } | null>();
     handle.clocks.set(id, answer.resolve);
     const sentMs = this.now();
-    try {
-      worker.post({ type: "clock", id });
-    } catch {
-      answer.resolve(null);
-    }
+    if (!this.post(handle, { type: "clock", id })) answer.resolve(null);
     const got = await this.within(answer.promise, this.plan.clockTimeoutMs);
     handle.clocks.delete(id);
     this.trial.addClockCheck(handle.path, { at, sentMs, receivedMs: got?.receivedMs ?? null, workerMs: got?.workerMs ?? null });
+  }
+
+  /** Posts without a transfer; false when the worker is gone or can't be told. */
+  private post(handle: PathHandle, message: PageToWorker): boolean {
+    try {
+      if (!handle.worker) return false;
+      handle.worker.post(message);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private enter(phase: "before" | "condition" | "after"): void {
@@ -390,45 +478,48 @@ export class WorkerDeliveryRun {
     });
   }
 
+  /** Records the end at once (the trial's measurements stop here) and starts the release. */
   private end(by: WorkerTrialEnd, error?: unknown): void {
     if (this.pendingEnd) return;
-    const message = error === undefined ? undefined : error instanceof Error ? error.message : String(error);
+    const message = error === undefined ? undefined : messageOf(error);
     this.pendingEnd = { by, ...(message !== undefined ? { error: message } : {}) };
     this.timers.forEach((handle) => this.media.timer.clearTimeout(handle));
     this.timers = [];
+    this.trial.end(this.now(), by, this.o2bCounters(), message);
+    this.onChange();
     this.finish?.(this.pendingEnd);
   }
 
   /**
-   * Checks each ready worker's clock once more, tells it to finish, collects
-   * its record (waiting at most `recordTimeoutMs`), then stops every
-   * page-side track and terminates every worker either way. The end clock
-   * check comes before "finish", so the record's transfer doesn't lengthen its
-   * round trip. The page's tracks stop after the records, so an O2b stream
-   * isn't seen to end before its worker has been told to finish; nothing
-   * measured after the trial's end is used.
+   * The orderly release. Checks each ready worker's clock once more, tells
+   * it to finish, collects its record (waiting at most `recordTimeoutMs`),
+   * then stops every page-side track and terminates every worker either way.
+   * The end clock check comes before "finish", so the record's transfer
+   * doesn't lengthen its round trip. The page's tracks stop after the
+   * records, so an O2b stream isn't seen to end before its worker has been
+   * told to finish; nothing measured after the trial's end is used.
    */
   private async release(): Promise<void> {
-    this.timers.forEach((handle) => this.media.timer.clearTimeout(handle));
-    this.timers = [];
     const asked = this.handles.filter((h) => h.worker && h.readyReceived);
     await Promise.all(
       asked.map(async (handle) => {
         await this.checkClock(handle, "end");
-        try {
-          handle.worker?.post({ type: "finish" });
-        } catch {
-          // A worker that can't be told can't answer; its record is reported missing below.
-        }
+        if (this.tornDown) return;
+        this.post(handle, { type: "finish" });
         const record = await this.within(handle.record.promise, this.plan.recordTimeoutMs);
+        if (this.tornDown) return;
         this.trial.setWorkerRecord(handle.path, record);
-        if (record) this.trial.noteStatus(handle.path, { atMs: this.now(), status: "finished" });
+        this.trial.setCleanup(handle.path, record ? "acknowledged" : "forced-after-timeout");
       }),
     );
+    if (this.tornDown) return;
     this.stopTracks();
     for (const handle of this.handles) {
+      // A worker still here that wasn't asked never reported ready: the trial ended during its startup.
+      if (handle.worker) this.trial.setCleanup(handle.path, "terminated-at-startup");
       handle.worker?.terminate();
       handle.worker = null;
+      this.trial.setCleanup(handle.path, "no-worker");
     }
   }
 
