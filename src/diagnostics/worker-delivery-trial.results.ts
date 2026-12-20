@@ -1,15 +1,16 @@
 import type { NegotiatedVideoSettings } from "../capture/capturedFrame";
 import { summarizeWindow, type PathWindowSummary, type WindowArrival } from "./arrival-window.results";
-import { silencesOf } from "./delivery-silences.logic";
 import type { ProcessorCounters } from "./track-frame-probe.logic";
 import type { WorkerCounterSample, WorkerPath, WorkerPathEnd } from "./worker-delivery-protocol.contracts";
 import type { WorkerTrialPlan } from "./worker-delivery-run.logic";
 import type {
   LifecycleEventType,
   PageVisibility,
+  PathCleanup,
   PathDetection,
   PathSelection,
   PathStatus,
+  PathStatusChange,
   PathTrialRecord,
   UnavailableReason,
   WorkerTrialCondition,
@@ -36,24 +37,68 @@ const round = (value: number) => Math.round(value * 10) / 10;
  */
 export const HIDDEN_WINDOW_BOUNDS_MS: readonly number[] = [60_000, 300_000, 900_000];
 
-/** The worker's heartbeat in one window: did the worker's own code run? */
+/** How many of the longest gaps are listed with what happened inside them. */
+const LISTED_GAPS = 5;
+
+/** The phases that are measured: "starting" and "warm-up" are not. */
+const isMeasured = (name: WorkerTrialPhaseName) => name !== "starting" && name !== "warm-up";
+
+/**
+ * The worker's heartbeat in one window. A beat shows that the worker's timer
+ * callback ran; a missing beat shows only that no callback was recorded. The
+ * heartbeat is itself a timer, and timers can be throttled (X5), so a gap
+ * doesn't establish that the worker was suspended.
+ */
 export interface HeartbeatSummary {
   readonly beats: number;
   /** The longest stretch without a beat, the window's edges included; the whole window when there was none. */
   readonly longestGapMs: number;
 }
 
-/** One window of a path, as the worker measured it. */
-export interface WorkerWindowSummary {
-  readonly frames: PathWindowSummary;
-  readonly heartbeat: HeartbeatSummary;
+/** A gap between frames, with the heartbeats recorded strictly inside it. */
+export interface FrameGapReport {
+  readonly kind: "leading" | "between" | "trailing" | "whole-window";
+  readonly startOffsetMs: number;
+  readonly durationMs: number;
+  readonly heartbeatsWithin: number;
+  /** The longest stretch without a beat inside the gap, its edges included. */
+  readonly longestHeartbeatGapWithinMs: number;
 }
 
-/** A path's worker measurements on the page's clock, cut at the trial's end. */
-interface PathTimeline {
+/** A gap between heartbeats, with the frames recorded strictly inside it. */
+export interface HeartbeatGapReport {
+  readonly kind: "leading" | "between" | "trailing" | "whole-window";
+  readonly startOffsetMs: number;
+  readonly durationMs: number;
+  readonly framesWithin: number;
+}
+
+/**
+ * One window of a path, as the worker measured it, limited to the path's
+ * reading interval. The two gap lists say whether frame gaps and heartbeat
+ * gaps overlap; the report draws no conclusion from them.
+ */
+export interface WorkerWindowSummary {
+  /** "partial": the path read during only part of the window; the summary covers that part. */
+  readonly coverage: "full" | "partial";
+  readonly fromOffsetMs: number;
+  readonly toOffsetMs: number;
+  readonly frames: PathWindowSummary;
+  readonly heartbeat: HeartbeatSummary;
+  /** The longest frame gaps, longest first, with the heartbeats inside each. */
+  readonly longestFrameGaps: readonly FrameGapReport[];
+  /** The longest heartbeat gaps, longest first, with the frames inside each. */
+  readonly longestHeartbeatGaps: readonly HeartbeatGapReport[];
+}
+
+/** A path's worker measurements on the page's clock, cut at the trial's end, with the interval during which it read. */
+export interface PathTimeline {
   readonly arrivals: readonly WindowArrival[];
   readonly heartbeats: readonly number[];
   readonly counters: readonly WorkerCounterSample[];
+  readonly readingStartMs: number;
+  /** When the worker stopped reading, or the trial's end, whichever came first. */
+  readonly readingEndMs: number;
 }
 
 /** Worker time → page time: add the worker's origin minus the page's. */
@@ -61,27 +106,102 @@ function offsetOf(record: WorkerTrialRecord, path: PathTrialRecord): number | nu
   return path.workerTimeOriginMs === null ? null : path.workerTimeOriginMs - record.pageTimeOriginMs;
 }
 
-/** The path's worker record on the page's clock, without anything measured after the trial's end; null without a record. */
+/** Whether the page ever saw the path reading. A path that never read has no delivery to summarize. */
+const everRead = (path: PathTrialRecord) => path.statusChanges.some((c) => c.status === "reading");
+
+/**
+ * The path's worker record on the page's clock, without anything measured
+ * after the trial's end; null without a record, or when the path never read.
+ */
 export function pathTimeline(record: WorkerTrialRecord, path: PathTrialRecord): PathTimeline | null {
   const offset = offsetOf(record, path);
   const endMs = record.endedAtMs;
-  if (!path.workerRecord || offset === null || endMs === null) return null;
+  const worker = path.workerRecord;
+  if (!worker || offset === null || endMs === null || worker.readStartedMs === null || !everRead(path)) return null;
   const before = (ms: number) => ms < endMs;
   return {
-    arrivals: path.workerRecord.arrivals.map((a) => ({ arrivalMs: a.arrivalMs + offset, sourceMs: a.sourceMs })).filter((a) => before(a.arrivalMs)),
-    heartbeats: path.workerRecord.heartbeats.map((ms) => ms + offset).filter(before),
-    counters: path.workerRecord.counters.map((c) => ({ ...c, atMs: c.atMs + offset })).filter((c) => before(c.atMs)),
+    arrivals: worker.arrivals.map((a) => ({ arrivalMs: a.arrivalMs + offset, sourceMs: a.sourceMs })).filter((a) => before(a.arrivalMs)),
+    heartbeats: worker.heartbeats.map((ms) => ms + offset).filter(before),
+    counters: worker.counters.map((c) => ({ ...c, atMs: c.atMs + offset })).filter((c) => before(c.atMs)),
+    readingStartMs: worker.readStartedMs + offset,
+    readingEndMs: Math.min(worker.readEndedMs === null ? endMs : worker.readEndedMs + offset, endMs),
   };
 }
 
-export function heartbeatIn(heartbeats: readonly number[], startMs: number, endMs: number): HeartbeatSummary {
-  const beats = heartbeats.filter((ms) => ms >= startMs && ms < endMs);
-  const gaps = silencesOf(beats, startMs, endMs, 0);
-  return { beats: beats.length, longestGapMs: Math.max(...gaps.map((g) => g.durationMs)) };
+interface RawGap {
+  readonly kind: FrameGapReport["kind"];
+  readonly startMs: number;
+  readonly endMs: number;
 }
 
-function windowOf(timeline: PathTimeline, startMs: number, endMs: number, originMs: number): WorkerWindowSummary {
-  return { frames: summarizeWindow(timeline.arrivals, startMs, endMs, originMs), heartbeat: heartbeatIn(timeline.heartbeats, startMs, endMs) };
+/** The gaps of [startMs, endMs] around ascending times inside it, edges included. */
+function gapsOf(times: readonly number[], startMs: number, endMs: number): RawGap[] {
+  if (times.length === 0) return [{ kind: "whole-window", startMs, endMs }];
+  const gaps: RawGap[] = [{ kind: "leading", startMs, endMs: times[0]! }];
+  for (let i = 1; i < times.length; i++) gaps.push({ kind: "between", startMs: times[i - 1]!, endMs: times[i]! });
+  gaps.push({ kind: "trailing", startMs: times.at(-1)!, endMs });
+  return gaps;
+}
+
+const inside = (times: readonly number[], startMs: number, endMs: number) => times.filter((t) => t > startMs && t < endMs);
+const inWindow = (times: readonly number[], startMs: number, endMs: number) => times.filter((t) => t >= startMs && t < endMs);
+const longestOf = (gaps: readonly RawGap[]) => Math.max(...gaps.map((g) => g.endMs - g.startMs));
+const longestFirst = (gaps: readonly RawGap[]) => [...gaps].sort((x, y) => y.endMs - y.startMs - (x.endMs - x.startMs)).slice(0, LISTED_GAPS);
+
+export function heartbeatIn(heartbeats: readonly number[], startMs: number, endMs: number): HeartbeatSummary {
+  const beats = inWindow(heartbeats, startMs, endMs);
+  return { beats: beats.length, longestGapMs: round(longestOf(gapsOf(beats, startMs, endMs))) };
+}
+
+/** The longest frame gaps with the heartbeats inside them, and the longest heartbeat gaps with the frames inside them. */
+export function gapOverlap(
+  frameTimes: readonly number[],
+  heartbeats: readonly number[],
+  startMs: number,
+  endMs: number,
+  originMs: number,
+): Pick<WorkerWindowSummary, "longestFrameGaps" | "longestHeartbeatGaps"> {
+  const frames = inWindow(frameTimes, startMs, endMs);
+  const beats = inWindow(heartbeats, startMs, endMs);
+  return {
+    longestFrameGaps: longestFirst(gapsOf(frames, startMs, endMs)).map((gap) => {
+      const within = inside(beats, gap.startMs, gap.endMs);
+      return {
+        kind: gap.kind,
+        startOffsetMs: round(gap.startMs - originMs),
+        durationMs: round(gap.endMs - gap.startMs),
+        heartbeatsWithin: within.length,
+        longestHeartbeatGapWithinMs: round(longestOf(gapsOf(within, gap.startMs, gap.endMs))),
+      };
+    }),
+    longestHeartbeatGaps: longestFirst(gapsOf(beats, startMs, endMs)).map((gap) => ({
+      kind: gap.kind,
+      startOffsetMs: round(gap.startMs - originMs),
+      durationMs: round(gap.endMs - gap.startMs),
+      framesWithin: inside(frames, gap.startMs, gap.endMs).length,
+    })),
+  };
+}
+
+/** The window limited to the path's reading interval; null when the path didn't read during it. */
+function windowOf(timeline: PathTimeline, startMs: number, endMs: number, originMs: number): WorkerWindowSummary | null {
+  const from = Math.max(startMs, timeline.readingStartMs);
+  const to = Math.min(endMs, timeline.readingEndMs);
+  if (to <= from) return null;
+  return {
+    coverage: from === startMs && to === endMs ? "full" : "partial",
+    fromOffsetMs: round(from - originMs),
+    toOffsetMs: round(to - originMs),
+    frames: summarizeWindow(timeline.arrivals, from, to, originMs),
+    heartbeat: heartbeatIn(timeline.heartbeats, from, to),
+    ...gapOverlap(
+      timeline.arrivals.map((a) => a.arrivalMs),
+      timeline.heartbeats,
+      from,
+      to,
+      originMs,
+    ),
+  };
 }
 
 /** A page-to-worker round trip and how far the converted worker time lies from its midpoint. */
@@ -103,7 +223,7 @@ export function clockChecksOf(record: WorkerTrialRecord, path: PathTrialRecord):
 }
 
 export interface PhaseReport {
-  readonly name: Exclude<WorkerTrialPhaseName, "warm-up">;
+  readonly name: Exclude<WorkerTrialPhaseName, "starting" | "warm-up">;
   readonly startOffsetMs: number;
   readonly durationMs: number;
   /** False when the trial ended during the phase. */
@@ -142,7 +262,8 @@ export interface SinceHidingWindow {
   readonly toMs: number;
   /** True when the span ended before the window's planned bound (always true for the last, unbounded window). */
   readonly cutBySpanEnd: boolean;
-  readonly summary: WorkerWindowSummary;
+  /** Null when the path wasn't reading during the window. */
+  readonly summary: WorkerWindowSummary | null;
 }
 
 /** The windows of [0, 1 min), [1, 5 min), [5, 15 min), [15 min, end) that the span reaches. */
@@ -164,7 +285,8 @@ export function sinceHidingWindows(timeline: PathTimeline, span: HiddenSpan, ori
 }
 
 export interface HiddenSpanPathReport {
-  readonly whole: WorkerWindowSummary;
+  /** Null when the path wasn't reading during the span. */
+  readonly whole: WorkerWindowSummary | null;
   readonly sinceHiding: readonly SinceHidingWindow[];
 }
 
@@ -216,23 +338,56 @@ function countersOf(record: WorkerTrialRecord, path: PathTrialRecord, timeline: 
   return { readIn: "worker", atPhaseEnds };
 }
 
+/**
+ * What happened to the path's frame reading (the outcome), apart from how
+ * its worker was released and whether its record was retrieved:
+ * - "read-until-end": reading when the trial ended;
+ * - "stream-ended", "failed", "unavailable": its final status;
+ * - "detecting-at-end": the trial ended during the path's startup.
+ */
+export type PathOutcome = "read-until-end" | "stream-ended" | "failed" | "unavailable" | "detecting-at-end";
+
+/** A status change. `offsetMs` is when the page learned it; `workerOffsetMs`, for a worker's report, when it happened in the worker. */
+export interface StatusChangeReport {
+  readonly offsetMs: number;
+  /** The worker's own time, converted to the page's clock with the time origins; absent for what the page established itself. */
+  readonly workerOffsetMs?: number;
+  readonly status: PathStatus;
+  readonly reason?: UnavailableReason;
+  readonly error?: string;
+}
+
 export interface PathReport {
   readonly path: WorkerPath;
+  readonly outcome: PathOutcome;
   readonly detection: PathDetection;
-  /** Null while reading, or when the path read until the end. */
+  /** The failed startup step; null when startup succeeded or hadn't settled. */
   readonly unavailableReason: UnavailableReason | null;
-  readonly statusChanges: readonly { readonly offsetMs: number; readonly status: PathStatus; readonly reason?: UnavailableReason; readonly error?: string }[];
-  /** The status the path had when the record was final. */
-  readonly finalStatus: PathStatus | null;
-  /** True when the worker was asked for its record and none arrived in time. */
-  readonly recordUnavailable: boolean;
+  readonly statusChanges: readonly StatusChangeReport[];
+  /** Reports that arrived after the outcome was final (for example a late "reading"), never applied. */
+  readonly ignoredStatusReports: readonly StatusChangeReport[];
+  /**
+   * When the worker's reader started and stopped, from its record, on the
+   * worker's clock converted to the page's; null without a record or when it
+   * never read. `endedOffsetMs` is null when it read until the trial's end.
+   */
+  readonly reading: { readonly startedOffsetMs: number; readonly endedOffsetMs: number | null; readonly clock: "worker, converted with the time origins" } | null;
+  /** How the worker was released; null only for a record still being collected. */
+  readonly cleanup: PathCleanup | null;
+  /** Whether the worker's record was retrieved. Retrieval says nothing about the outcome. */
+  readonly record: "received" | "not-received" | "not-requested";
   /** How the worker said its reading ended, and its error, from its record. */
   readonly workerEnd: WorkerPathEnd | null;
   readonly workerError: string | null;
   readonly clockChecks: readonly ClockCheckReport[];
-  /** From the before phase's start to the trial's end (warm-up excluded); null without a worker record. */
+  /**
+   * From the before phase's start to the trial's end. This and the summaries
+   * below exist only for a path that read and whose record was retrieved,
+   * and cover only its reading interval: a path that never read has no
+   * delivery to summarize, not a delivery stall. Null otherwise.
+   */
   readonly measured: WorkerWindowSummary | null;
-  readonly phases: readonly ({ readonly name: PhaseReport["name"] } & WorkerWindowSummary)[];
+  readonly phases: readonly { readonly name: PhaseReport["name"]; readonly summary: WorkerWindowSummary | null }[];
   /** One per page hidden span, in the same order as the trial's. */
   readonly hiddenSpans: readonly HiddenSpanPathReport[];
   /** From the return to the path's first frame and first heartbeat after it; null when none followed before the end. */
@@ -240,27 +395,51 @@ export interface PathReport {
   readonly counters: CountersReport | null;
 }
 
+function outcomeOf(path: PathTrialRecord): PathOutcome {
+  const status = path.statusChanges.at(-1)!.status;
+  if (status === "reading") return "read-until-end";
+  if (status === "detecting") return "detecting-at-end";
+  return status;
+}
+
 function pathReport(record: WorkerTrialRecord, path: PathTrialRecord): PathReport {
   const timeline = pathTimeline(record, path);
+  const offset = offsetOf(record, path);
   const endMs = record.endedAtMs ?? record.startedAtMs;
   const origin = record.startedAtMs;
-  const measuredPhases = record.phases.filter((p) => p.name !== "warm-up");
-  const recovery = recoveryOf(record);
-  const returnMs = recovery.returnMs;
+  const measuredPhases = record.phases.filter((p) => isMeasured(p.name));
+  const { returnMs } = recoveryOf(record);
+  const statusReport = ({ atMs, workerAtMs, ...change }: PathStatusChange): StatusChangeReport => ({
+    offsetMs: round(atMs - origin),
+    ...(workerAtMs !== undefined && offset !== null ? { workerOffsetMs: round(workerAtMs + offset - origin) } : {}),
+    ...change,
+  });
+  const worker = path.workerRecord;
+  const asked = path.cleanup === "acknowledged" || path.cleanup === "forced-after-timeout";
+  const firstAfterReturn = (times: readonly number[]) =>
+    returnMs !== null && returnMs >= timeline!.readingStartMs && returnMs < timeline!.readingEndMs ? firstAfter(times, returnMs) : null;
   return {
     path: path.path,
+    outcome: outcomeOf(path),
     detection: path.detection,
     unavailableReason: path.detection.reason,
-    statusChanges: path.statusChanges.map(({ atMs, ...change }) => ({ offsetMs: round(atMs - origin), ...change })),
-    finalStatus: path.statusChanges.at(-1)?.status ?? null,
-    recordUnavailable: path.recordUnavailable,
-    workerEnd: path.workerRecord?.end ?? null,
-    workerError: path.workerRecord?.error ?? null,
+    statusChanges: path.statusChanges.map(statusReport),
+    ignoredStatusReports: path.ignoredStatusReports.map(statusReport),
+    reading:
+      worker && worker.readStartedMs !== null && offset !== null
+        ? {
+            startedOffsetMs: round(worker.readStartedMs + offset - origin),
+            endedOffsetMs: worker.readEndedMs === null || worker.readEndedMs + offset >= endMs ? null : round(worker.readEndedMs + offset - origin),
+            clock: "worker, converted with the time origins",
+          }
+        : null,
+    cleanup: path.cleanup,
+    record: worker ? "received" : asked ? "not-received" : "not-requested",
+    workerEnd: worker?.end ?? null,
+    workerError: worker?.error ?? null,
     clockChecks: clockChecksOf(record, path),
     measured: timeline && measuredPhases[0] ? windowOf(timeline, measuredPhases[0].startMs, endMs, origin) : null,
-    phases: timeline
-      ? measuredPhases.map((p) => ({ name: p.name as PhaseReport["name"], ...windowOf(timeline, p.startMs, p.endMs ?? endMs, origin) }))
-      : [],
+    phases: timeline ? measuredPhases.map((p) => ({ name: p.name as PhaseReport["name"], summary: windowOf(timeline, p.startMs, p.endMs ?? endMs, origin) })) : [],
     hiddenSpans: timeline
       ? hiddenSpansOf(record).map((span) => ({
           whole: windowOf(timeline, span.startMs, span.endMs, origin),
@@ -268,8 +447,8 @@ function pathReport(record: WorkerTrialRecord, path: PathTrialRecord): PathRepor
         }))
       : [],
     recovery: {
-      framesMs: timeline && returnMs !== null ? firstAfter(timeline.arrivals.map((a) => a.arrivalMs), returnMs) : null,
-      heartbeatMs: timeline && returnMs !== null ? firstAfter(timeline.heartbeats, returnMs) : null,
+      framesMs: timeline ? firstAfterReturn(timeline.arrivals.map((a) => a.arrivalMs)) : null,
+      heartbeatMs: timeline ? firstAfterReturn(timeline.heartbeats) : null,
     },
     counters: countersOf(record, path, timeline),
   };
@@ -298,7 +477,7 @@ export interface TrialReport {
 export function trialReport(record: WorkerTrialRecord): TrialReport {
   const origin = record.startedAtMs;
   const endMs = record.endedAtMs;
-  const measured = record.phases.filter((p) => p.name !== "warm-up");
+  const measured = record.phases.filter((p) => isMeasured(p.name));
   const { basis, returnOffsetMs } = recoveryOf(record);
   return {
     condition: record.condition,

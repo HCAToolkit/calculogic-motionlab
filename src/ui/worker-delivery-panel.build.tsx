@@ -20,7 +20,8 @@ import { WORKER_HEARTBEAT_MS } from "../diagnostics/worker-frame-session.logic";
  * (camera, workers, detection, phases, release) belongs to WorkerDeliveryRun;
  * this panel creates the browser services, starts and stops runs, forwards
  * visibility and lifecycle events, and keeps finished records in memory until
- * the page is closed. Nothing is saved.
+ * the page is closed. Nothing is saved: a closed, reloaded or discarded page
+ * loses every trial it held, so the operator copies the report after each.
  *
  * The progress display refreshes only while the page is visible.
  */
@@ -77,6 +78,20 @@ function restoreTime(conditionStartMs: number): string {
   return new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
+/** What the operator should do now. */
+function promptFor(run: WorkerDeliveryRun, conditionStart: number | undefined): string {
+  const phase = run.trial.phase;
+  if (run.trial.ended) return "Collecting the workers' records…";
+  if (phase === null) return "Starting the camera…";
+  if (phase === "starting") return "Starting the paths…";
+  if (phase === "warm-up" || phase === "before") return run.condition === "minimized" ? "Keep this page visible until it says Now." : "Keep this page visible.";
+  if (phase === "condition" && run.condition === "minimized" && conditionStart !== undefined) {
+    return `Now: minimize this window straight away. Restore it at ${restoreTime(conditionStart)} (taskbar clock), then press I'm back.`;
+  }
+  if (phase === "condition") return "Keep this page visible.";
+  return "Keep this page visible. The trial ends by itself in 30 s.";
+}
+
 export function WorkerDeliveryPanel() {
   const [condition, setCondition] = useState<WorkerTrialCondition>("visible");
   const [selection, setSelection] = useState<PathSelection>("both");
@@ -88,7 +103,8 @@ export function WorkerDeliveryPanel() {
   const [copied, setCopied] = useState(false);
   const current = useRef<WorkerDeliveryRun | null>(null);
 
-  // Visibility and lifecycle events go to the running trial; closing the page ends it.
+  // Visibility and lifecycle events go to the running trial. Leaving the page tears it down at once:
+  // asynchronous cleanup may never complete then, and the workers' buffered measurements are lost.
   useEffect(() => {
     const onVisibility = () => {
       setVisible(pageVisible());
@@ -96,7 +112,7 @@ export function WorkerDeliveryPanel() {
     };
     const onFreeze = () => current.current?.noteLifecycle("freeze");
     const onResume = () => current.current?.noteLifecycle("resume");
-    const onPageHide = () => current.current?.stop();
+    const onPageHide = () => current.current?.teardown();
     document.addEventListener("visibilitychange", onVisibility);
     document.addEventListener("freeze", onFreeze);
     document.addEventListener("resume", onResume);
@@ -106,7 +122,7 @@ export function WorkerDeliveryPanel() {
       document.removeEventListener("freeze", onFreeze);
       document.removeEventListener("resume", onResume);
       window.removeEventListener("pagehide", onPageHide);
-      current.current?.stop();
+      current.current?.teardown();
     };
   }, []);
 
@@ -145,22 +161,7 @@ export function WorkerDeliveryPanel() {
   const run = current.current;
   const phase = run?.trial.phase ?? null;
   const conditionStart = run?.trial.record.phases.find((p) => p.name === "condition")?.startMs;
-  const prompt =
-    run === null
-      ? null
-      : run.trial.ended
-        ? "Collecting the workers' records…"
-        : phase === null
-          ? "Starting the camera…"
-          : phase === "warm-up" || phase === "before"
-            ? run.condition === "minimized"
-              ? "Keep this page visible until it says Now."
-              : "Keep this page visible."
-            : phase === "condition" && run.condition === "minimized" && conditionStart !== undefined
-              ? `Now: minimize this window straight away. Restore it at ${restoreTime(conditionStart)} (taskbar clock), then press I'm back.`
-              : phase === "condition"
-                ? "Keep this page visible."
-                : "Keep this page visible. The trial ends by itself in 30 s.";
+  const prompt = run === null ? null : promptFor(run, conditionStart);
 
   return (
     <div style={{ padding: 16, maxWidth: 1100 }}>
@@ -228,7 +229,7 @@ export function WorkerDeliveryPanel() {
       ) : (
         <p>{status}</p>
       )}
-      {copied && <p>Copied.</p>}
+      {copied && <p>Copied. Paste it somewhere safe before the next trial: closing or reloading this page discards every trial.</p>}
       {records.length > 0 && <TrialTable records={records} />}
     </div>
   );
@@ -236,7 +237,7 @@ export function WorkerDeliveryPanel() {
 
 /** A glance at the finished trials, one row per path; the report holds the full measurements. */
 function TrialTable({ records }: { records: readonly WorkerTrialRecord[] }) {
-  const headings = ["Condition", "Path", "Ended", "Status", "Hidden", "Before: frames/s", "Hidden: longest silence", "Hidden: heartbeats", "After: frames/s", "Recovery"];
+  const headings = ["Condition", "Path", "Ended", "Outcome", "Record", "Hidden", "Before: frames/s", "Hidden: longest silence", "Hidden: heartbeats", "After: frames/s", "Recovery"];
   return (
     <table style={{ borderCollapse: "collapse", marginTop: 12 }}>
       <thead>
@@ -256,17 +257,18 @@ function TrialTable({ records }: { records: readonly WorkerTrialRecord[] }) {
             null,
           );
           return report.paths.map((path) => {
-            const phase = (name: string) => path.phases.find((p) => p.name === name);
-            const span = longestSpan === null ? undefined : path.hiddenSpans[longestSpan];
+            const phase = (name: string) => path.phases.find((p) => p.name === name)?.summary;
+            const span = longestSpan === null ? undefined : path.hiddenSpans[longestSpan]?.whole;
             const cells = [
               CONDITION_LABELS[record.condition],
               PATH_LABELS[path.path],
               report.endedBy ?? "–",
-              path.unavailableReason ? `unavailable: ${path.unavailableReason}` : (path.finalStatus ?? "–"),
+              path.unavailableReason ? `unavailable: ${path.unavailableReason}` : path.outcome,
+              path.record,
               minutes(longestSpan === null ? null : report.hiddenSpans[longestSpan]!.durationMs),
               phase("before")?.frames.ratePerS ?? "–",
-              ms(span?.whole.frames.longestSilenceMs),
-              span?.whole.heartbeat.beats ?? "–",
+              ms(span?.frames.longestSilenceMs),
+              span?.heartbeat.beats ?? "–",
               phase("after")?.frames.ratePerS ?? "–",
               report.recovery.basis === "none" ? "–" : ms(path.recovery.framesMs),
             ];

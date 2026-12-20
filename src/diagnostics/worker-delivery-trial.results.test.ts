@@ -4,6 +4,7 @@ import { X2_TRIAL_PLAN } from "./worker-delivery-run.logic";
 import { WorkerDeliveryTrial, type WorkerTrialCondition } from "./worker-delivery-trial.logic";
 import {
   clockChecksOf,
+  gapOverlap,
   heartbeatIn,
   pathTimeline,
   sinceHidingWindows,
@@ -60,8 +61,10 @@ function trialWith(condition: WorkerTrialCondition, conditionMs: number, o2b: Wo
     end,
     finish: () => {
       trial.end(end, "completed", { discardedFrames: 3, totalFrames: 1500 });
+      trial.setWorkerRecord("o2a", workerRecord([], []));
+      trial.setCleanup("o2a", "acknowledged");
       trial.setWorkerRecord("o2b", o2b);
-      trial.noteStatus("o2b", { atMs: end + 20, status: "finished" });
+      trial.setCleanup("o2b", o2b ? "acknowledged" : "forced-after-timeout");
       return trial.record;
     },
   };
@@ -102,31 +105,34 @@ describe("heartbeat", () => {
   });
 });
 
+/** A timeline that read throughout, with nothing in it. */
+const allReading = { arrivals: [], heartbeats: [], counters: [], readingStartMs: 0, readingEndMs: Number.POSITIVE_INFINITY };
+
 describe("hidden spans by time since hiding", () => {
   it("cuts a 20-minute span at 1, 5 and 15 minutes", () => {
     const hide = 40_000;
     const span = { startMs: hide, endMs: hide + 20 * 60_000, openAtEnd: false };
     const frames = [hide + 30_000, hide + 120_000, hide + 600_000, hide + 1_000_000];
-    const timeline = { arrivals: frames.map((arrivalMs) => ({ arrivalMs, sourceMs: null })), heartbeats: [hide + 59_999, hide + 60_000], counters: [] };
+    const timeline = { ...allReading, arrivals: frames.map((arrivalMs) => ({ arrivalMs, sourceMs: null })), heartbeats: [hide + 59_999, hide + 60_000] };
     const windows = sinceHidingWindows(timeline, span, 0);
-    expect(windows.map((w) => [w.fromMs, w.toMs, w.cutBySpanEnd, w.summary.frames.frames])).toEqual([
+    expect(windows.map((w) => [w.fromMs, w.toMs, w.cutBySpanEnd, w.summary!.frames.frames])).toEqual([
       [0, 60_000, false, 1],
       [60_000, 300_000, false, 1],
       [300_000, 900_000, false, 1],
       [900_000, 1_200_000, true, 1],
     ]);
     // A beat at exactly 1 minute belongs to the second window.
-    expect(windows.map((w) => w.summary.heartbeat.beats)).toEqual([1, 1, 0, 0]);
+    expect(windows.map((w) => w.summary!.heartbeat.beats)).toEqual([1, 1, 0, 0]);
   });
 
   it("a span shorter than 5 minutes reaches only the windows it covers, the last cut by its end", () => {
     const span = { startMs: 0, endMs: 90_000, openAtEnd: true };
-    const windows = sinceHidingWindows({ arrivals: [], heartbeats: [], counters: [] }, span, 0);
+    const windows = sinceHidingWindows(allReading, span, 0);
     expect(windows.map((w) => [w.fromMs, w.toMs, w.cutBySpanEnd])).toEqual([
       [0, 60_000, false],
       [60_000, 90_000, true],
     ]);
-    expect(windows[1]!.summary.frames.absent).toBe(true);
+    expect(windows[1]!.summary!.frames.absent).toBe(true);
   });
 });
 
@@ -160,17 +166,29 @@ describe("trialReport", () => {
     expect(report.recovery).toEqual({ basis: "visibility", returnOffsetMs: back });
 
     const [o2a, o2b] = report.paths;
-    expect(o2a).toMatchObject({ path: "o2a", unavailableReason: "track-not-transferable", finalStatus: "unavailable", measured: null, phases: [], counters: null });
+    // A path that never read has no delivery summaries, even with its worker's record: no delivery, not a stall.
+    expect(o2a).toMatchObject({
+      path: "o2a",
+      outcome: "unavailable",
+      unavailableReason: "track-not-transferable",
+      record: "received",
+      cleanup: "acknowledged",
+      reading: null,
+      measured: null,
+      phases: [],
+      hiddenSpans: [],
+      counters: null,
+    });
     expect(o2b!.unavailableReason).toBeNull();
-    expect(o2b!.finalStatus).toBe("finished");
+    expect(o2b!.outcome).toBe("read-until-end");
     expect(o2b!.measured!.frames.frames).toBe(4);
-    expect(o2b!.phases.map((p) => [p.name, p.frames.frames])).toEqual([
+    expect(o2b!.phases.map((p) => [p.name, p.summary!.frames.frames])).toEqual([
       ["before", 1],
       ["condition", 2],
       ["after", 1],
     ]);
-    expect(o2b!.hiddenSpans[0]!.whole.frames.frames).toBe(1);
-    expect(o2b!.hiddenSpans[0]!.sinceHiding.map((w) => w.summary.frames.frames)).toEqual([1, 0, 0, 0]);
+    expect(o2b!.hiddenSpans[0]!.whole!.frames.frames).toBe(1);
+    expect(o2b!.hiddenSpans[0]!.sinceHiding.map((w) => w.summary!.frames.frames)).toEqual([1, 0, 0, 0]);
     expect(o2b!.recovery).toEqual({ framesMs: 400, heartbeatMs: 200 });
     expect(o2b!.counters).toEqual({
       readIn: "page",
@@ -193,6 +211,7 @@ describe("trialReport", () => {
       requested: { width: 1280, height: 720, frameRate: 30 },
     });
     trial.setWorkerTimeOrigin("o2a", WORKER_ORIGIN);
+    trial.noteStatus("o2a", { atMs: 10, status: "reading" });
     trial.beginPhase("warm-up", 0, null);
     trial.beginPhase("before", 5_000, null);
     trial.end(35_000, "stopped", null);
@@ -210,7 +229,15 @@ describe("trialReport", () => {
 
   it("reports a missing record as such, with no worker-side measurements", () => {
     const [, o2b] = trialReport(trialWith("visible", 60_000, null).finish()).paths;
-    expect(o2b).toMatchObject({ recordUnavailable: true, measured: null, phases: [], hiddenSpans: [], recovery: { framesMs: null, heartbeatMs: null } });
+    expect(o2b).toMatchObject({
+      outcome: "read-until-end",
+      record: "not-received",
+      cleanup: "forced-after-timeout",
+      measured: null,
+      phases: [],
+      hiddenSpans: [],
+      recovery: { framesMs: null, heartbeatMs: null },
+    });
   });
 });
 
@@ -232,3 +259,83 @@ describe("x2Report", () => {
     expect(text).not.toContain(String(WORKER_ORIGIN));
   });
 });
+
+describe("heartbeats inside frame gaps, and frames inside heartbeat gaps (X2-R1)", () => {
+  it("frames stop while heartbeats go on: the frame gap lists the beats inside it", () => {
+    const frames = [0, 1_000, 61_000];
+    const beats = [500, 1_500, 2_500, 3_500, 60_500];
+    const { longestFrameGaps, longestHeartbeatGaps } = gapOverlap(frames, beats, 0, 62_000, 0);
+    expect(longestFrameGaps[0]).toEqual({ kind: "between", startOffsetMs: 1_000, durationMs: 60_000, heartbeatsWithin: 4, longestHeartbeatGapWithinMs: 57_000 });
+    // The long heartbeat gap overlaps the frame gap: no frame inside it.
+    expect(longestHeartbeatGaps[0]).toEqual({ kind: "between", startOffsetMs: 3_500, durationMs: 57_000, framesWithin: 0 });
+  });
+
+  it("heartbeats stop while frames go on: the heartbeat gap lists the frames inside it", () => {
+    const frames = Array.from({ length: 61 }, (_, i) => i * 1_000);
+    const beats = [500, 60_500];
+    const { longestFrameGaps, longestHeartbeatGaps } = gapOverlap(frames, beats, 0, 61_000, 0);
+    expect(longestHeartbeatGaps[0]).toEqual({ kind: "between", startOffsetMs: 500, durationMs: 60_000, framesWithin: 60 });
+    expect(longestFrameGaps[0]!.durationMs).toBe(1_000);
+  });
+
+  it("both stop together: neither gap has anything inside it", () => {
+    const { longestFrameGaps, longestHeartbeatGaps } = gapOverlap([0, 30_000], [100, 30_100], 0, 30_200, 0);
+    expect(longestFrameGaps[0]).toMatchObject({ durationMs: 30_000, heartbeatsWithin: 1 });
+    expect(longestHeartbeatGaps[0]).toMatchObject({ durationMs: 30_000, framesWithin: 1 });
+    const silent = gapOverlap([0, 30_000], [0, 30_000], 0, 30_000, 0);
+    expect(silent.longestFrameGaps[0]).toMatchObject({ durationMs: 30_000, heartbeatsWithin: 0, longestHeartbeatGapWithinMs: 30_000 });
+    expect(silent.longestHeartbeatGaps[0]).toMatchObject({ durationMs: 30_000, framesWithin: 0 });
+  });
+
+  it("lists at most five gaps per kind, longest first", () => {
+    const frames = [0, 10, 30, 60, 100, 150, 210, 280];
+    const { longestFrameGaps } = gapOverlap(frames, [], 0, 280, 0);
+    expect(longestFrameGaps.map((g) => g.durationMs)).toEqual([70, 60, 50, 40, 30]);
+  });
+});
+
+describe("outcomes, reading boundaries and status times (X2-R2)", () => {
+  it("a path whose stream ended is summarized only over its reading interval, with its boundaries and both status times", () => {
+    const endedAt = 50_000;
+    const record = workerRecord([6_000, 49_000], [6_000, 49_500]);
+    const { trial, finish } = trialWith("visible", 60_000, { ...record, readEndedMs: toWorker(endedAt), end: "stream-ended" });
+    // The worker saw the stream end at 50 s; the page received the report at 58 s.
+    trial.noteStatus("o2b", { atMs: 58_000, workerAtMs: toWorker(endedAt), status: "stream-ended" });
+    const [, o2b] = trialReport(finish()).paths;
+    expect(o2b!.outcome).toBe("stream-ended");
+    expect(o2b!.statusChanges.at(-1)).toEqual({ offsetMs: 58_000, workerOffsetMs: endedAt, status: "stream-ended" });
+    expect(o2b!.reading).toEqual({ startedOffsetMs: 0, endedOffsetMs: endedAt, clock: "worker, converted with the time origins" });
+    // The condition phase is covered up to the end of reading; the after phase, not at all.
+    const phase = (name: string) => o2b!.phases.find((p) => p.name === name)!.summary;
+    expect(phase("condition")).toMatchObject({ coverage: "partial", fromOffsetMs: t.condition, toOffsetMs: endedAt });
+    expect(phase("after")).toBeNull();
+    expect(o2b!.measured).toMatchObject({ coverage: "partial", toOffsetMs: endedAt });
+  });
+
+  it("a late report after a final outcome is kept as ignored and doesn't change the outcome", () => {
+    const { trial, finish } = trialWith("visible", 60_000, workerRecord([], []));
+    trial.setWorkerTimeOrigin("o2a", WORKER_ORIGIN);
+    expect(trial.noteStatus("o2a", { atMs: 9_000, workerAtMs: toWorker(8_000), status: "reading" })).toBe(false);
+    const [o2a] = trialReport(finish()).paths;
+    expect(o2a!.outcome).toBe("unavailable");
+    expect(o2a!.ignoredStatusReports).toEqual([{ offsetMs: 9_000, workerOffsetMs: 8_000, status: "reading" }]);
+  });
+
+  it("a path still detecting when the trial ended is reported as such, without summaries", () => {
+    const trial = new WorkerDeliveryTrial({
+      condition: "visible",
+      selection: "o2b-only",
+      pageTimeOriginMs: PAGE_ORIGIN,
+      startedAtMs: 0,
+      initialVisibility: "visible",
+      requested: { width: 1280, height: 720, frameRate: 30 },
+    });
+    trial.beginPhase("starting", 0, null);
+    trial.end(2_000, "stopped", null);
+    trial.setCleanup("o2b", "terminated-at-startup");
+    const [o2b] = trialReport(trial.record).paths;
+    expect(o2b).toMatchObject({ outcome: "detecting-at-end", record: "not-requested", cleanup: "terminated-at-startup", measured: null });
+    expect(trialReport(trial.record).phases).toEqual([]);
+  });
+});
+
