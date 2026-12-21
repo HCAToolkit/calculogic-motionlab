@@ -7,20 +7,21 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { armReferenceDrawing as D, armReferenceTransform as T } from './arm-reference.knowledge.mjs';
 
 const here = new URL('./', import.meta.url), body = new URL('../', import.meta.url);
-// The modules G.armStudy needs, in the body page's order (generate.mjs).
+// The modules G.armStudy and the body presets need, in the body page's order (generate.mjs).
 const modules = ['../head/features.logic.js', '../head/features.results.js', '../head/face-contour.logic.js', '../head/head.logic.js',
-  '../head/head.results.js', '../head/parameters.knowledge.js', '../head/profile.logic.js', 'proportions.logic.js', 'body.logic.js'];
+  '../head/head.results.js', '../head/parameters.knowledge.js', '../head/profile.logic.js', 'proportions.logic.js', 'body.logic.js', 'catalog.knowledge.js'];
 const ctx = vm.createContext({});
-vm.runInContext(modules.map(f => readFileSync(new URL(f, body), 'utf8')).join('\n;\n') + ';globalThis.G=BodyGeometry;', ctx);
-const { G } = ctx;
+vm.runInContext(modules.map(f => readFileSync(new URL(f, body), 'utf8')).join('\n;\n') + ';globalThis.G=BodyGeometry;globalThis.Presets=BodyPresets;', ctx);
+const { G, Presets } = ctx;
 
 const f = v => +v.toFixed(4), pt = p => `${f(p.x)},${f(p.y)}`;
 const sub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y }), dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const deg = u => Math.atan2(u.y, u.x) * 180 / Math.PI;
 const ink = '#1d2b3a', teal = '#1f7a7a', orange = '#d9731a', red = '#c62828';
 
-// The lesson's reference pose for a character profile, and the same pose with the forearm turned about the elbow.
-const pose = (p = {}) => G.armStudy({ ...G.defaults, ...p });
+// The lesson's reference pose for a body preset (its basis, height and other values, as choosing it in the lesson sets them),
+// optionally with further values, and the same pose with the forearm turned about the elbow.
+const pose = (preset = 'classical', p = {}) => G.armStudy({ ...G.defaults, ...Presets[preset].values, ...p });
 function bent(l, degrees) {
   const a = degrees * Math.PI / 180, d = sub(l.wrist, l.elbow);
   const wrist = { x: l.elbow.x + d.x * Math.cos(a) - d.y * Math.sin(a), y: l.elbow.y + d.x * Math.sin(a) + d.y * Math.cos(a) };
@@ -34,7 +35,7 @@ const cross = (c, colour, w, s = .09) =>
 const text = (x, y, t, size = .17, colour = ink, anchor = 'start') =>
   `<text x="${f(x)}" y="${f(y)}" font-size="${size}" font-family="sans-serif" fill="${colour}" text-anchor="${anchor}">${t}</text>`;
 
-// 1. The reference overlay, for the lesson's opening character (the classical basis).
+// 1. The reference overlay, for the lesson's opening character (the Classical artistic preset).
 const ref = pose(), J = D.joints;
 const drawingUpper = dist(J.shoulder, J.elbow), s = ref.upper.length / drawingUpper; // lesson units per drawing pixel
 if (T.rotation !== 0 || T.anchor !== 'shoulder') throw Error('The overlay supports the recorded transform only.');
@@ -46,17 +47,17 @@ const origin = toLesson({ x: 0, y: 0 }), stage = D.stage.map(toLesson);
 const box = { x: Math.min(...stage.map(q => q.x)), y: Math.min(...stage.map(q => q.y)) };
 box.w = Math.max(...stage.map(q => q.x)) - box.x; box.h = Math.max(...stage.map(q => q.y)) - box.y;
 const fromVertical = u => Math.atan2(-u.x, u.y) * 180 / Math.PI;
-const overlay = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${f(box.x - .2)} ${f(box.y - .8)} ${f(box.w + 4.4)} ${f(box.h + 1)}" width="1000">
+const overlay = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${f(box.x - .2)} ${f(box.y - 1)} ${f(box.w + 4.4)} ${f(box.h + 1.2)}" width="1000">
 <title>Arm reference audit: lesson reference pose over the owner's drawing</title>
-<rect x="${f(box.x - .2)}" y="${f(box.y - .8)}" width="${f(box.w + 4.4)}" height="${f(box.h + 1)}" fill="#fff"/>
+<rect x="${f(box.x - .2)}" y="${f(box.y - 1)}" width="${f(box.w + 4.4)}" height="${f(box.h + 1.2)}" fill="#fff"/>
 <clipPath id="stage"><polygon points="${stage.map(pt).join(' ')}"/></clipPath>
 <image clip-path="url(#stage)" x="${f(origin.x)}" y="${f(origin.y)}" width="${f(D.size.width * s)}" height="${f(D.size.height * s)}" opacity=".55" href="data:image/png;base64,${png}"/>
 ${Object.values(drawn).map(j => `<circle cx="${f(j.x)}" cy="${f(j.y)}" r="${f(j.r)}" fill="none" stroke="${orange}" stroke-width=".03" stroke-dasharray=".08 .05"/>` + cross(j, orange, .03)).join('')}
 ${skeleton(ref)}
 ${['elbow', 'wrist'].map(k => `<line x1="${f(drawn[k].x)}" y1="${f(drawn[k].y)}" x2="${f(ref[k].x)}" y2="${f(ref[k].y)}" stroke="${red}" stroke-width=".03"/>`).join('')}
-${text(box.x, box.y - .55, 'Faded: first stage of arm-stages.png. Orange: fitted joint circles and centres. Dark: lesson reference pose (classical basis).', .15)}
-${text(box.x, box.y - .34, `One transform for the whole drawing: rotation ${T.rotation}°, shoulder centres together, scale ${f(s)} lesson units per pixel`, .15)}
-${text(box.x, box.y - .13, '(from the upper-arm length). Red: joint-centre differences.', .15)}
+${[`Faded: first stage of arm-stages.png. Orange: fitted joint circles and centres.`, `Dark: lesson reference pose (Classical artistic preset). Red: joint-centre differences.`,
+  `One transform for the whole drawing: rotation ${T.rotation}°, shoulder centres together,`, `scale ${f(s)} lesson units per pixel (from the upper-arm length).`]
+  .map((t, i) => text(box.x, box.y - .76 + .2 * i, t, .15)).join('')}
 ${text(box.x + box.w + .2, box.y + .4, 'Joint-centre difference', .17)}
 ${['shoulder', 'elbow', 'wrist'].map((k, i) => text(box.x + box.w + .2, box.y + .7 + .3 * i, `${k}: ${residual(k).toFixed(3)} (${(100 * residual(k) / ref.upper.length).toFixed(1)}% of upper arm)`, .15)).join('')}
 ${text(box.x + box.w + .2, box.y + 1.8, `Forearm / upper arm: drawing ${(dist(J.elbow, J.wrist) / drawingUpper).toFixed(3)}, lesson ${(ref.fore.length / ref.upper.length).toFixed(3)}`, .15)}
@@ -67,11 +68,11 @@ ${text(box.x + box.w + .2, box.y + 2.4, `Forearm below horizontal: drawing ${deg
 
 // 2. The checkpoint set: each case drawn beside the reference pose (grey), with the shoulder centres together.
 const cases = [
-  ['Reference (classical)', {}], ['Arm length 0.85', { armLength: .85 }], ['Arm length 1.15', { armLength: 1.15 }],
-  ['Upper-arm length 0.8', { upperArmLength: .8 }], ['Upper-arm length 1.2', { upperArmLength: 1.2 }],
-  ['Forearm length 0.8', { forearmLength: .8 }], ['Forearm length 1.2', { forearmLength: 1.2 }],
-  ['Balanced compact basis', { basis: 'compact' }], ['Chibi style basis', { basis: 'chibi' }],
-].map(([label, p]) => [label, pose(p)]);
+  ['Reference (Classical artistic 8H)', 'classical'], ['Arm length 0.85', 'classical', { armLength: .85 }], ['Arm length 1.15', 'classical', { armLength: 1.15 }],
+  ['Upper-arm length 0.8', 'classical', { upperArmLength: .8 }], ['Upper-arm length 1.2', 'classical', { upperArmLength: 1.2 }],
+  ['Forearm length 0.8', 'classical', { forearmLength: .8 }], ['Forearm length 1.2', 'classical', { forearmLength: 1.2 }],
+  ['Balanced compact (6.4H) preset', 'compact'], ['Chibi (3H) preset', 'chibi'],
+].map(([label, preset, p]) => [label, pose(preset, p)]);
 // Screen y points down, so a positive turn opens the elbow (forearm lowered) and a negative one bends it further.
 cases.push(['Elbow 30° more bent', bent(ref, -30)], ['Elbow 30° straighter', bent(ref, 30)]);
 const cols = 4, cell = { w: 5.2, h: 7.2 };

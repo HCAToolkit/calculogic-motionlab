@@ -571,12 +571,12 @@ Status: findings for the owner's approval. **No construction changed.** The less
 
 **Method.** Each joint in the drawing was measured by fitting a circle to its stroke (`body/audits/arm-reference.knowledge.mjs` records the values and the method). The overlay uses one transform for the whole drawing: rotation 0°, because both are upright front views; the drawing's shoulder centre on the lesson's; and one scale, from the drawing's shoulder-to-elbow distance to the lesson's upper-arm length, since the drawing has no other length to scale by. The elbow and wrist are free to differ. The renders are made by `body/audits/arm-reference-audit.build.mjs`:
 
-- `body/audits/arm-reference-overlay.svg`: the lesson's reference pose (classical basis, the lesson's opening character) over the drawing, with the fitted joint circles and the joint-centre differences.
+- `body/audits/arm-reference-overlay.svg`: the lesson's reference pose (the Classical artistic preset, the lesson's opening character) over the drawing, with the fitted joint circles and the joint-centre differences.
 - `body/audits/arm-reference-checkpoints.svg`: the arm's checkpoint set, each case beside the reference pose.
 
 **Findings.**
 
-| Reference | Drawing | Lesson (classical basis) | Finding |
+| Reference | Drawing | Lesson (Classical artistic preset) | Finding |
 |---|---|---|---|
 | Upper arm direction, from vertical | 18.4° | 18.2° | Matches. The lesson's directions (`-0.87, 2.65` and `1.82, 1.11` in `armStudy`) follow the drawing. |
 | Forearm direction, below horizontal | 31.7° | 31.4° | Matches. |
@@ -584,17 +584,17 @@ Status: findings for the owner's approval. **No construction changed.** The less
 | Bone line | Joins the joint centres | Joins the joint centres | Matches. |
 | Forearm length ÷ upper-arm length | 0.710 | 0.629 | Differs: the lesson's wrist centre lies 7.7% of the upper-arm length short of the drawing's. |
 
-The pose and the skeleton follow the drawing; only the forearm proportion differs. The lesson's segment lengths come from the selected proportion basis, and the forearm ratio ranges from 0.549 (Toddler development) to 0.769 (Super chibi style). Two bases match the drawing: Balanced compact (0.716) and Cartoon style (0.712). Under "Owner reference drawings", sizes read from a drawing are informative, so this is a difference to decide, not an error.
+The pose and the skeleton follow the drawing; only the forearm proportion differs. The lesson's segment lengths come from the selected preset's proportion basis and height. Across the presets the forearm ratio ranges from 0.553 (Toddler, 5H) to 0.776 (Super chibi, 2H). Two presets match the drawing: Balanced compact (6.4H, 0.718) and Cartoon (4.5H, 0.715). Under "Owner reference drawings", sizes read from a drawing are informative, so this is a difference to decide, not an error.
 
-**Recommendation.** Keep the reference pose, the bone line, the proportion bases and the three length controls (`armLength`, `upperArmLength`, `forearmLength`) as they are. The drawing's arm is consistent with the Balanced compact basis. The alternative is to change the classical basis's forearm proportion to match the drawing; that is the owner's decision, and it would also change the whole figure's proportions.
+**Recommendation.** Keep the reference pose, the bone line, the proportion bases and the three length controls (`armLength`, `upperArmLength`, `forearmLength`) as they are. The drawing's forearm proportion is already represented by existing bases (Balanced compact and Cartoon), so the Classical basis is not changed to match it. Owner decision on review: keep the bases and the length controls.
 
-**Measured for phase 2, not decided here.** Joint radius ÷ upper-arm length, drawing against lesson (classical basis): shoulder 0.169 against 0.083, elbow 0.102 against 0.052, wrist 0.058 against 0.028. The lesson's joints are about half the drawing's size. The lesson's joint radii also follow the basis's detail unit, not the segments: in the Chibi style basis the upper arm is longer (4.73 against 3.88) while the shoulder joint shrinks (radius 0.147 against 0.32), so shoulder radius ÷ upper-arm length falls from 0.083 to 0.031. Phase 2 decides what a joint's size is relative to.
+**Measured for phase 2, not decided here.** Joint radius ÷ upper-arm length, drawing against lesson (Classical artistic preset): shoulder 0.169 against 0.083, elbow 0.102 against 0.052, wrist 0.058 against 0.028. The lesson's joints are about half the drawing's size. The lesson's joint radii follow the basis's detail unit, not the segments, so the ratio varies by preset: shoulder radius ÷ upper-arm length is 0.082 (Heroic) to 0.088 (Naturalistic) in the realistic adult presets, 0.108 in Balanced compact (radius 0.32, upper arm 2.96) and in Chibi (radius 0.147, upper arm 1.36), and 0.151 in Super chibi, the only preset near the drawing's 0.169. Phase 2 decides what a joint's size is relative to.
 
 **The arm's checkpoint set.** Every later arm phase renders these cases, with that phase's forms:
 
-- reference pose (classical basis), the only case compared with the drawing;
-- `armLength` 0.85 and 1.15, `upperArmLength` 0.8 and 1.2, `forearmLength` 0.8 and 1.2;
-- Balanced compact basis, which matches the drawing's forearm proportion, and Chibi style basis, which has a small detail scale;
+- reference pose (Classical artistic preset), the only case compared with the drawing;
+- `armLength` 0.85 and 1.15, `upperArmLength` 0.8 and 1.2, `forearmLength` 0.8 and 1.2, each on the Classical artistic preset;
+- the Balanced compact (6.4H) preset, which matches the drawing's forearm proportion, and the Chibi (3H) preset, which has a small detail scale. Each is the preset as choosing it in the lesson sets it (basis, height and its other values), not its basis at the classical height;
 - the elbow 30° more bent and 30° straighter than the reference pose (drawn by the audit script, because the lesson's bend is fixed).
 
 In phase 1 each case keeps its relationships: the bone line joins the three joint centres, the segment directions stay those of the reference pose (except in the two elbow cases), and each length follows its control.
