@@ -501,7 +501,7 @@ Phases 1 to 3 are done for each region before any region returns to contours. Th
 1. Reference drawings in the repository (#74, #76). Done.
 2. This plan.
 3. Arm: audit the references (findings under "Arm reference audit (phase 1)").
-4. Arm: joints, approved.
+4. Arm: joints, approved (proposal under "Arm joints (phase 2)").
 5. Arm: masses, approved.
 6. The other regions (legs, torso, neck and shoulders), phases 1 to 3 each.
 7. Contours, refinement and integration, region by region.
@@ -567,7 +567,7 @@ These stay as described in their own sections, as research. Their implementation
 
 ### Arm reference audit (phase 1)
 
-Status: findings for the owner's approval. **No construction changed.** The lesson's arm skeleton (`armStudy` in `body/body.logic.js`) was compared with the first stage of `reference-drawings/arm-stages.png`.
+Status: approved by the owner in #79, with the decision to keep the proportion bases and length controls. **No construction changed.** The lesson's arm skeleton (`armStudy` in `body/body.logic.js`) was compared with the first stage of `reference-drawings/arm-stages.png`.
 
 **Method.** Each joint in the drawing was measured by fitting a circle to its stroke (`body/audits/arm-reference.knowledge.mjs` records the values and the method). The overlay uses one transform for the whole drawing: rotation 0°, because both are upright front views; the drawing's shoulder centre on the lesson's; and one scale, from the drawing's shoulder-to-elbow distance to the lesson's upper-arm length, since the drawing has no other length to scale by. The elbow and wrist are free to differ. The renders are made by `body/audits/arm-reference-audit.build.mjs`:
 
@@ -606,6 +606,49 @@ node docs/diagrams/anatomical-construction-research/artist-tutorial/body/audits/
 ```
 
 It rewrites the two SVG files byte for byte; they embed the drawing, so they display on their own.
+
+### Arm joints (phase 2)
+
+Status: proposal for the owner's visual approval. **The lesson is not changed yet.** The joints are defined and rendered; the Arm forms lesson adopts them only after the owner approves the renders below.
+
+**What a joint is.** A circle centred on a joint centre of the approved reference pose (`armStudy` in `body/body.logic.js`, phase 1). Phase 2 settles only its size. No mass, support form, station or contour reads or extends the joints in this phase.
+
+**Size.** Each joint's radius is a fixed fraction of one arm segment's length, read from the first stage of `reference-drawings/arm-stages.png` (`body/studies/arm-joints.knowledge.js`):
+
+| Joint | Follows | Radius ÷ that segment | Radius ÷ upper arm, drawing | Today (Classical artistic) |
+|---|---|---|---|---|
+| Shoulder | upper arm | 0.169 | 0.169 | 0.083 |
+| Elbow | upper arm | 0.102 | 0.102 | 0.052 |
+| Wrist | forearm | 0.0815 | 0.058 | 0.028 |
+
+- The shoulder and elbow are the two ends of the upper arm, so they follow its length; the wrist ends the forearm, so it follows the forearm. The drawing shows one arm, so it cannot tell these choices apart: they are proposed for the owner to confirm. The alternative is for every joint to follow the upper arm; the wrist would then match the drawing exactly in every preset, but the forearm length control would not size it.
+- In the Classical artistic preset the proposed wrist is 0.051 of the upper arm, smaller than the drawing's 0.058, because that preset's forearm is shorter than the drawing's (phase 1). In Balanced compact, whose forearm matches the drawing, it is 0.058.
+- Today's joints are fixed multiples of the detail unit (0.32, 0.20 and 0.11), so they ignore the segments: about half the drawing's size in the realistic presets, and relatively larger in the stylized ones (shoulder 0.108 of the upper arm in Chibi). The proposed joints keep the drawing's relationship in every preset, and change only when a length control or a preset changes a segment.
+
+**Controls.**
+- `armLength`, `upperArmLength` and `forearmLength` (kept in phase 1) size the joints through their segments.
+- The study inputs `shoulderJoint` and `elbowJoint` (radius scales, not saved) are proposed for **Retire** from the rebuilt arm: the drawing fixes each joint's size relative to its segment, and no approved relationship needs a separate scale. They are not character parameters, so no saved file contains them. `shoulderJoint` stays defined in `ShoulderParameters` for the neck-to-shoulder study, which uses its default.
+- `arm`, `forearm`, `shoulderCurve`, `jointSoftness` and the six arm profile controls are not read by the joints. They stay **Inert** for the rebuilt arm, as the parameter table records; `upperLength` and `foreLength` are decided in the masses phase.
+
+**The shared shoulder definition.** The rebuilt arm does not use `ShoulderConstruction`. The neck-to-shoulder study keeps it unchanged, as research, so its shoulder joint stays 0.32 detail units until the neck and shoulder region's own joints phase. Until then the two studies' shoulder joints differ; this is recorded, not resolved.
+
+**Renders** (`body/audits/arm-joints-audit.build.mjs`, with the phase 1 transform unchanged):
+
+- `body/audits/arm-joints-overlay.svg`: the proposed joints (blue) and today's (grey, dashed) on the reference pose, over the drawing and its fitted joint circles (orange).
+- `body/audits/arm-joints-checkpoints.svg`: the arm's checkpoint set with the proposed joints, each over today's.
+
+The checkpoint set is defined once, in `body/audits/arm-audit.logic.mjs`, which both audit scripts read; the phase 1 renders are unchanged by that.
+
+**After approval, in this pull request** (as "What is shown during the rebuild" requires):
+- The Arm forms lesson draws the rebuilt arm: the joint chain and the approved joints. Its Anchored masses, Derived contours and Contour study steps are unavailable until their phases are approved.
+- The lesson shows only `armLength`, `upperArmLength` and `forearmLength`. The derived arm study (`ArmConstruction`, `ArmStudy`, `ArmStudyParameters`) and its support forms (`ArmProfileGeometry`) leave the active construction. Proposed: remove that code rather than keep it unused, so that later phases are built from the approved specification, not from the old construction; it stays in the history. `LimbConstruction` stays, because the leg study uses it, and `ShoulderConstruction` stays for the neck-to-shoulder study.
+- Legacy drawings elsewhere (Whole-figure proportions, Central body forms, Combined body construction) are unchanged.
+
+**Reproduce.** From the repository root:
+
+```bash
+node docs/diagrams/anatomical-construction-research/artist-tutorial/body/audits/arm-joints-audit.build.mjs
+```
 
 ## Development progression (proposed)
 
