@@ -1,4 +1,5 @@
 import type { NegotiatedVideoSettings } from "../capture/capturedFrame";
+import { arrivalsWithin, summarizeWindow, type PathWindowSummary } from "./arrival-window.results";
 import { intervals, silencesOf, type Silence } from "./delivery-silences.logic";
 import { distribution, type Distribution } from "./distribution.logic";
 import type { TrialPlan } from "./track-delivery-run.logic";
@@ -23,73 +24,14 @@ import type {
  */
 
 export type { Silence };
+// The window summary moved to arrival-window.results.ts, shared with X2.
+export { summarizeWindow, type PathWindowSummary };
 
 const round = (value: number) => Math.round(value * 10) / 10;
 
 /** A silence of the continuous measured span, with every phase it overlaps, so a gap across a phase boundary stays one gap. */
 export interface SpanningSilence extends Silence {
   readonly phases: readonly TrialPhaseName[];
-}
-
-export interface PathWindowSummary {
-  readonly frames: number;
-  /** Frames per second over the window; null for a window of no length. */
-  readonly ratePerS: number | null;
-  /** True when the window has no frame: an absence, not sparse delivery. */
-  readonly absent: boolean;
-  readonly arrivalIntervalMs: Distribution | null;
-  /**
-   * Intervals between the frames' own source times, only between consecutive
-   * frames that both have one. Never computed from a synthesized timeline.
-   */
-  readonly sourceIntervalMs: Distribution | null;
-  /** Frames with and without their own source time, so source intervals can be read against coverage. */
-  readonly framesWithSourceTime: number;
-  readonly framesWithoutSourceTime: number;
-  /** From the window's start to its first frame (the whole window when absent). */
-  readonly leadingSilenceMs: number;
-  /** From the window's last frame to its end (the whole window when absent). */
-  readonly trailingSilenceMs: number;
-  readonly longestSilenceMs: number;
-  /** The five longest silences, longest first. */
-  readonly longestSilences: readonly Silence[];
-}
-
-/** The arrivals of [startMs, endMs). */
-function within(arrivals: readonly PathArrival[], startMs: number, endMs: number): PathArrival[] {
-  return arrivals.filter((a) => a.arrivalMs >= startMs && a.arrivalMs < endMs);
-}
-
-/** Source intervals between consecutive frames that both have a source time. */
-function sourceIntervals(arrivals: readonly PathArrival[]): number[] {
-  const out: number[] = [];
-  for (let i = 1; i < arrivals.length; i++) {
-    const previous = arrivals[i - 1]!.sourceMs;
-    const current = arrivals[i]!.sourceMs;
-    if (previous !== null && current !== null) out.push(current - previous);
-  }
-  return out;
-}
-
-export function summarizeWindow(arrivals: readonly PathArrival[], startMs: number, endMs: number, originMs: number): PathWindowSummary {
-  const inWindow = within(arrivals, startMs, endMs);
-  const times = inWindow.map((a) => a.arrivalMs);
-  const silences = silencesOf(times, startMs, endMs, originMs);
-  const durationMs = endMs - startMs;
-  const longest = [...silences].sort((a, b) => b.durationMs - a.durationMs);
-  return {
-    frames: inWindow.length,
-    ratePerS: durationMs > 0 ? round((inWindow.length * 1000) / durationMs) : null,
-    absent: inWindow.length === 0,
-    arrivalIntervalMs: distribution(intervals(times)),
-    sourceIntervalMs: distribution(sourceIntervals(inWindow)),
-    framesWithSourceTime: inWindow.filter((a) => a.sourceMs !== null).length,
-    framesWithoutSourceTime: inWindow.filter((a) => a.sourceMs === null).length,
-    leadingSilenceMs: silences[0]!.durationMs,
-    trailingSilenceMs: silences.at(-1)!.durationMs,
-    longestSilenceMs: longest[0]!.durationMs,
-    longestSilences: longest.slice(0, 5),
-  };
 }
 
 export interface PhaseReport {
@@ -235,7 +177,7 @@ function phasesOverlapping(record: TrialRecord, startMs: number, endMs: number, 
 }
 
 export function presentationTimelineOf(record: TrialRecord, startMs: number, endMs: number): PresentationTimelineReport {
-  const frames = within(record.arrivals.presentation, startMs, endMs);
+  const frames = arrivalsWithin(record.arrivals.presentation, startMs, endMs);
   const captureBasisFrames = frames.filter((a) => a.timelineBasis === "source-capture").length;
   const arrivalFallbackFrames = frames.filter((a) => a.timelineBasis === "callback-arrival").length;
   const provenance =

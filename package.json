@@ -17,6 +17,7 @@
     "diagnose:motion-quality": "tsx scripts/offline-motion-quality.host.ts",
     "x5:monitor": "tsx scripts/background-timer-monitor.host.ts",
     "x5:serve": "vite build --mode x5 && vite preview --mode x5",
+    "x2:serve": "vite build --mode x2 && vite preview --mode x2",
     "validate:naming": "calculogic-validate-naming --scope=repo",
     "validate:tree": "calculogic-validate-tree --scope=repo"
   },

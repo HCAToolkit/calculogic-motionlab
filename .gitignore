@@ -9,3 +9,4 @@ clips/
 # GitHub Pages build output (scripts/pages/pages-site.build.mjs)
 _site/
 dist-x5
+dist-x2
