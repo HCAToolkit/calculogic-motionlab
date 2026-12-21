@@ -227,10 +227,12 @@ describe("trialReport", () => {
     expect(trialReport(trial.record).phases).toEqual([{ name: "before", startOffsetMs: 5_000, durationMs: 30_000, complete: false }]);
   });
 
-  it("reports a missing record as such, with no worker-side measurements", () => {
+  it("reports a missing record as such, with no worker-side measurements, and doesn't assert that reading continued", () => {
     const [, o2b] = trialReport(trialWith("visible", 60_000, null).finish()).paths;
     expect(o2b).toMatchObject({
-      outcome: "read-until-end",
+      outcome: "reading-unconfirmed",
+      outcomeEvidence: "page-status",
+      pageStatusAtEnd: "reading",
       record: "not-received",
       cleanup: "forced-after-timeout",
       measured: null,
@@ -310,6 +312,26 @@ describe("outcomes, reading boundaries and status times (X2-R2)", () => {
     expect(phase("condition")).toMatchObject({ coverage: "partial", fromOffsetMs: t.condition, toOffsetMs: endedAt });
     expect(phase("after")).toBeNull();
     expect(o2b!.measured).toMatchObject({ coverage: "partial", toOffsetMs: endedAt });
+  });
+
+  it("a stream that ended before the trial's end, reported only after it, is the outcome from the worker's record (X2-R2a)", () => {
+    const endedAt = 50_000;
+    const record = workerRecord([6_000, 49_000], [6_000, 49_500]);
+    const { trial, finish, end } = trialWith("visible", 60_000, { ...record, readEndedMs: toWorker(endedAt), end: "stream-ended" });
+    trial.end(end, "completed", null);
+    // The report reaches the page only after the trial's end: ignored, and the live status stays reading.
+    expect(trial.noteStatus("o2b", { atMs: end + 500, workerAtMs: toWorker(endedAt), status: "stream-ended" })).toBe(false);
+    const [, o2b] = trialReport(finish()).paths;
+    expect(o2b).toMatchObject({ outcome: "stream-ended", outcomeEvidence: "worker-record", pageStatusAtEnd: "reading", workerEnd: "stream-ended" });
+    expect(o2b!.reading).toMatchObject({ endedOffsetMs: endedAt });
+    expect(o2b!.ignoredStatusReports).toEqual([{ offsetMs: end + 500, workerOffsetMs: endedAt, status: "stream-ended" }]);
+  });
+
+  it("a worker that read until the trial's end is confirmed by its record; an end after the trial's end doesn't count", () => {
+    const { finish: finished } = trialWith("visible", 60_000, workerRecord([6_000], [6_000]));
+    expect(trialReport(finished()).paths[1]).toMatchObject({ outcome: "read-until-end", outcomeEvidence: "worker-record" });
+    const late = { ...workerRecord([6_000], [6_000]), readEndedMs: toWorker(visibleEnd + 100), end: "stream-ended" as const };
+    expect(trialReport(trialWith("visible", 60_000, late).finish()).paths[1]).toMatchObject({ outcome: "read-until-end", outcomeEvidence: "worker-record" });
   });
 
   it("a late report after a final outcome is kept as ignored and doesn't change the outcome", () => {

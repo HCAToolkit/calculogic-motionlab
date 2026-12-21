@@ -339,13 +339,20 @@ function countersOf(record: WorkerTrialRecord, path: PathTrialRecord, timeline: 
 }
 
 /**
- * What happened to the path's frame reading (the outcome), apart from how
- * its worker was released and whether its record was retrieved:
- * - "read-until-end": reading when the trial ended;
- * - "stream-ended", "failed", "unavailable": its final status;
+ * What happened to the path's frame reading within the trial (the outcome),
+ * apart from when the page learned it, how its worker was released and
+ * whether its record was retrieved:
+ * - "read-until-end": the worker's record shows it was still reading at the trial's end;
+ * - "stream-ended", "failed", "unavailable": a final status the page received,
+ *   or, for a path the page last saw reading, the worker's record showing its
+ *   reading ended that way before the trial's end;
+ * - "reading-unconfirmed": the page last saw it reading and no record confirms what followed;
  * - "detecting-at-end": the trial ended during the path's startup.
  */
-export type PathOutcome = "read-until-end" | "stream-ended" | "failed" | "unavailable" | "detecting-at-end";
+export type PathOutcome = "read-until-end" | "stream-ended" | "failed" | "unavailable" | "reading-unconfirmed" | "detecting-at-end";
+
+/** Where the outcome comes from: the page's live status, or the worker's retrieved record. */
+export type OutcomeEvidence = "page-status" | "worker-record";
 
 /** A status change. `offsetMs` is when the page learned it; `workerOffsetMs`, for a worker's report, when it happened in the worker. */
 export interface StatusChangeReport {
@@ -360,6 +367,9 @@ export interface StatusChangeReport {
 export interface PathReport {
   readonly path: WorkerPath;
   readonly outcome: PathOutcome;
+  readonly outcomeEvidence: OutcomeEvidence;
+  /** The live status the page had learned when the trial ended; a worker's report may have been on its way. */
+  readonly pageStatusAtEnd: PathStatus;
   readonly detection: PathDetection;
   /** The failed startup step; null when startup succeeded or hadn't settled. */
   readonly unavailableReason: UnavailableReason | null;
@@ -395,11 +405,21 @@ export interface PathReport {
   readonly counters: CountersReport | null;
 }
 
-function outcomeOf(path: PathTrialRecord): PathOutcome {
+/**
+ * The outcome from the evidence. A final status the page received stands. For
+ * a path the page last saw reading, the worker's record decides: a stream end
+ * or failure before the trial's end (converted to the page's clock) is the
+ * outcome, even if its report reached the page only afterwards. Without the
+ * record, or without the worker's clock, nothing confirms what followed.
+ */
+function outcomeOf(path: PathTrialRecord, offset: number | null, endMs: number): { outcome: PathOutcome; evidence: OutcomeEvidence } {
   const status = path.statusChanges.at(-1)!.status;
-  if (status === "reading") return "read-until-end";
-  if (status === "detecting") return "detecting-at-end";
-  return status;
+  if (status === "detecting") return { outcome: "detecting-at-end", evidence: "page-status" };
+  if (status !== "reading") return { outcome: status, evidence: "page-status" };
+  const worker = path.workerRecord;
+  if (!worker || offset === null) return { outcome: "reading-unconfirmed", evidence: "page-status" };
+  const endedEarly = worker.end !== null && worker.end !== "finished" && worker.readEndedMs !== null && worker.readEndedMs + offset < endMs;
+  return { outcome: endedEarly ? worker.end! : "read-until-end", evidence: "worker-record" };
 }
 
 function pathReport(record: WorkerTrialRecord, path: PathTrialRecord): PathReport {
@@ -415,12 +435,15 @@ function pathReport(record: WorkerTrialRecord, path: PathTrialRecord): PathRepor
     ...change,
   });
   const worker = path.workerRecord;
+  const outcome = outcomeOf(path, offset, endMs);
   const asked = path.cleanup === "acknowledged" || path.cleanup === "forced-after-timeout";
   const firstAfterReturn = (times: readonly number[]) =>
     returnMs !== null && returnMs >= timeline!.readingStartMs && returnMs < timeline!.readingEndMs ? firstAfter(times, returnMs) : null;
   return {
     path: path.path,
-    outcome: outcomeOf(path),
+    outcome: outcome.outcome,
+    outcomeEvidence: outcome.evidence,
+    pageStatusAtEnd: path.statusChanges.at(-1)!.status,
     detection: path.detection,
     unavailableReason: path.detection.reason,
     statusChanges: path.statusChanges.map(statusReport),
