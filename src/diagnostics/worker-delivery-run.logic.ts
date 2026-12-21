@@ -3,6 +3,7 @@ import type { SessionTimer } from "./perception-benchmark.logic";
 import { countersOf, type CreateTrackProcessor, type ProbeTrackProcessor, type ProcessorCounters } from "./track-frame-probe.logic";
 import { workerMessageOf, type PageToWorker, type WorkerPath, type WorkerPathRecord, type WorkerToPage } from "./worker-delivery-protocol.contracts";
 import {
+  FINAL_PATH_STATUSES,
   pathsOf,
   WorkerDeliveryTrial,
   type LifecycleEventType,
@@ -308,7 +309,8 @@ export class WorkerDeliveryRun {
     this.trial.noteDetection(path, { workerReady: true, processorInWorker: ready.processorInWorker, videoFrameInWorker: ready.videoFrameInWorker });
     this.trial.setWorkerTimeOrigin(path, ready.timeOriginMs);
     await this.checkClock(handle, "start");
-    if (this.pendingEnd || !handle.worker) return;
+    // The path may have become final while the clock was checked (a worker error): it goes no further.
+    if (this.startupOver(handle)) return;
 
     let clone: MediaStreamTrack;
     try {
@@ -356,6 +358,16 @@ export class WorkerDeliveryRun {
     this.post(handle, { type: "finish" });
     this.trial.noteDetection(path, { readerStarted: false });
     this.unavailable(handle, "reader-not-started");
+  }
+
+  /**
+   * Whether this path's startup must stop after a wait: the trial is ending,
+   * the worker is gone, or the path's status is already final. Nothing more
+   * is acquired or transferred for it then.
+   */
+  private startupOver(handle: PathHandle): boolean {
+    const status = this.trial.statusOf(handle.path);
+    return this.pendingEnd !== null || !handle.worker || (status !== null && FINAL_PATH_STATUSES.includes(status));
   }
 
   private onWorkerMessage(handle: PathHandle, data: unknown): void {

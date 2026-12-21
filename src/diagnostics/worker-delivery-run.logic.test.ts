@@ -5,6 +5,7 @@ import type { ProbeTrackProcessor } from "./track-frame-probe.logic";
 import type { PageToWorker } from "./worker-delivery-protocol.contracts";
 import { WorkerDeliveryRun, X2_TRIAL_PLAN, type PathWorker, type WorkerDeliveryMedia } from "./worker-delivery-run.logic";
 import type { PathSelection, WorkerTrialCondition } from "./worker-delivery-trial.logic";
+import { trialReport } from "./worker-delivery-trial.results";
 import { WorkerFrameSession } from "./worker-frame-session.logic";
 
 /** A track whose stop() ends it silently, as in browsers; `endExternally` is the camera ending (fires "ended"). */
@@ -63,6 +64,8 @@ interface WorkerBehavior {
   ignoreStart?: boolean;
   /** O2a: creating the processor in the worker throws. */
   processorThrows?: boolean;
+  /** The worker drops clock checks, so the page waits out the check's bound. */
+  ignoreClock?: boolean;
 }
 
 /**
@@ -93,8 +96,14 @@ class FakeWorker implements PathWorker {
     this.onMessage(message);
   }
 
+  /** An uncaught error in the worker, as its error event reports it. */
+  fail(message: string): void {
+    this.onError(message);
+  }
+
   constructor(
     onMessage: (data: unknown) => void,
+    private readonly onError: (message: string) => void,
     private readonly behavior: WorkerBehavior,
     timer: ManualSessionTimer,
     private readonly log: string[],
@@ -128,6 +137,7 @@ class FakeWorker implements PathWorker {
     setTimeout(() => {
       if (this.terminated || this.behavior.answers === false) return;
       if (this.behavior.ignoreStart && message.type.startsWith("start-")) return;
+      if (this.behavior.ignoreClock && message.type === "clock") return;
       this.session.receive(message);
     }, 0);
   }
@@ -166,11 +176,11 @@ function setup(
   let created = 0;
   const media: WorkerDeliveryMedia = {
     getUserMedia: vi.fn(() => userMedia.promise),
-    createWorker: (onMessage) => {
+    createWorker: (onMessage, onError) => {
       if (options.workersStart === false) throw new Error("workers unavailable");
       // Workers are created in path order, but O2b may be skipped before its worker exists.
       const path = order[created++]!;
-      const worker = new FakeWorker(onMessage, (path === "o2a" ? options.o2a : options.o2b) ?? {}, timer, log);
+      const worker = new FakeWorker(onMessage, onError, (path === "o2a" ? options.o2a : options.o2b) ?? {}, timer, log);
       workers.push(worker);
       return worker;
     },
@@ -584,3 +594,47 @@ describe("WorkerDeliveryRun: teardown (X2-R4)", () => {
   });
 });
 
+describe("WorkerDeliveryRun: late worker evidence and startup after a failure (X2-R2a, X2-R3a)", () => {
+  it("a stream that ended in the worker before the trial ended, reported only afterwards, is the outcome from the record", async () => {
+    const s = setup({ selection: "o2b-only" });
+    const result = s.run.run();
+    await s.grant();
+    await s.at(1_000);
+    s.workers[0]!.hold();
+    s.pageStreams[0]!.end(); // The worker's stream ends at 1 s, while the page isn't receiving.
+    await s.settle();
+    await s.at(3_000);
+    s.run.stop(); // The trial ends at 3 s, before the page has learned of the end.
+    await s.settle();
+    s.workers[0]!.deliver();
+    await s.settle();
+    await s.at(4_000);
+    const record = await result;
+    const [o2b] = trialReport(record).paths;
+    expect(o2b).toMatchObject({
+      outcome: "stream-ended",
+      outcomeEvidence: "worker-record",
+      pageStatusAtEnd: "reading",
+      workerEnd: "stream-ended",
+      record: "received",
+    });
+    expect(o2b!.ignoredStatusReports).toMatchObject([{ status: "stream-ended", offsetMs: 3_000, workerOffsetMs: 1_000 }]);
+    expect(o2b!.reading).toMatchObject({ endedOffsetMs: 1_000 });
+  });
+
+  it("a worker error during the start clock check stops that path's startup; the other path still starts", async () => {
+    const s = setup({ o2a: { ignoreClock: true } });
+    void s.run.run();
+    await s.grant();
+    // O2a is waiting for its clock check; its worker fails meanwhile.
+    s.workers[0]!.fail("boom");
+    await s.settle();
+    await s.at(plan.clockTimeoutMs);
+    expect(s.run.trial.statusOf("o2a")).toBe("failed");
+    expect(s.workers[0]!.posts.map((m) => m.type)).not.toContain("start-o2a");
+    // One clone only, O2b's: nothing was acquired for the failed path.
+    expect(s.original.clones).toHaveLength(1);
+    expect(s.run.trial.statusOf("o2b")).toBe("reading");
+    expect(s.run.trial.ended).toBe(false);
+  });
+});
