@@ -679,5 +679,14 @@ test('rebuilt arm joints (reset phase 2) follow their segments, not the detail u
  assert.deepEqual(AJ.construct(G.armStudy(other)),j);});
 test('each lesson opens on a step it has',()=>{const opening=[...pageSource.matchAll(/if\(k==='(\w+)'(?:\|\|k==='(\w+)')?\)(?:\{[^}]*?)?step=(\d+)/g)];assert.ok(opening.length>=3);for(const [,a,b,n] of opening)for(const k of [a,b].filter(Boolean))assert.ok(+n<=cat[k].steps.length,`${k} opens on step ${n} of ${cat[k].steps.length}`);});
 test('arm forms explains only its joint stage and offers only the views it can draw',()=>{const c=cat.arm;assert.deepEqual(Object.keys(c.presets),['full']);assert.match(c.explore,/upper-arm length/);assert.doesNotMatch(c.explore,/station|fullness|taper|contour width/i);
- for(const [k,l] of Object.entries(cat))if(k!=='arm'){assert.equal(l.explore,undefined,k);assert.equal(l.presets,undefined,k);}
+ for(const [k,l] of Object.entries(cat))if(k!=='arm'){assert.equal(l.explore,undefined,k);assert.equal(l.presets,undefined,k);assert.equal(l.frame,undefined,k);}
  assert.match(pageSource,/\$\('explore-note'\)\.textContent=l\.explore\?\?exploreNote/);});
+test('arm forms keeps its frame while the three arm length controls change, so each visibly resizes the arm',()=>{assert.equal(cat.arm.frame,'drawing');assert.match(pageSource,/cat\[kind\]\.frame==='drawing'\?nominal:fit/);
+ const L={skeleton:true,joints:true},vb=svg=>svg.match(/viewBox="([^"]+)"/)[1],circles=svg=>[...svg.matchAll(/data-joint="(\w+)" cx="([^"]+)" cy="([^"]+)" r="([^"]+)"/g)].map(m=>m.slice(2).map(Number));
+ const C=ctx.BodyControls??vm.runInContext('BodyControls',ctx);
+ for(const preset of ['classical','compact','chibi']){const base={...G.defaults,...vm.runInContext(`BodyPresets.${preset}`,ctx)},a=F.render('arm',2,L,base),frame=vb(a);
+  const [x,y,w,h]=frame.split(' ').map(Number);
+  for(const [k,lo,hi] of ['armLength','upperArmLength','forearmLength'].map(k=>[k,C[k][1],C[k][2]])){
+   for(const v of [lo,hi]){const b=F.render('arm',2,L,{...base,[k]:v});assert.equal(vb(b),frame,`${preset} ${k}=${v} keeps the frame`);assert.notDeepEqual(circles(b),circles(a),`${preset} ${k}=${v} changes the joints`);}}
+  for(let i=0;i<8;i++){const q={...base};['armLength','upperArmLength','forearmLength'].forEach((k,b)=>{q[k]=C[k][(i>>b&1)?2:1];});
+   for(const [cx,cy,r] of circles(F.render('arm',2,L,q)))assert.ok(cx-r>=x&&cy-r>=y&&cx+r<=x+w&&cy+r<=y+h,`${preset} case ${i} fits the frame`);}}});
