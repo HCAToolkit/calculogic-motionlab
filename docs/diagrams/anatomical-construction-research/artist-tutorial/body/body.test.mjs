@@ -690,3 +690,11 @@ test('arm forms keeps its frame while the three arm length controls change, so e
    for(const v of [lo,hi]){const b=F.render('arm',2,L,{...base,[k]:v});assert.equal(vb(b),frame,`${preset} ${k}=${v} keeps the frame`);assert.notDeepEqual(circles(b),circles(a),`${preset} ${k}=${v} changes the joints`);}}
   for(let i=0;i<8;i++){const q={...base};['armLength','upperArmLength','forearmLength'].forEach((k,b)=>{q[k]=C[k][(i>>b&1)?2:1];});
    for(const [cx,cy,r] of circles(F.render('arm',2,L,q)))assert.ok(cx-r>=x&&cy-r>=y&&cx+r<=x+w&&cy+r<=y+h,`${preset} case ${i} fits the frame`);}}});
+test('the arm length controls are a hierarchy: overall scale multiplies both segments, each segment scale only its own',()=>{const AJ=vm.runInContext('ArmJoints',ctx),Pr=vm.runInContext('BodyPresets',ctx),close=(a,b,m)=>assert.ok(Math.abs(a/b-1)<1e-9,`${m}: ${a} vs ${b}`);
+ assert.equal(vm.runInContext('BodyControls',ctx).armLength[0],'Overall arm scale');
+ for(const [id,pre] of Object.entries(Pr)){const base={...G.defaults,...pre},unit=AJ.pose(G,{...base,armLength:1,upperArmLength:1,forearmLength:1});
+  for(const a of [.85,1,1.15])for(const u of [.8,1,1.2])for(const f of [.8,1,1.2]){const p={...base,armLength:a,upperArmLength:u,forearmLength:f},l=AJ.pose(G,p);
+   close(l.upper.length,unit.upper.length*a*u,`${id} upper ${a} ${u} ${f}`);close(l.fore.length,unit.fore.length*a*f,`${id} fore ${a} ${u} ${f}`);
+   close(l.fore.length/l.upper.length,AJ.pose(G,{...p,armLength:1}).fore.length/AJ.pose(G,{...p,armLength:1}).upper.length,`${id} overall keeps the ratio`);
+   assert.equal(l.upper.angle.toFixed(9),unit.upper.angle.toFixed(9));assert.equal(l.fore.angle.toFixed(9),unit.fore.angle.toFixed(9));}}
+ const r=F.render('arm',2,{skeleton:true,joints:true},{...G.defaults,armLength:1.1});assert.ok(G.defaults.armLength===1&&G.defaults.upperArmLength===1&&G.defaults.forearmLength===1);assert.match(r,/data-joint="shoulder"/);});

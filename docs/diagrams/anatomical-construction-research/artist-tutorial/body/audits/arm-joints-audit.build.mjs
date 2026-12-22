@@ -54,7 +54,12 @@ ${text(box.x + box.w + .2, box.y + 2.3, 'in this preset than in the drawing (0.6
 // 2. The checkpoint set: each case's rebuilt joints (blue) over the earlier ones (grey dashed). Every cell has the same size, found from
 // the extents of all cases' joints about their shoulder centres, so no case is clipped and the reference sits at the same place.
 const cols = 4, margin = .35, title = .65, caption = .75;
-const cases = checkpointCases(body).map(([label, l, p]) => ({ label, l, now: earlier(l, p), next: rebuilt(l) }));
+// The rebuilt arm sets its segment lengths by the length-control hierarchy (ArmJoints.pose); the joints before phase 2 stood on
+// BodyGeometry.armStudy. The two elbow cases turn the reference pose, which is the same in both (every length control at 1).
+const cases = checkpointCases(body).map(([label, l, p]) => {
+  const own = label.startsWith('Elbow') ? l : ArmJoints.pose(G, p);
+  return { label, l: own, now: earlier(l, p), next: rebuilt(own) };
+});
 const extent = cases.flatMap(({ l, now, next }) => [...now, ...next].map(j => ({ x0: j.c.x - j.r - l.shoulder.x, x1: j.c.x + j.r - l.shoulder.x, y0: j.c.y - j.r - l.shoulder.y, y1: j.c.y + j.r - l.shoulder.y })));
 const span = k => Math[k.endsWith('0') ? 'min' : 'max'](...extent.map(e => e[k]));
 const left = span('x0'), top = span('y0'), cell = { w: Math.max(span('x1') - left + 2 * margin, 5.6), h: span('y1') - top + title + caption + 2 * margin };
