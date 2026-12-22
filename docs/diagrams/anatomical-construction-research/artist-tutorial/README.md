@@ -621,6 +621,7 @@ Status: proposal for the owner's visual approval. **The lesson is not changed ye
 | Elbow | upper arm | 0.102 | 0.102 | 0.052 |
 | Wrist | forearm | 0.0815 | 0.058 | 0.028 |
 
+- These ratios are the drawing-derived default proportions, not a permanent limit on how a character's joints may vary. The drawing sets the starting proportions; it cannot settle every variation. Independent joint sizing, if it is wanted later, is a new control for the owner to approve with the relationship it adjusts, not a return of the retired radius scales below.
 - The shoulder and elbow are the two ends of the upper arm, so they follow its length; the wrist ends the forearm, so it follows the forearm. The drawing shows one arm, so it cannot tell these choices apart: they are proposed for the owner to confirm. The alternative is for every joint to follow the upper arm; the wrist would then match the drawing exactly in every preset, but the forearm length control would not size it.
 - In the Classical artistic preset the proposed wrist is 0.051 of the upper arm, smaller than the drawing's 0.058, because that preset's forearm is shorter than the drawing's (phase 1). In Balanced compact, whose forearm matches the drawing, it is 0.058.
 - Today's joints are fixed multiples of the detail unit (0.32, 0.20 and 0.11), so they ignore the segments: about half the drawing's size in the realistic presets, and relatively larger in the stylized ones (shoulder 0.108 of the upper arm in Chibi). The proposed joints keep the drawing's relationship in every preset, and change only when a length control or a preset changes a segment.
@@ -632,7 +633,7 @@ Status: proposal for the owner's visual approval. **The lesson is not changed ye
 
 **The shared shoulder definition.** The rebuilt arm does not use `ShoulderConstruction`. The neck-to-shoulder study keeps it unchanged, as research, so its shoulder joint stays 0.32 detail units until the neck and shoulder region's own joints phase. Until then the two studies' shoulder joints differ; this is recorded, not resolved.
 
-**Renders** (`body/audits/arm-joints-audit.build.mjs`, with the phase 1 transform unchanged):
+**Renders** (`body/audits/arm-joints-audit.build.mjs`, with the phase 1 transform unchanged). Every checkpoint cell has the same size, taken from the extents of all cases' joints, so no case is clipped:
 
 - `body/audits/arm-joints-overlay.svg`: the proposed joints (blue) and today's (grey, dashed) on the reference pose, over the drawing and its fitted joint circles (orange).
 - `body/audits/arm-joints-checkpoints.svg`: the arm's checkpoint set with the proposed joints, each over today's.

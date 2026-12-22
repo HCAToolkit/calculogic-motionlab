@@ -51,14 +51,20 @@ ${text(box.x + box.w + .2, box.y + 2.3, 'in this preset than in the drawing (0.6
 </svg>
 `;
 
-// 2. The checkpoint set: each case's proposed joints (blue) over today's (grey dashed).
-const cols = 4, cell = { w: 5.2, h: 7.6 };
-const cases = checkpointCases(body);
-const grid = cases.map(([label, l, p], i) => {
-  const x = (i % cols) * cell.w - l.shoulder.x + 1.6, y = Math.floor(i / cols) * cell.h + 1.25, j = proposed(l);
-  return `<g transform="translate(${f(x)} ${f(y)})">${circles(current(l, p), grey, .025, 'stroke-dasharray=".05 .04"')}${skeleton(l, ink, .025)}${circles(j, blue, .03)}` +
-    text(l.shoulder.x - 1.4, -.9, label, .26) +
-    text(l.shoulder.x - 1.4, 6.1, `radius ÷ upper arm: ${j.map(q => q.id + ' ' + ratio(q, l)).join(' · ')}`, .18) + '</g>';
+// 2. The checkpoint set: each case's proposed joints (blue) over today's (grey dashed). Every cell has the same size, found from
+// the extents of all cases' joints about their shoulder centres, so no case is clipped and the reference sits at the same place.
+const cols = 4, margin = .35, title = .65, caption = .75;
+const cases = checkpointCases(body).map(([label, l, p]) => ({ label, l, now: current(l, p), next: proposed(l) }));
+const extent = cases.flatMap(({ l, now, next }) => [...now, ...next].map(j => ({ x0: j.c.x - j.r - l.shoulder.x, x1: j.c.x + j.r - l.shoulder.x, y0: j.c.y - j.r - l.shoulder.y, y1: j.c.y + j.r - l.shoulder.y })));
+const span = k => Math[k.endsWith('0') ? 'min' : 'max'](...extent.map(e => e[k]));
+const left = span('x0'), top = span('y0'), cell = { w: Math.max(span('x1') - left + 2 * margin, 5.6), h: span('y1') - top + title + caption + 2 * margin };
+const grid = cases.map(({ label, l, now, next }, i) => {
+  const cx = (i % cols) * cell.w + margin, cy = Math.floor(i / cols) * cell.h + margin;
+  const x = cx - left - l.shoulder.x, y = cy + title - top - l.shoulder.y, bottom = cy + title + span('y1') - top;
+  return `<g transform="translate(${f(x)} ${f(y)})">${circles(now, grey, .025, 'stroke-dasharray=".05 .04"')}${skeleton(l, ink, .025)}${circles(next, blue, .03)}</g>` +
+    text(cx, cy + .3, label, .26) +
+    text(cx, bottom + .3, 'radius ÷ upper arm:', .2) +
+    text(cx, bottom + .56, next.map(q => q.id + ' ' + ratio(q, l)).join(' · '), .2);
 }).join('\n');
 const rows = Math.ceil(cases.length / cols);
 const checkpoints = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${cols * cell.w} ${rows * cell.h}" width="1000">
