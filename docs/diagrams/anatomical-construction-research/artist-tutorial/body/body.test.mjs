@@ -678,3 +678,6 @@ test('rebuilt arm joints (reset phase 2) follow their segments, not the detail u
  const l=G.armStudy(G.defaults),j=AJ.construct(l),other={...G.defaults,arm:1.3,forearm:.75,shoulderCurve:1.35,jointSoftness:.5,upperTaper:.35};
  assert.deepEqual(AJ.construct(G.armStudy(other)),j);});
 test('each lesson opens on a step it has',()=>{const opening=[...pageSource.matchAll(/if\(k==='(\w+)'(?:\|\|k==='(\w+)')?\)(?:\{[^}]*?)?step=(\d+)/g)];assert.ok(opening.length>=3);for(const [,a,b,n] of opening)for(const k of [a,b].filter(Boolean))assert.ok(+n<=cat[k].steps.length,`${k} opens on step ${n} of ${cat[k].steps.length}`);});
+test('arm forms explains only its joint stage and offers only the views it can draw',()=>{const c=cat.arm;assert.deepEqual(Object.keys(c.presets),['full']);assert.match(c.explore,/upper-arm length/);assert.doesNotMatch(c.explore,/station|fullness|taper|contour width/i);
+ for(const [k,l] of Object.entries(cat))if(k!=='arm'){assert.equal(l.explore,undefined,k);assert.equal(l.presets,undefined,k);}
+ assert.match(pageSource,/\$\('explore-note'\)\.textContent=l\.explore\?\?exploreNote/);});

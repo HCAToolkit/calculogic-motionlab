@@ -645,7 +645,8 @@ Status: the joint proposal was approved on review of #81 at `cd4b086`; the Arm f
 The checkpoint set is defined once, in `body/audits/arm-audit.logic.mjs`, which both audit scripts read; the phase 1 renders are unchanged by that.
 
 **The lesson** (as "What is shown during the rebuild" requires):
-- Arm forms has two steps: **Joint chain** (the bone line) and **Joints** (the bone line and the approved joints). Its former Anchored masses, Derived contours and Contour study steps are gone until their phases are approved; the Contour study view shows nothing for the arm, because no arm contour is approved yet.
+- Arm forms has two steps: **Joint chain** (the bone line) and **Joints** (the bone line and the approved joints). Its former Anchored masses, Derived contours and Contour study steps are gone until their phases are approved.
+- The lesson offers only the views it can draw (All guides and Hide all; the Masses & joints and Contour study buttons are hidden there), and its panel explains the joint stage instead of the shared text about contour stations (`presets` and `explore` in its catalog entry). The other lessons keep their buttons and text.
 - The lesson shows only `armLength`, `upperArmLength` and `forearmLength`, and hosts no derived study.
 - The derived arm study (`ArmConstruction`, `ArmStudy`, `ArmStudyParameters`) and its support forms (`ArmProfileGeometry`) are removed from the code; the history keeps them. `LimbConstruction` stays, because the leg study uses it, and `ShoulderConstruction` stays for the neck-to-shoulder study, unchanged.
 - Legacy drawings elsewhere (Whole-figure proportions, Central body forms, Combined body construction) are unchanged.
