@@ -1,12 +1,12 @@
-/* The shoulder joint and the shoulder mass: one definition shared by the arm study and the neck-to-shoulder study (#35, #51). Planar.
+/* The shoulder joint and the shoulder mass, as the neck-to-shoulder study uses them (#35, #51), kept unchanged as research. The arm
+ * study shared it until the construction reset's arm joints phase (#70); the rebuilt arm sizes its own joints (arm-joints.logic.js). Planar.
  * This module owns the shoulder joint's radius and the shoulder mass's dimensions. The mass is anchored by its proximal tip on
  * the joint's proximal boundary, on the upper-arm segment (the shared anchoring rule in construction-shape.logic.js). Its
  * study inputs, shoulderJoint and upperLength, are defined once in shoulder-construction.knowledge.js.
- * Each study supplies its own references: the arm study its bent reference pose, the neck-to-shoulder study the standing side of
- * BodyGeometry.build. Either computes the shoulder once, here, and neither depends on the other study's solver. */
+ * The neck-to-shoulder study supplies its references, the standing side of BodyGeometry.build. */
 const ShoulderConstruction=(()=>{
  const Sh=ConstructionShape,D=StudyParameterContract.defaults(ShoulderParameters);
- // The joint: the shoulder centre and its radius. shoulderJoint is a study input of the arm study; other studies use the default.
+ // The joint: the shoulder centre and its radius. The neck-to-shoulder study uses the default.
  const joint=(l,{detailUnit=1,shoulderJoint=D.shoulderJoint}={})=>({id:'shoulder',c:l.shoulder,r:.32*detailUnit*shoulderJoint});
  // The mass, as a region of the shared construction. Its default length reaches the distal end of the original shoulder oval
  // (.38 of the upper segment from the joint centre); its half-width is the Shoulder mass scale in the scale unit.

@@ -1,6 +1,7 @@
-/* Two-segment limb construction: the geometry shared by the arm and leg studies (#35). Planar.
+/* Two-segment limb construction: the two-segment geometry of the leg study (#35); the arm study that also used it was removed in
+ * the construction reset's arm joints phase (#70). Planar.
  * A chain is three joints on two segments, with one mass anchored on each of the first two joints. The regional modules
- * (arm-construction.logic.js, leg-construction.logic.js) own what the chain means: joint and mass identities, dimensions,
+ * (leg-construction.logic.js) own what the chain means: joint and mass identities, dimensions,
  * study inputs and labels. This module knows none of them and holds no anatomical assumption.
  * Construction principle: a mass built over a joint is anchored by its proximal tip to the joint's proximal boundary,
  * on the segment axis, and extends distally along that axis (construction-shape.logic.js owns this rule and the single-form
